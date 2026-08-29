@@ -83,7 +83,7 @@ def format_postventa_reply(p: dict) -> str:
 
 def build_reply(text_in: str, from_number: str) -> str | None:
     """None significa que el bot no contesta nada esta vez (ya intento varias veces)."""
-    estado = historial.setdefault(from_number, {"fallos": 0, "proyectos": set()})
+    estado = historial.setdefault(from_number, {"fallos": 0, "proyectos": {}})
 
     projects = panel_sync.get_projects()
     matches = panel_sync.find_project(text_in, projects)
@@ -95,15 +95,24 @@ def build_reply(text_in: str, from_number: str) -> str | None:
         return FALLBACK_MESSAGES[estado["fallos"] - 1]
 
     estado["fallos"] = 0
-    nuevos = [p for p in matches if p["nombre"] not in estado["proyectos"]]
+    # snapshot real del panel (no solo "ya le mencione este barrio"), asi si el %
+    # cambio de verdad desde la ultima vez, se lo contamos igual.
+    snapshots = estado["proyectos"]
+    cambiaron = []
+    sin_cambios = []
     for p in matches:
-        estado["proyectos"].add(p["nombre"])
+        snapshot = (p.get("avanceGestion"), p.get("avanceObra"))
+        if snapshots.get(p["nombre"]) == snapshot:
+            sin_cambios.append(p["nombre"])
+        else:
+            cambiaron.append(p)
+            snapshots[p["nombre"]] = snapshot
 
-    if not nuevos:
-        nombres = ", ".join(p["nombre"] for p in matches[:3])
-        return f"De {nombres} no hay novedades desde la ultima vez que hablamos. Si queres te repito todo de nuevo, o me preguntas por otro barrio."
+    if not cambiaron:
+        nombres = ", ".join(sin_cambios)
+        return f"De {nombres}, sigue igual que la ultima vez que te conte, no hubo novedades nuevas. Si queres te repito el detalle completo, o me preguntas por otro barrio."
 
-    return "\n\n".join(format_postventa_reply(p) for p in nuevos[:3])
+    return "\n\n".join(format_postventa_reply(p) for p in cambiaron[:3])
 
 
 def send_whatsapp_message(to: str, text: str):
@@ -171,8 +180,9 @@ def selftest():
     assert parse_incoming({"entry": [{"changes": [{"value": {}}]}]}) is None
 
     original_get_projects = panel_sync.get_projects
+    avance = {"avanceGestion": 100, "avanceObra": 97}
     panel_sync.get_projects = lambda: [
-        {"id": "X1", "nombre": "Campo Madero", "loc": "Ybarlucea", "avanceGestion": 100, "avanceObra": 97}
+        {"id": "X1", "nombre": "Campo Madero", "loc": "Ybarlucea", **avance}
     ]
     try:
         numero = "5493410000000"
@@ -182,7 +192,11 @@ def selftest():
         assert "Campo Madero" in primera
 
         repetida = build_reply("campo madero", numero)
-        assert "no hay novedades" in repetida
+        assert "sigue igual" in repetida
+
+        avance["avanceObra"] = 99  # el panel cambio de verdad
+        actualizada = build_reply("campo madero", numero)
+        assert "Campo Madero" in actualizada and "sigue igual" not in actualizada
 
         n2 = "5493410000001"
         historial.pop(n2, None)
