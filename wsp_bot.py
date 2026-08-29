@@ -49,12 +49,30 @@ def parse_incoming(body: dict) -> tuple[str, str] | None:
         return None
 
 
+def format_postventa_reply(p: dict) -> str:
+    """Respuesta de cara al cliente: sin direcciones, sin jerga legal/interna,
+    sin sugerir reuniones o visitas. Todo se resuelve por este chat."""
+    lines = [f"Te cuento el estado de *{p['nombre']}*:"]
+    lines.append(f"- Avance de gestion y tramites: {p.get('avanceGestion', '?')}%")
+    lines.append(f"- Avance de obra: {p.get('avanceObra', '?')}%")
+    if p.get("entrega"):
+        lines.append(f"- Entrega estimada: {p['entrega']}")
+    rubros = p.get("obra", [])
+    if rubros:
+        lines.append("\nDetalle de obra:")
+        for rubro in rubros:
+            estado = "Completo" if rubro.get("p") == 100 else f"En curso ({rubro.get('p', '?')}%)"
+            lines.append(f"  - {rubro.get('r', '')}: {estado}")
+    lines.append("\nCualquier consulta la resolvemos por acá mismo. Contame si necesitás algo más.")
+    return "\n".join(lines)
+
+
 def build_reply(text_in: str) -> str:
     projects = panel_sync.get_projects()
     matches = panel_sync.find_project(text_in, projects)
     if not matches:
-        return "No encontre ese proyecto. Decime el nombre o la localidad (ej: 'Campo Madero')."
-    return "\n\n".join(panel_sync.format_status(p) for p in matches[:3])
+        return "No encontre ese proyecto. Decime el nombre del barrio (ej: 'Campo Madero') y te cuento el estado."
+    return "\n\n".join(format_postventa_reply(p) for p in matches[:3])
 
 
 def send_whatsapp_message(to: str, text: str):
