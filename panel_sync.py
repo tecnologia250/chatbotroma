@@ -13,6 +13,7 @@ import json
 import re
 import subprocess
 import sys
+import unicodedata
 import urllib.request
 
 PANEL_URL = "https://marianottzz.github.io/dashboardgeneral/"
@@ -78,19 +79,54 @@ def get_projects(html: str | None = None) -> list:
 
 
 # ponytail: apodos a mano que usan los clientes y no coinciden con nombre/localidad
-# del panel. Sumar una linea aca cada vez que aparezca un caso nuevo.
+# del panel. Los mas especificos van primero (se revisan en orden y gana el primero
+# que aparezca en el mensaje). Sumar una linea aca cada vez que aparezca un caso nuevo.
 ALIASES = {
-    "comunidad evolutiva": "CEPE",
+    "comunidad evolutiva zavalla": "CEZA",
+    "comunidad evolutiva pueblo esther": "CEPE",
+    "comunidad evolutiva": "CEPE",  # generico, sin localidad aclarada
 }
 
 
+def _sin_acentos(s: str) -> str:
+    """La gente escribe rapido por WhatsApp y se come los acentos ('Origenes' en
+    vez de 'Orígenes'), asi que comparamos ignorando tildes."""
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode("ascii")
+
+
+def _match(campo: str, mensaje: str) -> bool:
+    """True si `campo` (nombre o localidad de un proyecto) aparece como palabra
+    completa dentro del mensaje del cliente (sin importar tildes)."""
+    campo = _sin_acentos(campo.strip().lower())
+    if not campo:
+        return False
+    return re.search(r"(?<!\w)" + re.escape(campo) + r"(?!\w)", mensaje) is not None
+
+
+def _palabra_clave(nombre: str) -> str:
+    """Ultima palabra significativa del nombre (ej. 'naranjo' de 'El Naranjo 1'),
+    para reconocer menciones sin el numero de etapa."""
+    palabras = [w for w in nombre.lower().split() if w not in ("el", "la", "de", "los", "las") and not w.isdigit()]
+    return palabras[-1] if palabras else nombre.lower()
+
+
 def find_project(query: str, projects: list) -> list:
-    q = query.lower()
+    """Busca que proyecto(s) menciona un mensaje de cliente (frase completa, no
+    solo el nombre pelado). El nombre/localidad del proyecto tiene que aparecer
+    DENTRO del mensaje, no al reves."""
+    q = _sin_acentos(query.lower())
+
     for alias, nombre_real in ALIASES.items():
-        if alias in q:
-            q = nombre_real.lower()
-            break
-    return [p for p in projects if q in p.get("nombre", "").lower() or q in p.get("loc", "").lower()]
+        if _sin_acentos(alias) in q:
+            return [p for p in projects if p.get("nombre", "").lower() == nombre_real.lower()]
+
+    matches = [p for p in projects if _match(p.get("nombre", ""), q) or _match(p.get("loc", ""), q)]
+    if matches:
+        return matches
+
+    # segundo intento, mas laxo: palabra clave del nombre sin articulo ni numero
+    # de etapa (ej. "naranjo" reconoce tanto El Naranjo 1 como El Naranjo 2).
+    return [p for p in projects if _match(_palabra_clave(p.get("nombre", "")), q)]
 
 
 def format_status(p: dict) -> str:
@@ -114,12 +150,15 @@ def selftest():
     PROJS = [
       {id:"X1", nombre:"Proyecto Test", loc:"Rosario", avanceGestion:50, avanceObra:20, urgente:true, nota:"Nota con \\"comillas\\" y emoji"},
       {id:"X2", nombre:"CEPE", loc:"Pueblo Esther", avanceGestion:90, avanceObra:80, urgente:false, nota:""},
+      {id:"X3", nombre:"CEZA", loc:"Zavalla", avanceGestion:60, avanceObra:30, urgente:false, nota:""},
+      {id:"X4", nombre:"El Naranjo 1", loc:"Ibarlucea", avanceGestion:96, avanceObra:96, urgente:true, nota:""},
+      {id:"X5", nombre:"El Naranjo 2", loc:"Ibarlucea", avanceGestion:65, avanceObra:62, urgente:true, nota:""},
     ];
     OTHER = [1,2,3];
     '''
     fake_html = f"<html><script>{fake_script}</script></html>"
     projects = get_projects(fake_html)
-    assert len(projects) == 2
+    assert len(projects) == 5
     assert projects[0]["nombre"] == "Proyecto Test"
     assert projects[0]["urgente"] is True
     found = find_project("rosario", projects)
@@ -127,9 +166,33 @@ def selftest():
     text = format_status(found[0])
     assert "URGENTE" in text
 
-    alias_found = find_project("cuando entrega mi lote de comunidad evolutiva", projects)
-    assert len(alias_found) == 1
-    assert alias_found[0]["nombre"] == "CEPE"
+    # mensaje real de cliente (frase completa, no solo el nombre pelado)
+    frase = find_project("Buenas hay novedades con campo Madero 1 ?", projects)
+    assert frase == []  # no existe "campo madero" en este set de prueba, no debe inventar nada
+
+    frase2 = find_project("Hola queria saber como viene mi lote en Zavalla, gracias", projects)
+    assert len(frase2) == 1 and frase2[0]["nombre"] == "CEZA"
+
+    # alias mas especifico gana sobre el generico
+    alias_zavalla = find_project("cuando entrega mi lote de comunidad evolutiva zavalla", projects)
+    assert len(alias_zavalla) == 1 and alias_zavalla[0]["nombre"] == "CEZA"
+
+    alias_generico = find_project("cuando entrega mi lote de comunidad evolutiva", projects)
+    assert len(alias_generico) == 1 and alias_generico[0]["nombre"] == "CEPE"
+
+    # mencion ambigua sin numero de etapa: matchea ambas variantes
+    ambiguo = find_project("como viene lo del naranjo?", projects)
+    assert {p["nombre"] for p in ambiguo} == {"El Naranjo 1", "El Naranjo 2"}
+
+    # sin acentos, como suele escribir la gente
+    sin_tilde = find_project("hola como viene mi lote en pueblo esther", [
+        {"id": "X6", "nombre": "Orígenes", "loc": "Soldini", "avanceGestion": 1, "avanceObra": 1}
+    ])
+    assert sin_tilde == []  # no debe inventar matches falsos
+    con_tilde_en_nombre = find_project("hola queria consultar por origenes", [
+        {"id": "X6", "nombre": "Orígenes", "loc": "Soldini", "avanceGestion": 1, "avanceObra": 1}
+    ])
+    assert len(con_tilde_en_nombre) == 1
 
     print("selftest OK")
 
