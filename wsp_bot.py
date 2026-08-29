@@ -28,24 +28,16 @@ import requests
 
 import panel_sync
 
-# ponytail: listas de palabras simples, no NLP. Ampliar a mano si aparecen casos que se escapan.
-PALABRAS_QUEJA = [
-    "puto", "puta", "mierda", "boludo", "pelotudo", "forro", "sinverguenza",
-    "estafa", "estafadores", "ladrones", "verguenza", "vergüenza",
-]
-PALABRAS_LEGAL = [
-    "abogado", "denuncia", "demanda", "juicio", "fiscal", "legal",
-    "defensa del consumidor", "juzgado", "escribano",
+FALLBACK_MESSAGES = [
+    "No encontre ese proyecto. Decime el nombre del barrio (ej: 'Campo Madero') y te cuento el estado.",
+    "Sigo sin ubicar esa obra. Proba solo con el nombre del barrio, por ejemplo 'Vitta' o 'Foresta'.",
+    "No logro identificar de que obra hablas. Si segui necesitando algo, mandame el nombre del barrio y seguimos.",
 ]
 
-RESPUESTA_QUEJA = (
-    "Entiendo tu molestia y lo lamento. Esto lo va a tomar una persona del "
-    "equipo para darte una respuesta completa, te contactan a la brevedad."
-)
-RESPUESTA_LEGAL = (
-    "Entiendo la situacion. Esto lo tiene que ver directamente el equipo "
-    "correspondiente, ya quedo derivado y te van a contactar a la brevedad."
-)
+# ponytail: historial en memoria por numero, se pierde si el proceso reinicia
+# (Render duerme/redespliega). Si hace falta que persista de verdad entre reinicios,
+# pasar a un archivo/DB chico.
+historial: dict[str, dict] = {}
 
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "")
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
@@ -86,30 +78,29 @@ def format_postventa_reply(p: dict) -> str:
     return "\n".join(lines)
 
 
-def needs_escalation(text_in: str) -> str | None:
-    """Detecta si el mensaje hay que derivarlo a una persona en vez de contestar con datos."""
-    t = text_in.lower()
-    if any(w in t for w in PALABRAS_LEGAL):
-        return "legal"
-    if any(w in t for w in PALABRAS_QUEJA):
-        return "queja"
-    return None
-
-
-def build_reply(text_in: str) -> str:
-    escalation = needs_escalation(text_in)
-    if escalation == "legal":
-        print(f"ESCALACION LEGAL: {text_in!r}")
-        return RESPUESTA_LEGAL
-    if escalation == "queja":
-        print(f"ESCALACION QUEJA: {text_in!r}")
-        return RESPUESTA_QUEJA
+def build_reply(text_in: str, from_number: str) -> str | None:
+    """None significa que el bot no contesta nada esta vez (ya intento varias veces)."""
+    estado = historial.setdefault(from_number, {"fallos": 0, "proyectos": set()})
 
     projects = panel_sync.get_projects()
     matches = panel_sync.find_project(text_in, projects)
+
     if not matches:
-        return "No encontre ese proyecto. Decime el nombre del barrio (ej: 'Campo Madero') y te cuento el estado."
-    return "\n\n".join(format_postventa_reply(p) for p in matches[:3])
+        estado["fallos"] += 1
+        if estado["fallos"] > len(FALLBACK_MESSAGES):
+            return None  # ya le dimos varias vueltas al mismo numero, no insistimos mas
+        return FALLBACK_MESSAGES[estado["fallos"] - 1]
+
+    estado["fallos"] = 0
+    nuevos = [p for p in matches if p["nombre"] not in estado["proyectos"]]
+    for p in matches:
+        estado["proyectos"].add(p["nombre"])
+
+    if not nuevos:
+        nombres = ", ".join(p["nombre"] for p in matches[:3])
+        return f"Sobre {nombres} no cambio nada desde la ultima vez que te conte. Si queres el detalle completo de nuevo, decime, o pasame otro barrio."
+
+    return "\n\n".join(format_postventa_reply(p) for p in nuevos[:3])
 
 
 def send_whatsapp_message(to: str, text: str):
@@ -147,7 +138,10 @@ class Handler(BaseHTTPRequestHandler):
             return  # eventos que no son mensajes de texto (status, entregado, etc.)
         from_number, text_in = parsed
         print(f"Mensaje recibido de {from_number}: {text_in!r}")
-        reply = build_reply(text_in)
+        reply = build_reply(text_in, from_number)
+        if reply is None:
+            print(f"Sin respuesta para {from_number} (ya se intento varias veces)")
+            return
         time.sleep(random.uniform(4, 9))  # ponytail: delay fijo random, no simula "escribiendo..." real
         send_whatsapp_message(from_number, reply)
 
@@ -178,15 +172,26 @@ def selftest():
         {"id": "X1", "nombre": "Campo Madero", "loc": "Ybarlucea", "avanceGestion": 100, "avanceObra": 97}
     ]
     try:
-        assert "Campo Madero" in build_reply("campo madero")
-        assert "No encontre" in build_reply("proyecto inexistente")
-        assert needs_escalation("esto es una estafa, ladrones") == "queja"
-        assert needs_escalation("voy a hacer una denuncia") == "legal"
-        assert needs_escalation("como va campo madero") is None
-        assert build_reply("esto es un boludo estafa") == RESPUESTA_QUEJA
-        assert build_reply("voy a llamar a mi abogado") == RESPUESTA_LEGAL
+        numero = "5493410000000"
+        historial.pop(numero, None)
+
+        primera = build_reply("campo madero", numero)
+        assert "Campo Madero" in primera
+
+        repetida = build_reply("campo madero", numero)
+        assert "no cambio nada" in repetida
+
+        n2 = "5493410000001"
+        historial.pop(n2, None)
+        f1 = build_reply("asdasd", n2)
+        f2 = build_reply("asdasd", n2)
+        f3 = build_reply("asdasd", n2)
+        f4 = build_reply("asdasd", n2)
+        assert f1 != f2 != f3  # no repite el mismo texto seguido
+        assert f4 is None  # despues de varios intentos, deja de responder
     finally:
         panel_sync.get_projects = original_get_projects
+        historial.clear()
 
     print("selftest OK")
 
