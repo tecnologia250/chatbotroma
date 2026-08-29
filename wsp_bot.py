@@ -58,12 +58,16 @@ def build_reply(text_in: str) -> str:
 
 
 def send_whatsapp_message(to: str, text: str):
-    requests.post(
+    resp = requests.post(
         GRAPH_URL,
         headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
         json={"messaging_product": "whatsapp", "to": to, "text": {"body": text}},
         timeout=15,
     )
+    if resp.status_code >= 400:
+        print(f"ERROR al enviar a WhatsApp ({resp.status_code}): {resp.text}")
+    else:
+        print(f"Mensaje enviado a {to}")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -87,6 +91,7 @@ class Handler(BaseHTTPRequestHandler):
         if parsed is None:
             return  # eventos que no son mensajes de texto (status, entregado, etc.)
         from_number, text_in = parsed
+        print(f"Mensaje recibido de {from_number}: {text_in!r}")
         send_whatsapp_message(from_number, build_reply(text_in))
 
     def log_message(self, format, *args):
