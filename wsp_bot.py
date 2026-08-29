@@ -29,9 +29,9 @@ import requests
 import panel_sync
 
 FALLBACK_MESSAGES = [
-    "No encontre ese proyecto. Decime el nombre del barrio (ej: 'Campo Madero') y te cuento el estado.",
-    "Sigo sin ubicar esa obra. Proba solo con el nombre del barrio, por ejemplo 'Vitta' o 'Foresta'.",
-    "No logro identificar de que obra hablas. Si segui necesitando algo, mandame el nombre del barrio y seguimos.",
+    "No te entendi bien cual obra me decis. Pasame el nombre del barrio (por ej. Campo Madero) y te cuento como viene.",
+    "Sigo sin ubicarla. Proba solo con el nombre, tipo Vitta o Foresta.",
+    "No me esta cerrando de que obra hablamos. Mandame el nombre y seguimos por aca.",
 ]
 
 # ponytail: historial en memoria por numero, se pierde si el proceso reinicia
@@ -63,19 +63,22 @@ def parse_incoming(body: dict) -> tuple[str, str] | None:
 
 
 def format_postventa_reply(p: dict) -> str:
-    """Respuesta de cara al cliente: sin direcciones, sin jerga legal/interna,
-    sin sugerir reuniones o visitas. Todo se resuelve por este chat."""
-    lines = [f"Te cuento el estado de *{p['nombre']}*:"]
-    lines.append(f"- Avance de gestion y tramites: {p.get('avanceGestion', '?')}%")
-    lines.append(f"- Avance de obra: {p.get('avanceObra', '?')}%")
+    """Respuesta de cara al cliente: en tono de charla, como la escribiria una
+    persona, sin bullets ni formato de informe. Sin direcciones, sin jerga legal/
+    interna, sin sugerir reuniones o visitas. Todo se resuelve por este chat."""
+    partes = [
+        f"Te cuento como viene {p['nombre']}: la gestion y los tramites estan "
+        f"al {p.get('avanceGestion', '?')}%, y la obra en si al {p.get('avanceObra', '?')}%."
+    ]
     rubros = p.get("obra", [])
-    if rubros:
-        lines.append("\nDetalle de obra:")
-        for rubro in rubros:
-            estado = "Completo" if rubro.get("p") == 100 else f"En curso ({rubro.get('p', '?')}%)"
-            lines.append(f"  - {rubro.get('r', '')}: {estado}")
-    lines.append("\nCualquier consulta la resolvemos por acá mismo. Contame si necesitás algo más.")
-    return "\n".join(lines)
+    completos = [r.get("r", "") for r in rubros if r.get("p") == 100]
+    en_curso = [r.get("r", "") for r in rubros if r.get("p") != 100]
+    if completos:
+        partes.append(f"Ya esta terminado: {', '.join(completos)}.")
+    if en_curso:
+        partes.append(f"Todavia en curso: {', '.join(en_curso)}.")
+    partes.append("Cualquier cosa me decis y seguimos charlando por aca.")
+    return " ".join(partes)
 
 
 def build_reply(text_in: str, from_number: str) -> str | None:
@@ -98,7 +101,7 @@ def build_reply(text_in: str, from_number: str) -> str | None:
 
     if not nuevos:
         nombres = ", ".join(p["nombre"] for p in matches[:3])
-        return f"Sobre {nombres} no cambio nada desde la ultima vez que te conte. Si queres el detalle completo de nuevo, decime, o pasame otro barrio."
+        return f"De {nombres} no hay novedades desde la ultima vez que hablamos. Si queres te repito todo de nuevo, o me preguntas por otro barrio."
 
     return "\n\n".join(format_postventa_reply(p) for p in nuevos[:3])
 
@@ -179,7 +182,7 @@ def selftest():
         assert "Campo Madero" in primera
 
         repetida = build_reply("campo madero", numero)
-        assert "no cambio nada" in repetida
+        assert "no hay novedades" in repetida
 
         n2 = "5493410000001"
         historial.pop(n2, None)
