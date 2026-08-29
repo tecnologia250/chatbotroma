@@ -19,12 +19,33 @@ falta exponer el puerto 8000, por ejemplo con: ngrok http 8000
 """
 import json
 import os
+import random
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import requests
 
 import panel_sync
+
+# ponytail: listas de palabras simples, no NLP. Ampliar a mano si aparecen casos que se escapan.
+PALABRAS_QUEJA = [
+    "puto", "puta", "mierda", "boludo", "pelotudo", "forro", "sinverguenza",
+    "estafa", "estafadores", "ladrones", "verguenza", "vergüenza",
+]
+PALABRAS_LEGAL = [
+    "abogado", "denuncia", "demanda", "juicio", "fiscal", "legal",
+    "defensa del consumidor", "juzgado", "escribano",
+]
+
+RESPUESTA_QUEJA = (
+    "Entiendo tu molestia y lo lamento. Esto lo va a tomar una persona del "
+    "equipo para darte una respuesta completa, te contactan a la brevedad."
+)
+RESPUESTA_LEGAL = (
+    "Entiendo la situacion. Esto lo tiene que ver directamente el equipo "
+    "correspondiente, ya quedo derivado y te van a contactar a la brevedad."
+)
 
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "")
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
@@ -55,8 +76,6 @@ def format_postventa_reply(p: dict) -> str:
     lines = [f"Te cuento el estado de *{p['nombre']}*:"]
     lines.append(f"- Avance de gestion y tramites: {p.get('avanceGestion', '?')}%")
     lines.append(f"- Avance de obra: {p.get('avanceObra', '?')}%")
-    if p.get("entrega"):
-        lines.append(f"- Entrega estimada: {p['entrega']}")
     rubros = p.get("obra", [])
     if rubros:
         lines.append("\nDetalle de obra:")
@@ -67,7 +86,25 @@ def format_postventa_reply(p: dict) -> str:
     return "\n".join(lines)
 
 
+def needs_escalation(text_in: str) -> str | None:
+    """Detecta si el mensaje hay que derivarlo a una persona en vez de contestar con datos."""
+    t = text_in.lower()
+    if any(w in t for w in PALABRAS_LEGAL):
+        return "legal"
+    if any(w in t for w in PALABRAS_QUEJA):
+        return "queja"
+    return None
+
+
 def build_reply(text_in: str) -> str:
+    escalation = needs_escalation(text_in)
+    if escalation == "legal":
+        print(f"ESCALACION LEGAL: {text_in!r}")
+        return RESPUESTA_LEGAL
+    if escalation == "queja":
+        print(f"ESCALACION QUEJA: {text_in!r}")
+        return RESPUESTA_QUEJA
+
     projects = panel_sync.get_projects()
     matches = panel_sync.find_project(text_in, projects)
     if not matches:
@@ -110,7 +147,9 @@ class Handler(BaseHTTPRequestHandler):
             return  # eventos que no son mensajes de texto (status, entregado, etc.)
         from_number, text_in = parsed
         print(f"Mensaje recibido de {from_number}: {text_in!r}")
-        send_whatsapp_message(from_number, build_reply(text_in))
+        reply = build_reply(text_in)
+        time.sleep(random.uniform(4, 9))  # ponytail: delay fijo random, no simula "escribiendo..." real
+        send_whatsapp_message(from_number, reply)
 
     def log_message(self, format, *args):
         pass  # silencia el log de acceso por request
@@ -141,6 +180,11 @@ def selftest():
     try:
         assert "Campo Madero" in build_reply("campo madero")
         assert "No encontre" in build_reply("proyecto inexistente")
+        assert needs_escalation("esto es una estafa, ladrones") == "queja"
+        assert needs_escalation("voy a hacer una denuncia") == "legal"
+        assert needs_escalation("como va campo madero") is None
+        assert build_reply("esto es un boludo estafa") == RESPUESTA_QUEJA
+        assert build_reply("voy a llamar a mi abogado") == RESPUESTA_LEGAL
     finally:
         panel_sync.get_projects = original_get_projects
 
