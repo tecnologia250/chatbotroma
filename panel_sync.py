@@ -77,8 +77,19 @@ def get_projects(html: str | None = None) -> list:
     return js_literal_to_json(literal)
 
 
+# ponytail: apodos a mano que usan los clientes y no coinciden con nombre/localidad
+# del panel. Sumar una linea aca cada vez que aparezca un caso nuevo.
+ALIASES = {
+    "comunidad evolutiva": "CEPE",
+}
+
+
 def find_project(query: str, projects: list) -> list:
     q = query.lower()
+    for alias, nombre_real in ALIASES.items():
+        if alias in q:
+            q = nombre_real.lower()
+            break
     return [p for p in projects if q in p.get("nombre", "").lower() or q in p.get("loc", "").lower()]
 
 
@@ -102,18 +113,24 @@ def selftest():
     otherVar = 1;
     PROJS = [
       {id:"X1", nombre:"Proyecto Test", loc:"Rosario", avanceGestion:50, avanceObra:20, urgente:true, nota:"Nota con \\"comillas\\" y emoji"},
+      {id:"X2", nombre:"CEPE", loc:"Pueblo Esther", avanceGestion:90, avanceObra:80, urgente:false, nota:""},
     ];
     OTHER = [1,2,3];
     '''
     fake_html = f"<html><script>{fake_script}</script></html>"
     projects = get_projects(fake_html)
-    assert len(projects) == 1
+    assert len(projects) == 2
     assert projects[0]["nombre"] == "Proyecto Test"
     assert projects[0]["urgente"] is True
     found = find_project("rosario", projects)
     assert len(found) == 1
     text = format_status(found[0])
     assert "URGENTE" in text
+
+    alias_found = find_project("cuando entrega mi lote de comunidad evolutiva", projects)
+    assert len(alias_found) == 1
+    assert alias_found[0]["nombre"] == "CEPE"
+
     print("selftest OK")
 
 
