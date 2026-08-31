@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""
+Padron de clientes de Grupo Roma. Identifica al cliente por proyecto + lote +
+manzana (y apellido si el lote figura a nombre de varios) para que el bot de
+WhatsApp lo salude por su nombre y le pase el avance de SU obra.
+
+Fuente: data_clients.xlsx (mismo formato que 'data clients.xlsx' original).
+Para actualizar el padron, reemplazar ese archivo y listo.
+
+Uso:
+    python clientes.py "campo madero" 45 G
+    python clientes.py --selftest
+"""
+import os
+import re
+import sys
+import unicodedata
+from functools import lru_cache
+
+XLSX_PATH = os.path.join(os.path.dirname(__file__), "data_clients.xlsx")
+
+# Proyecto tal como figura en el Excel  ->  nombre del proyecto en el panel de
+# obra (panel_sync). None = el panel todavia no tiene ese proyecto: al cliente
+# lo identificamos igual pero no hay % de avance para darle.
+# ATENCION: revisar las marcadas con (?) -- no estaba claro el equivalente.
+PROYECTO_PANEL = {
+    "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER": "CEPE",
+    "LOS MUCHACHOS - PIÑERO": "Los Muchachos",
+    "CAMPO MADERO - IBARLUCEA": "Campo Madero",
+    "EL NARANJO 2 - IBARLUCEA": "El Naranjo 2",
+    "TIERRA DE AUTORES - PUEBLO ESTHER": "Tierra de Autores",
+    "COMUNIDAD EVOLUTIVA - ZAVALLA": "CEZA",
+    "Clos del Este 1 / Ciudades del Vino": "Clos del Este",
+    "EL NARANJO - IBARLUCEA": "El Naranjo",
+    "ORIGENES - SOLDINI": "Orígenes",
+    "CAMPO MADERO 2- IBARLUCEA": "Campo Madero 2",
+    "CAMPO MADERO 2 - ROMA": "Campo Madero 2",       # (?)
+    "COMUNIDAD EVOLUTIVA - ROMA": "CEPE",            # (?)
+    "VITTA - GENERAL LAGOS": "Vitta",
+    "VITTA RIO - GENERAL LAGOS": "Vitta Río",
+    "Vita Norte": "Vitta Norte",
+    "ORIGENES - ROMA": "Orígenes",                   # (?) puede ser Orígenes 2
+    "FORESTA": "Foresta",
+    "VITTA URBANO": None,
+    "ECO PUEBLO": None,
+    "LOCALES ECOPUEBLO": None,
+    "Lomas del Parana": None,
+    "ROMA MANAGEMENT": None,
+    "PEREZ": None,
+}
+
+# Frases con las que un cliente nombraria cada proyecto. Gana la mas larga que
+# aparezca en el mensaje. Sumar frases cuando el bot no reconozca un caso real.
+TRIGGERS = {
+    "CAMPO MADERO 2- IBARLUCEA": ["campo madero 2", "campo madero ii"],
+    "CAMPO MADERO 2 - ROMA": [],
+    "CAMPO MADERO - IBARLUCEA": ["campo madero"],
+    "EL NARANJO 2 - IBARLUCEA": ["el naranjo 2", "naranjo 2"],
+    "EL NARANJO - IBARLUCEA": ["el naranjo", "naranjo"],
+    "COMUNIDAD EVOLUTIVA - ZAVALLA": ["comunidad evolutiva zavalla", "evolutiva zavalla", "ceza"],
+    "COMUNIDAD EVOLUTIVA - ROMA": ["comunidad evolutiva roma", "evolutiva roma"],
+    "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER": ["comunidad evolutiva", "evolutiva pueblo esther", "cepe"],
+    "TIERRA DE AUTORES - PUEBLO ESTHER": ["tierra de autores"],
+    "LOS MUCHACHOS - PIÑERO": ["los muchachos", "muchachos"],
+    "Clos del Este 1 / Ciudades del Vino": ["clos del este", "ciudades del vino", "clos"],
+    "ORIGENES - SOLDINI": ["origenes soldini", "origenes"],
+    "ORIGENES - ROMA": ["origenes roma"],
+    "VITTA RIO - GENERAL LAGOS": ["vitta rio", "vita rio"],
+    "Vita Norte": ["vitta norte", "vita norte"],
+    "VITTA URBANO": ["vitta urbano", "vita urbano"],
+    "VITTA - GENERAL LAGOS": ["vitta", "vita"],
+    "LOCALES ECOPUEBLO": ["locales ecopueblo", "locales eco pueblo"],
+    "ECO PUEBLO": ["eco pueblo", "ecopueblo"],
+    "Lomas del Parana": ["lomas del parana", "lomas"],
+    "FORESTA": ["foresta"],
+    "ROMA MANAGEMENT": ["roma management"],
+    "PEREZ": [],
+}
+
+
+def _norm(s: str) -> str:
+    """Minusculas, sin tildes, espacios colapsados (la gente escribe rapido)."""
+    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"\s+", " ", s.lower()).strip()
+
+
+def _celda(v) -> str:
+    """openpyxl devuelve los numeros como float ('17.0'). Lote/Manzana/DNI son
+    enteros conceptualmente, asi que sacamos el '.0' para poder comparar contra
+    lo que escribe el cliente ('lote 17')."""
+    if v is None:
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return str(v).strip()
+
+
+@lru_cache(maxsize=1)
+def _padron() -> list:
+    """Lee el Excel una sola vez. Cada fila -> dict {columna: valor_str}."""
+    from openpyxl import load_workbook
+
+    wb = load_workbook(XLSX_PATH, read_only=True, data_only=True)
+    ws = wb.active
+    it = ws.iter_rows(values_only=True)
+    header = [str(h).strip() if h is not None else "" for h in next(it)]
+    filas = []
+    for row in it:
+        d = {header[i]: _celda(v) for i, v in enumerate(row) if i < len(header)}
+        if d.get("Proyecto"):
+            filas.append(d)
+    wb.close()
+    return filas
+
+
+def _word_in(needle: str, haystack_norm: str) -> bool:
+    n = _norm(needle)
+    if not n:
+        return False
+    return re.search(r"(?<!\w)" + re.escape(n) + r"(?!\w)", haystack_norm) is not None
+
+
+def match_proyectos(text: str) -> list:
+    """Proyecto(s) del Excel que menciona el mensaje. Devuelve el de la frase mas
+    larga que matchee; varios solo si empatan en longitud (ej. 'campo madero'
+    solo, cuando existe Campo Madero y Campo Madero 2 -> se resuelve despues con
+    el lote/manzana)."""
+    t = _norm(text)
+    hits = []  # (largo_frase, proyecto)
+    for proyecto, frases in TRIGGERS.items():
+        for frase in frases:
+            if _word_in(frase, t):
+                hits.append((len(frase), proyecto))
+    if not hits:
+        return []
+    top = max(h[0] for h in hits)
+    return sorted({p for n, p in hits if n == top})
+
+
+_LOTE_RE = re.compile(
+    r"\blote(?:\s+(?:n[oº°]?|nro|numero|num|es|el|la))*\s*[.\-:#]?\s*(\d{1,5}[a-z]?)\b", re.I)
+_MZ_RE = re.compile(
+    r"\b(?:manzana|mzna|mza|mz)(?:\s+(?:n[oº°]?|nro|numero|num|es|el|la))*\s*[.\-:#]?\s*([a-z]\d?|\d{1,3})\b", re.I)
+
+
+def parse_lote_manzana(text: str):
+    """(lote, manzana) que aparecen en el mensaje, o None cada uno si no estan.
+    Pide palabras clave ('lote', 'manzana'/'mz') para no adivinar mal entre dos
+    numeros sueltos."""
+    t = _norm(text)
+    lote = _LOTE_RE.search(t)
+    mz = _MZ_RE.search(t)
+    return (lote.group(1).upper() if lote else None,
+            mz.group(1).upper() if mz else None)
+
+
+def _k(v: str) -> str:
+    return (v or "").strip().upper()
+
+
+def buscar(proyectos, lote: str, manzana: str) -> list:
+    lote, manzana = _k(lote), _k(manzana)
+    proyectos = set(proyectos)
+    return [r for r in _padron()
+            if r.get("Proyecto") in proyectos
+            and _k(r.get("Lote")) == lote and _k(r.get("Manzana")) == manzana]
+
+
+def filtrar_apellido(filas, text: str) -> list:
+    t = _norm(text)
+    return [r for r in filas if _word_in(r.get("Apellido", ""), t)]
+
+
+def panel_nombre(proyecto_excel: str):
+    return PROYECTO_PANEL.get(proyecto_excel)
+
+
+def selftest():
+    global _padron
+    fake = [
+        {"Apellido": "Gomez", "Nombre": "Ana", "Proyecto": "CAMPO MADERO - IBARLUCEA", "Lote": "45", "Manzana": "G"},
+        {"Apellido": "Perez", "Nombre": "Juan", "Proyecto": "CAMPO MADERO - IBARLUCEA", "Lote": "45", "Manzana": "G"},
+        {"Apellido": "Lopez", "Nombre": "Eva", "Proyecto": "CAMPO MADERO 2- IBARLUCEA", "Lote": "45", "Manzana": "G"},
+        {"Apellido": "Diaz", "Nombre": "Leo", "Proyecto": "COMUNIDAD EVOLUTIVA - ZAVALLA", "Lote": "12", "Manzana": "A2"},
+    ]
+    orig = _padron
+    _padron = lambda: fake
+    try:
+        assert match_proyectos("hola soy de campo madero") == ["CAMPO MADERO - IBARLUCEA"]
+        assert match_proyectos("mi lote de campo madero 2") == ["CAMPO MADERO 2- IBARLUCEA"]
+        assert match_proyectos("comunidad evolutiva zavalla") == ["COMUNIDAD EVOLUTIVA - ZAVALLA"]
+        assert match_proyectos("estoy en comunidad evolutiva") == ["COMUNIDAD EVOLUTIVA - PUEBLO ESTHER"]
+        assert match_proyectos("hola que tal como andan") == []
+
+        assert parse_lote_manzana("lote 45 manzana G") == ("45", "G")
+        assert parse_lote_manzana("mi lote es el 45, mz A2") == ("45", "A2")
+        assert parse_lote_manzana("manzana 3 lote 7") == ("7", "3")
+        assert parse_lote_manzana("no tengo ni idea") == (None, None)
+        assert parse_lote_manzana("lote 4a mz B") == ("4A", "B")
+
+        assert len(buscar(["CAMPO MADERO - IBARLUCEA"], "45", "g")) == 2
+        assert len(buscar(["CAMPO MADERO 2- IBARLUCEA"], "45", "G")) == 1
+        assert len(buscar(["COMUNIDAD EVOLUTIVA - ZAVALLA"], "12", "a2")) == 1
+        assert buscar(["CAMPO MADERO - IBARLUCEA"], "999", "Z") == []
+
+        dos = buscar(["CAMPO MADERO - IBARLUCEA"], "45", "G")
+        assert [r["Apellido"] for r in filtrar_apellido(dos, "mi apellido es perez")] == ["Perez"]
+        assert filtrar_apellido(dos, "no digo apellido") == []
+
+        assert panel_nombre("CAMPO MADERO - IBARLUCEA") == "Campo Madero"
+        assert panel_nombre("ECO PUEBLO") is None
+    finally:
+        _padron = orig
+    print("selftest OK")
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
+        selftest()
+        sys.exit(0)
+    if len(sys.argv) >= 4:
+        proys = match_proyectos(sys.argv[1]) or list(PROYECTO_PANEL)
+        for r in buscar(proys, sys.argv[2], sys.argv[3]):
+            print(f"{r.get('Apellido')}, {r.get('Nombre')} | {r.get('Proyecto')} "
+                  f"| lote {r.get('Lote')} mz {r.get('Manzana')} | panel: {panel_nombre(r.get('Proyecto'))}")
+    else:
+        print(__doc__)

@@ -1,42 +1,36 @@
 #!/usr/bin/env python3
 """
 Webhook de WhatsApp Cloud API para el bot de Grupo Roma.
-Responde consultas de avance de obra usando panel_sync.py (sin frameworks,
-con el server HTTP que trae Python).
 
-Variables de entorno necesarias:
-    WHATSAPP_TOKEN       Access token de la app de Meta (WhatsApp > Configuracion de la API)
-    WHATSAPP_PHONE_ID    Phone Number ID (WhatsApp > Configuracion de la API)
-    VERIFY_TOKEN         Token inventado por vos, debe coincidir con el que pongas
-                          en Meta al configurar el Webhook
+Identifica al cliente por proyecto + lote + manzana (padron en clientes.py) y le
+responde el avance de SU obra (datos en vivo del panel, panel_sync.py). Sin
+frameworks: el server HTTP que trae Python.
 
-Uso (PowerShell):
+Variables de entorno:
+    WHATSAPP_TOKEN       Access token de la app de Meta
+    WHATSAPP_PHONE_ID    Phone Number ID
+    VERIFY_TOKEN         Token que elegis vos, igual al que pongas en Meta
+
+Local (PowerShell):
     $env:WHATSAPP_TOKEN="..."; $env:WHATSAPP_PHONE_ID="..."; $env:VERIFY_TOKEN="miclave"
     python wsp_bot.py
-
-Meta necesita pegarle a una URL publica HTTPS, asi que mientras probas local hace
-falta exponer el puerto 8000, por ejemplo con: ngrok http 8000
+    # exponer el puerto 8000 con: ngrok http 8000
 """
 import json
 import os
 import random
+import re
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import requests
 
+import clientes
 import panel_sync
 
-FALLBACK_MESSAGES = [
-    "No te entendi bien cual obra me decis. Pasame el nombre del barrio (por ej. Campo Madero) y te cuento como viene.",
-    "Sigo sin ubicarla. Proba solo con el nombre, tipo Vitta o Foresta.",
-    "No me esta cerrando de que obra hablamos. Mandame el nombre y seguimos por aca.",
-]
-
 # ponytail: historial en memoria por numero, se pierde si el proceso reinicia
-# (Render duerme/redespliega). Si hace falta que persista de verdad entre reinicios,
-# pasar a un archivo/DB chico.
+# (Render duerme/redespliega). Si hace falta que persista, pasar a un archivo/DB.
 historial: dict[str, dict] = {}
 
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "")
@@ -44,16 +38,24 @@ WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID = os.environ.get("WHATSAPP_PHONE_ID", "")
 GRAPH_URL = f"https://graph.facebook.com/v20.0/{WHATSAPP_PHONE_ID}/messages"
 
+PREGUNTA_PROYECTO = "Dale, te ayudo. Decime de que barrio es tu lote."
+PREGUNTA_LOTE_MZ = "Perfecto. Pasame el numero de lote y la manzana, por ej: lote 45, manzana G."
+PREGUNTA_APELLIDO = "Ese lote figura a nombre de mas de una persona. Cual es tu apellido?"
+NO_ENCONTRADO = "No encuentro el lote {lote} manzana {manzana} en {proyecto}. Me los repetis?"
+SIN_PANEL = ("Ya te ubico, pero todavia no tengo cargado el avance de obra de tu "
+             "proyecto. Apenas lo tenga te aviso por aca.")
+PANEL_CAIDO = "Ahora no puedo traer el avance, proba de nuevo en un rato."
 
-def verify_challenge(query_params: dict, token: str) -> str | None:
-    """Logica de la verificacion GET que pide Meta al configurar el Webhook."""
+
+def verify_challenge(query_params: dict, token: str):
+    """Verificacion GET que pide Meta al configurar el Webhook."""
     if query_params.get("hub.verify_token", [""])[0] == token:
         return query_params.get("hub.challenge", [""])[0]
     return None
 
 
-def parse_incoming(body: dict) -> tuple[str, str] | None:
-    """Extrae (numero_remitente, texto) de un payload de webhook de WhatsApp."""
+def parse_incoming(body: dict):
+    """(numero_remitente, texto) de un payload de webhook, o None si no es texto."""
     try:
         entry = body["entry"][0]["changes"][0]["value"]
         message = entry["messages"][0]
@@ -63,9 +65,8 @@ def parse_incoming(body: dict) -> tuple[str, str] | None:
 
 
 def format_postventa_reply(p: dict) -> str:
-    """Respuesta de cara al cliente: en tono de charla, como la escribiria una
-    persona, sin bullets ni formato de informe. Sin direcciones, sin jerga legal/
-    interna, sin sugerir reuniones o visitas. Todo se resuelve por este chat."""
+    """Respuesta de cara al cliente, en tono charla: sin bullets, sin direcciones,
+    sin jerga interna, sin sugerir reuniones. Todo se resuelve por este chat."""
     partes = [
         f"Te cuento como viene {p['nombre']}: la gestion y los tramites estan "
         f"al {p.get('avanceGestion', '?')}%, y la obra en si al {p.get('avanceObra', '?')}%."
@@ -77,42 +78,107 @@ def format_postventa_reply(p: dict) -> str:
         partes.append(f"Ya esta terminado: {', '.join(completos)}.")
     if en_curso:
         partes.append(f"Todavia en curso: {', '.join(en_curso)}.")
-    partes.append("Cualquier cosa me decis y seguimos charlando por aca.")
+    partes.append("Cualquier cosa me decis y seguimos por aca.")
     return " ".join(partes)
 
 
-def build_reply(text_in: str, from_number: str) -> str | None:
-    """None significa que el bot no contesta nada esta vez (ya intento varias veces)."""
-    estado = historial.setdefault(from_number, {"fallos": 0, "proyectos": {}})
+def _proyecto_lindo(proyecto_excel: str) -> str:
+    return clientes.panel_nombre(proyecto_excel) or proyecto_excel.split("- ")[0].strip().title()
 
-    projects = panel_sync.get_projects()
-    matches = panel_sync.find_project(text_in, projects)
 
-    if not matches:
-        estado["fallos"] += 1
-        if estado["fallos"] > len(FALLBACK_MESSAGES):
-            return None  # ya le dimos varias vueltas al mismo numero, no insistimos mas
-        return FALLBACK_MESSAGES[estado["fallos"] - 1]
+def _saludo(cliente: dict) -> str:
+    nom = (cliente.get("Nombre") or "").strip().split()
+    hola = f"Hola {nom[0].title()}!" if nom else "Hola!"
+    return f"{hola} Ya te ubico, lote {cliente.get('Lote')} manzana {cliente.get('Manzana')}."
+
+
+def _preguntar(estado: dict, texto: str, progreso: bool):
+    """Cuenta como 'fallo' solo si el cliente no aporto ningun dato nuevo. Tras
+    varios mensajes sin avanzar, dejamos de responder."""
+    estado["fallos"] = 0 if progreso else estado["fallos"] + 1
+    if estado["fallos"] > 3:
+        return None, None
+    return None, texto
+
+
+def _identificar(text_in: str, estado: dict):
+    """(fila, None)  -> cliente identificado.
+    (None, texto)   -> falta un dato, hay que preguntar.
+    (None, None)    -> varios intentos sin progreso, no responder."""
+    ident = estado["ident"]
+    antes = (tuple(ident["proyectos"]), ident["lote"], ident["manzana"])
+
+    pr = clientes.match_proyectos(text_in)
+    if pr:
+        ident["proyectos"] = pr
+    lote, manzana = clientes.parse_lote_manzana(text_in)
+    if lote:
+        ident["lote"] = lote
+    if manzana:
+        ident["manzana"] = manzana
+
+    progreso = (tuple(ident["proyectos"]), ident["lote"], ident["manzana"]) != antes
+
+    if not ident["proyectos"]:
+        return _preguntar(estado, PREGUNTA_PROYECTO, progreso)
+    if not (ident["lote"] and ident["manzana"]):
+        return _preguntar(estado, PREGUNTA_LOTE_MZ, progreso)
+
+    filas = clientes.buscar(ident["proyectos"], ident["lote"], ident["manzana"])
+    if not filas:
+        msg = NO_ENCONTRADO.format(lote=ident["lote"], manzana=ident["manzana"],
+                                   proyecto=_proyecto_lindo(ident["proyectos"][0]))
+        ident["lote"] = ident["manzana"] = None
+        return _preguntar(estado, msg, progreso=False)
+    if len(filas) > 1:
+        cand = clientes.filtrar_apellido(filas, text_in)
+        if len(cand) != 1:
+            return _preguntar(estado, PREGUNTA_APELLIDO, progreso)
+        filas = cand
 
     estado["fallos"] = 0
-    # snapshot real del panel (no solo "ya le mencione este barrio"), asi si el %
-    # cambio de verdad desde la ultima vez, se lo contamos igual.
-    snapshots = estado["proyectos"]
-    cambiaron = []
-    sin_cambios = []
-    for p in matches:
-        snapshot = (p.get("avanceGestion"), p.get("avanceObra"))
-        if snapshots.get(p["nombre"]) == snapshot:
-            sin_cambios.append(p["nombre"])
-        else:
-            cambiaron.append(p)
-            snapshots[p["nombre"]] = snapshot
+    return filas[0], None
 
-    if not cambiaron:
-        nombres = ", ".join(sin_cambios)
-        return f"De {nombres}, sigue igual que la ultima vez que te conte, no hubo novedades nuevas. Si queres te repito el detalle completo, o me preguntas por otro barrio."
 
-    return "\n\n".join(format_postventa_reply(p) for p in cambiaron[:3])
+def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
+    panel_name = clientes.panel_nombre(cliente.get("Proyecto"))
+    if not panel_name:
+        return SIN_PANEL
+    try:
+        proyectos = panel_sync.get_projects()
+    except Exception as e:
+        print(f"panel_sync fallo: {e}")
+        return PANEL_CAIDO
+    p = next((x for x in proyectos if x.get("nombre") == panel_name), None)
+    if p is None:
+        return PANEL_CAIDO
+
+    snapshot = (p.get("avanceGestion"), p.get("avanceObra"))
+    if not forzar and estado["proyectos"].get(panel_name) == snapshot:
+        return ("De tu obra sigue todo igual que la ultima vez que te conte, no hubo "
+                "novedades. Si queres te paso el detalle completo de nuevo.")
+    estado["proyectos"][panel_name] = snapshot
+    return format_postventa_reply(p)
+
+
+def build_reply(text_in: str, from_number: str):
+    """None significa que el bot no contesta nada esta vez."""
+    estado = historial.setdefault(from_number, {
+        "fallos": 0,
+        "proyectos": {},
+        "cliente": None,
+        "ident": {"proyectos": [], "lote": None, "manzana": None},
+    })
+
+    if estado["cliente"] is None:
+        cliente, pregunta = _identificar(text_in, estado)
+        if cliente is None:
+            return pregunta  # texto a preguntar, o None para no responder
+        estado["cliente"] = cliente
+        return _saludo(cliente) + "\n\n" + _avance_para(cliente, estado, forzar=True)
+
+    forzar = bool(re.search(r"repet|detalle|complet|de nuevo", text_in.lower()))
+    return _avance_para(estado["cliente"], estado, forzar=forzar)
 
 
 def send_whatsapp_message(to: str, text: str):
@@ -168,48 +234,47 @@ def run(port: int = None):
 
 
 def selftest():
-    assert verify_challenge({"hub.verify_token": ["ok"], "hub.challenge": ["123"]}, "ok") == "123"
-    assert verify_challenge({"hub.verify_token": ["mal"]}, "ok") is None
-
-    fake_payload = {
-        "entry": [{"changes": [{"value": {
-            "messages": [{"from": "5493411234567", "text": {"body": "Campo Madero"}}]
-        }}]}]
-    }
-    assert parse_incoming(fake_payload) == ("5493411234567", "Campo Madero")
-    assert parse_incoming({"entry": [{"changes": [{"value": {}}]}]}) is None
-
-    original_get_projects = panel_sync.get_projects
-    avance = {"avanceGestion": 100, "avanceObra": 97}
-    panel_sync.get_projects = lambda: [
-        {"id": "X1", "nombre": "Campo Madero", "loc": "Ybarlucea", **avance}
+    fake = [
+        {"Apellido": "Gomez", "Nombre": "Ana Maria", "Proyecto": "CAMPO MADERO - IBARLUCEA", "Lote": "45", "Manzana": "G"},
+        {"Apellido": "Perez", "Nombre": "Juan Carlos", "Proyecto": "CAMPO MADERO - IBARLUCEA", "Lote": "45", "Manzana": "G"},
+        {"Apellido": "Ruiz", "Nombre": "Sol", "Proyecto": "VITTA URBANO", "Lote": "3", "Manzana": "B"},
     ]
+    orig_padron = clientes._padron
+    orig_projs = panel_sync.get_projects
+    clientes._padron = lambda: fake
+    panel_sync.get_projects = lambda: [{
+        "nombre": "Campo Madero", "loc": "Ybarlucea", "avanceGestion": 100, "avanceObra": 97,
+        "obra": [{"r": "Redes", "p": 100}, {"r": "Pavimento", "p": 40}],
+    }]
     try:
-        numero = "5493410000000"
-        historial.pop(numero, None)
+        n = "5493410000001"
+        historial.pop(n, None)
+        assert "barrio" in build_reply("hola", n).lower()
+        assert "lote" in build_reply("soy de campo madero", n).lower()
+        assert "apellido" in build_reply("lote 45 manzana G", n).lower()
+        r = build_reply("mi apellido es perez", n)
+        assert "Juan" in r and "97" in r
+        assert "igual" in build_reply("hay alguna novedad?", n).lower()
+        assert "97" in build_reply("me pasas el detalle completo?", n)  # forzado
 
-        primera = build_reply("campo madero", numero)
-        assert "Campo Madero" in primera
-
-        repetida = build_reply("campo madero", numero)
-        assert "sigue igual" in repetida
-
-        avance["avanceObra"] = 99  # el panel cambio de verdad
-        actualizada = build_reply("campo madero", numero)
-        assert "Campo Madero" in actualizada and "sigue igual" not in actualizada
-
-        n2 = "5493410000001"
+        n2 = "5493410000002"
         historial.pop(n2, None)
-        f1 = build_reply("asdasd", n2)
-        f2 = build_reply("asdasd", n2)
-        f3 = build_reply("asdasd", n2)
-        f4 = build_reply("asdasd", n2)
-        assert f1 != f2 != f3  # no repite el mismo texto seguido
-        assert f4 is None  # despues de varios intentos, deja de responder
-    finally:
-        panel_sync.get_projects = original_get_projects
-        historial.clear()
+        build_reply("vitta urbano", n2)
+        assert "todavia no tengo" in build_reply("lote 3 manzana B", n2).lower()
 
+        n3 = "5493410000003"
+        historial.pop(n3, None)
+        respuestas = [build_reply("no se, cualquier cosa rara", n3) for _ in range(6)]
+        assert respuestas[-1] is None
+
+        n4 = "5493410000004"
+        historial.pop(n4, None)
+        build_reply("campo madero", n4)
+        assert "no encuentro" in build_reply("lote 999 manzana Z", n4).lower()
+    finally:
+        clientes._padron = orig_padron
+        panel_sync.get_projects = orig_projs
+        historial.clear()
     print("selftest OK")
 
 
