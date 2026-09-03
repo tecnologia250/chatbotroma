@@ -20,9 +20,13 @@ import json
 import os
 import random
 import re
+import sys
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
+
+# Render no usa TTY: sin esto los print() quedan en buffer y no aparecen en los logs.
+sys.stdout.reconfigure(line_buffering=True)
 
 import requests
 
@@ -279,8 +283,6 @@ def selftest():
 
 
 if __name__ == "__main__":
-    import sys
-
     if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
         selftest()
         sys.exit(0)
