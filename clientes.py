@@ -141,17 +141,25 @@ _LOTE_RE = re.compile(
     r"\blote(?:\s+(?:n[oº°]?|nro|numero|num|es|el|la))*\s*[.\-:#]?\s*(\d{1,5}[a-z]?)\b", re.I)
 _MZ_RE = re.compile(
     r"\b(?:manzana|mzna|mza|mz)(?:\s+(?:n[oº°]?|nro|numero|num|es|el|la))*\s*[.\-:#]?\s*([a-z]\d?|\d{1,3})\b", re.I)
+# la manzana pegada al lote sin decir la palabra "manzana" (ej. "lote 129 G",
+# "lote 129, G"): una letra sola (+ opcional un digito, ej. "A2") justo despues.
+_MZ_PEGADA_RE = re.compile(r"\s*[,:]?\s*([a-z]\d?)\b", re.I)
 
 
 def parse_lote_manzana(text: str):
     """(lote, manzana) que aparecen en el mensaje, o None cada uno si no estan.
-    Pide palabras clave ('lote', 'manzana'/'mz') para no adivinar mal entre dos
-    numeros sueltos."""
+    Pide la palabra 'lote' y, para la manzana, 'manzana'/'mz' o (si ya hay lote)
+    una letra pegada justo despues -- para no adivinar mal entre numeros sueltos."""
     t = _norm(text)
-    lote = _LOTE_RE.search(t)
-    mz = _MZ_RE.search(t)
-    return (lote.group(1).upper() if lote else None,
-            mz.group(1).upper() if mz else None)
+    lote_m = _LOTE_RE.search(t)
+    mz_m = _MZ_RE.search(t)
+    lote = lote_m.group(1).upper() if lote_m else None
+    manzana = mz_m.group(1).upper() if mz_m else None
+    if lote_m and not manzana:
+        pegada = _MZ_PEGADA_RE.match(t, lote_m.end())
+        if pegada:
+            manzana = pegada.group(1).upper()
+    return lote, manzana
 
 
 def _k(v: str) -> str:
@@ -197,6 +205,10 @@ def selftest():
         assert parse_lote_manzana("manzana 3 lote 7") == ("7", "3")
         assert parse_lote_manzana("no tengo ni idea") == (None, None)
         assert parse_lote_manzana("lote 4a mz B") == ("4A", "B")
+        assert parse_lote_manzana("los muchachos lote 129 G") == ("129", "G")
+        assert parse_lote_manzana("lote 129, G") == ("129", "G")
+        assert parse_lote_manzana("lote 129") == ("129", None)  # sin manzana, no inventa
+        assert parse_lote_manzana("lote 129 130") == ("129", None)  # dos numeros, no adivina
 
         assert len(buscar(["CAMPO MADERO - IBARLUCEA"], "45", "g")) == 2
         assert len(buscar(["CAMPO MADERO 2- IBARLUCEA"], "45", "G")) == 1
