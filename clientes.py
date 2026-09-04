@@ -142,14 +142,15 @@ _LOTE_RE = re.compile(
 _MZ_RE = re.compile(
     r"\b(?:manzana|mzna|mza|mz)(?:\s+(?:n[oº°]?|nro|numero|num|es|el|la))*\s*[.\-:#]?\s*([a-z]\d?|\d{1,3})\b", re.I)
 # la manzana pegada al lote sin decir la palabra "manzana" (ej. "lote 129 G",
-# "lote 129, G"): una letra sola (+ opcional un digito, ej. "A2") justo despues.
-_MZ_PEGADA_RE = re.compile(r"\s*[,:]?\s*([a-z]\d?)\b", re.I)
+# "lote 170 5"): letra (+ opcional un digito, ej. "A2") o numero corto justo
+# despues del lote.
+_MZ_PEGADA_RE = re.compile(r"\s*[,:]?\s*([a-z]\d?|\d{1,3})\b", re.I)
 
 
 def parse_lote_manzana(text: str):
     """(lote, manzana) que aparecen en el mensaje, o None cada uno si no estan.
-    Pide la palabra 'lote' y, para la manzana, 'manzana'/'mz' o (si ya hay lote)
-    una letra pegada justo despues -- para no adivinar mal entre numeros sueltos."""
+    Pide la palabra 'lote'; para la manzana alcanza con 'manzana'/'mz' o, si ya
+    hay lote, el valor pegado justo despues (letra o numero corto)."""
     t = _norm(text)
     lote_m = _LOTE_RE.search(t)
     mz_m = _MZ_RE.search(t)
@@ -207,8 +208,9 @@ def selftest():
         assert parse_lote_manzana("lote 4a mz B") == ("4A", "B")
         assert parse_lote_manzana("los muchachos lote 129 G") == ("129", "G")
         assert parse_lote_manzana("lote 129, G") == ("129", "G")
+        assert parse_lote_manzana("lote 170 5") == ("170", "5")
+        assert parse_lote_manzana("lote 170, 5") == ("170", "5")
         assert parse_lote_manzana("lote 129") == ("129", None)  # sin manzana, no inventa
-        assert parse_lote_manzana("lote 129 130") == ("129", None)  # dos numeros, no adivina
 
         assert len(buscar(["CAMPO MADERO - IBARLUCEA"], "45", "g")) == 2
         assert len(buscar(["CAMPO MADERO 2- IBARLUCEA"], "45", "G")) == 1
