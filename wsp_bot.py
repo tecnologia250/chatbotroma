@@ -42,8 +42,18 @@ WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID = os.environ.get("WHATSAPP_PHONE_ID", "")
 GRAPH_URL = f"https://graph.facebook.com/v20.0/{WHATSAPP_PHONE_ID}/messages"
 
-PREGUNTA_PROYECTO = "Dale, te ayudo. Decime de que barrio es tu lote."
-PREGUNTA_LOTE_MZ = "Perfecto. Pasame el numero de lote y la manzana, por ej: lote 45, manzana G."
+# Varias variantes asi el primer mensaje no siempre responde igual. Todas piden
+# barrio + lote + manzana para que el cliente pueda mandar todo en un solo mensaje.
+PREGUNTA_PROYECTO = [
+    "Hola! Te ayudo. Pasame tu barrio, el lote y la manzana (por ej: Campo Madero, lote 45, manzana G).",
+    "Hola! Para ubicarte necesito el barrio, el lote y la manzana. Por ej: Los Muchachos, lote 12, manzana B.",
+    "Buenas! Decime en que barrio esta tu lote, con el numero de lote y de manzana, y te cuento como viene.",
+]
+PREGUNTA_LOTE_MZ = [
+    "Perfecto. Ahora pasame el numero de lote y la manzana (por ej: lote 45, manzana G).",
+    "Bien. Me falta el lote y la manzana. Por ej: lote 45, manzana G.",
+    "Dale. Decime el lote y la manzana asi te ubico (por ej: lote 45, manzana G).",
+]
 PREGUNTA_APELLIDO = "Ese lote figura a nombre de mas de una persona. Cual es tu apellido?"
 NO_ENCONTRADO = "No encuentro el lote {lote} manzana {manzana} en {proyecto}. Me los repetis?"
 SIN_PANEL = ("Ya te ubico, pero todavia no tengo cargado el avance de obra de tu "
@@ -124,9 +134,9 @@ def _identificar(text_in: str, estado: dict):
     progreso = (tuple(ident["proyectos"]), ident["lote"], ident["manzana"]) != antes
 
     if not ident["proyectos"]:
-        return _preguntar(estado, PREGUNTA_PROYECTO, progreso)
+        return _preguntar(estado, random.choice(PREGUNTA_PROYECTO), progreso)
     if not (ident["lote"] and ident["manzana"]):
-        return _preguntar(estado, PREGUNTA_LOTE_MZ, progreso)
+        return _preguntar(estado, random.choice(PREGUNTA_LOTE_MZ), progreso)
 
     filas = clientes.buscar(ident["proyectos"], ident["lote"], ident["manzana"])
     if not filas:
