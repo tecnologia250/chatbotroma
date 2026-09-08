@@ -33,14 +33,57 @@ import requests
 import clientes
 import panel_sync
 
-# ponytail: historial en memoria por numero, se pierde si el proceso reinicia
-# (Render duerme/redespliega). Si hace falta que persista, pasar a un archivo/DB.
+# Cache en memoria del proceso. La fuente de verdad, si hay Redis configurado, es
+# Redis (Render free borra el disco y la RAM al dormirse o redesplegar).
 historial: dict[str, dict] = {}
 
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "")
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID = os.environ.get("WHATSAPP_PHONE_ID", "")
 GRAPH_URL = f"https://graph.facebook.com/v20.0/{WHATSAPP_PHONE_ID}/messages"
+
+# Persistencia opcional del historial via Upstash Redis (REST, sin dependencias).
+# Si estas dos env vars no estan, el bot funciona igual pero en memoria (el estado
+# de la charla se pierde cuando Render duerme el servicio a los ~15 min).
+UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").rstrip("/")
+UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
+ESTADO_TTL = 3 * 24 * 3600  # la charla no necesita vivir mas que unos dias
+
+
+def _estado_nuevo() -> dict:
+    return {
+        "fallos": 0,
+        "proyectos": {},
+        "cliente": None,
+        "ident": {"proyectos": [], "lote": None, "manzana": None},
+    }
+
+
+def _redis(*cmd) -> object:
+    r = requests.post(UPSTASH_URL, headers={"Authorization": f"Bearer {UPSTASH_TOKEN}"},
+                      json=list(cmd), timeout=5)
+    r.raise_for_status()
+    return r.json().get("result")
+
+
+def cargar_estado(numero: str) -> dict | None:
+    if not (UPSTASH_URL and UPSTASH_TOKEN):
+        return None
+    try:
+        raw = _redis("GET", f"hist:{numero}")
+        return json.loads(raw) if raw else None
+    except Exception as e:
+        print(f"Redis GET fallo: {e}")
+        return None
+
+
+def guardar_estado(numero: str, estado: dict):
+    if not (UPSTASH_URL and UPSTASH_TOKEN):
+        return
+    try:
+        _redis("SET", f"hist:{numero}", json.dumps(estado), "EX", str(ESTADO_TTL))
+    except Exception as e:
+        print(f"Redis SET fallo: {e}")
 
 # Varias variantes asi el primer mensaje no siempre responde igual. Todas piden
 # barrio + lote + manzana para que el cliente pueda mandar todo en un solo mensaje.
@@ -167,7 +210,7 @@ def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
     if p is None:
         return PANEL_CAIDO
 
-    snapshot = (p.get("avanceGestion"), p.get("avanceObra"))
+    snapshot = [p.get("avanceGestion"), p.get("avanceObra")]  # lista: sobrevive el JSON
     if not forzar and estado["proyectos"].get(panel_name) == snapshot:
         return ("De tu obra sigue todo igual que la ultima vez que te conte, no hubo "
                 "novedades. Si queres te paso el detalle completo de nuevo.")
@@ -175,24 +218,26 @@ def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
     return format_postventa_reply(p)
 
 
-def build_reply(text_in: str, from_number: str):
-    """None significa que el bot no contesta nada esta vez."""
-    estado = historial.setdefault(from_number, {
-        "fallos": 0,
-        "proyectos": {},
-        "cliente": None,
-        "ident": {"proyectos": [], "lote": None, "manzana": None},
-    })
-
+def _responder(text_in: str, estado: dict):
     if estado["cliente"] is None:
         cliente, pregunta = _identificar(text_in, estado)
         if cliente is None:
             return pregunta  # texto a preguntar, o None para no responder
         estado["cliente"] = cliente
-        return _saludo(cliente) + "\n\n" + _avance_para(cliente, estado, forzar=True)
+        return _saludo(cliente) + "\n\n" + _avance_para(estado["cliente"], estado, forzar=True)
 
     forzar = bool(re.search(r"repet|detalle|complet|de nuevo", text_in.lower()))
     return _avance_para(estado["cliente"], estado, forzar=forzar)
+
+
+def build_reply(text_in: str, from_number: str):
+    """None significa que el bot no contesta nada esta vez."""
+    estado = historial.get(from_number) or cargar_estado(from_number) or _estado_nuevo()
+    historial[from_number] = estado
+
+    respuesta = _responder(text_in, estado)
+    guardar_estado(from_number, estado)
+    return respuesta
 
 
 def send_whatsapp_message(to: str, text: str):
@@ -285,6 +330,16 @@ def selftest():
         historial.pop(n4, None)
         build_reply("campo madero", n4)
         assert "no encuentro" in build_reply("lote 999 manzana Z", n4).lower()
+
+        # el estado tiene que sobrevivir un round-trip por JSON (asi se persiste en
+        # Redis). Si el snapshot volviera como tupla vs lista, "sigue igual" se
+        # rompe y siempre repetiria el detalle completo.
+        historial.pop(n, None)
+        for m in ["campo madero", "lote 45 manzana G", "perez"]:
+            build_reply(m, n)
+        revivido = json.loads(json.dumps(historial[n]))
+        historial[n] = revivido
+        assert "igual" in build_reply("novedades?", n).lower()
     finally:
         clientes._padron = orig_padron
         panel_sync.get_projects = orig_projs
