@@ -50,12 +50,17 @@ UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
 ESTADO_TTL = 3 * 24 * 3600  # la charla no necesita vivir mas que unos dias
 
 
+REENGANCHE_GAP = 30 * 60  # si vuelve a escribir tras esta pausa, el bot se re-presenta
+
+
 def _estado_nuevo() -> dict:
     return {
         "fallos": 0,
         "proyectos": {},
         "cliente": None,
         "ident": {"proyectos": [], "lote": None, "manzana": None},
+        "visto": 0.0,          # timestamp del ultimo mensaje del cliente
+        "ofreci_detalle": False,  # ya le ofrecimos "te paso el detalle completo?"
     }
 
 
@@ -143,10 +148,35 @@ def _proyecto_lindo(proyecto_excel: str) -> str:
     return clientes.panel_nombre(proyecto_excel) or proyecto_excel.split("- ")[0].strip().title()
 
 
-def _saludo(cliente: dict) -> str:
+def _nombre(cliente: dict) -> str:
     nom = (cliente.get("Nombre") or "").strip().split()
-    hola = f"Hola {nom[0].title()}!" if nom else "Hola!"
-    return f"{hola} Ya te ubico, lote {cliente.get('Lote')} manzana {cliente.get('Manzana')}."
+    return nom[0].title() if nom else ""
+
+
+def _ubic(cliente: dict) -> str:
+    return (f"lote {cliente.get('Lote')} manzana {cliente.get('Manzana')} "
+            f"de {_proyecto_lindo(cliente.get('Proyecto'))}")
+
+
+def _saludo(cliente: dict) -> str:
+    nom = _nombre(cliente)
+    hola = f"Hola {nom}!" if nom else "Hola!"
+    return f"{hola} Ya te ubico: {_ubic(cliente)}."
+
+
+# Variantes asi el reenganche (cliente que vuelve tras una pausa o un redeploy) no
+# suena siempre igual. {n} = nombre con coma adelante si hay, {u} = "lote .. manzana .. de ..".
+_REHOLA = [
+    "Hola de nuevo{n}! Seguimos con tu {u}.",
+    "Hola{n}! Te ubico: {u}.",
+    "Buenas de nuevo{n}. Estamos con tu {u}.",
+    "Hola{n}! Retomamos con {u}.",
+]
+
+
+def _rehola(cliente: dict) -> str:
+    nom = _nombre(cliente)
+    return random.choice(_REHOLA).format(n=(f", {nom}" if nom else ""), u=_ubic(cliente))
 
 
 def _preguntar(estado: dict, texto: str, progreso: bool):
@@ -197,6 +227,23 @@ def _identificar(text_in: str, estado: dict):
     return filas[0], None
 
 
+# Variantes del "no hubo novedades" para que no sea siempre el mismo renglon.
+_SIN_NOVEDAD = [
+    "Sigue todo igual que la ultima vez, no hubo novedades. Si queres te paso el detalle completo igual.",
+    "No hay cambios desde la ultima vez que te conte. Si queres te lo detallo de nuevo, decime.",
+    "Por ahora sin novedades, sigue como la ultima vez. Te puedo pasar el detalle completo si queres.",
+    "Todo sigue igual, no se movio nada todavia. Avisame si queres el detalle completo otra vez.",
+]
+
+# Cuando ya ofrecimos "te paso el detalle?", un "dale/si/porfa" alcanza para forzarlo.
+_AFIRMA = re.compile(
+    r"\b(s[ií]|dale|ok(ay)?|oka|bueno|obv[io]o|de una|porfa|por ?favor|"
+    r"mandale?|pasa(la|me)?|quiero|contame|cuenta|as[ií] es|joya|listo|va|epa)\b",
+    re.I,
+)
+_PIDE_DETALLE = re.compile(r"repet|detalle|complet|de nuevo|otra vez|todo", re.I)
+
+
 def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
     panel_name = clientes.panel_nombre(cliente.get("Proyecto"))
     if not panel_name:
@@ -212,13 +259,14 @@ def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
 
     snapshot = [p.get("avanceGestion"), p.get("avanceObra")]  # lista: sobrevive el JSON
     if not forzar and estado["proyectos"].get(panel_name) == snapshot:
-        return ("De tu obra sigue todo igual que la ultima vez que te conte, no hubo "
-                "novedades. Si queres te paso el detalle completo de nuevo.")
+        estado["ofreci_detalle"] = True
+        return random.choice(_SIN_NOVEDAD)
+    estado["ofreci_detalle"] = False
     estado["proyectos"][panel_name] = snapshot
     return format_postventa_reply(p)
 
 
-def _responder(text_in: str, estado: dict):
+def _responder(text_in: str, estado: dict, reengancha: bool = False):
     if estado["cliente"] is None:
         cliente, pregunta = _identificar(text_in, estado)
         if cliente is None:
@@ -226,16 +274,28 @@ def _responder(text_in: str, estado: dict):
         estado["cliente"] = cliente
         return _saludo(cliente) + "\n\n" + _avance_para(estado["cliente"], estado, forzar=True)
 
-    forzar = bool(re.search(r"repet|detalle|complet|de nuevo", text_in.lower()))
+    # Si vuelve tras una pausa larga (o un redeploy), le pasamos el avance completo
+    # con su identificacion adelante, asi la respuesta se entiende sola.
+    if reengancha:
+        return _rehola(estado["cliente"]) + "\n\n" + _avance_para(estado["cliente"], estado, forzar=True)
+
+    forzar = bool(_PIDE_DETALLE.search(text_in)) or (
+        estado.get("ofreci_detalle") and bool(_AFIRMA.search(text_in)))
     return _avance_para(estado["cliente"], estado, forzar=forzar)
 
 
 def build_reply(text_in: str, from_number: str):
     """None significa que el bot no contesta nada esta vez."""
+    ahora = time.time()
     estado = historial.get(from_number) or cargar_estado(from_number) or _estado_nuevo()
+    # Reenganche: cliente ya identificado que vuelve a escribir despues de un rato.
+    # Se mide por tiempo, no por memoria del proceso, asi funciona igual tras un
+    # redeploy o cuando Render duerme el servicio.
+    reengancha = bool(estado.get("cliente")) and (ahora - estado.get("visto", 0) > REENGANCHE_GAP)
+    estado["visto"] = ahora
     historial[from_number] = estado
 
-    respuesta = _responder(text_in, estado)
+    respuesta = _responder(text_in, estado, reengancha)
     guardar_estado(from_number, estado)
     return respuesta
 
@@ -313,8 +373,11 @@ def selftest():
         assert "apellido" in build_reply("lote 45 manzana G", n).lower()
         r = build_reply("mi apellido es perez", n)
         assert "Juan" in r and "97" in r
-        assert "igual" in build_reply("hay alguna novedad?", n).lower()
-        assert "97" in build_reply("me pasas el detalle completo?", n)  # forzado
+        assert build_reply("hay alguna novedad?", n) in _SIN_NOVEDAD
+        # tras el "te paso el detalle?", un "dale" solo alcanza para forzarlo
+        assert "97" in build_reply("dale porfa", n)
+        assert build_reply("y?", n) in _SIN_NOVEDAD
+        assert "97" in build_reply("me pasas el detalle completo?", n)  # palabra clave
 
         n2 = "5493410000002"
         historial.pop(n2, None)
@@ -339,7 +402,23 @@ def selftest():
             build_reply(m, n)
         revivido = json.loads(json.dumps(historial[n]))
         historial[n] = revivido
-        assert "igual" in build_reply("novedades?", n).lower()
+        assert build_reply("novedades?", n) in _SIN_NOVEDAD
+
+        # Reenganche: cliente ya identificado que vuelve a escribir tras una pausa
+        # larga (o un redeploy). El bot se re-presenta y le pasa el avance completo.
+        guardado = json.loads(json.dumps(historial[n]))
+        guardado["visto"] = 0            # ultima charla hace rato
+        historial.pop(n, None)
+        orig_cargar = cargar_estado
+        globals()["cargar_estado"] = lambda num, _g=guardado: json.loads(json.dumps(_g)) if num == n else None
+        try:
+            r = build_reply("hola, alguna novedad?", n)
+        finally:
+            globals()["cargar_estado"] = orig_cargar
+        assert r.startswith(("Hola", "Buenas")) and "manzana" in r.lower() and "Campo Madero" in r
+        assert "97" in r  # ademas le da el avance completo
+        # ya en RAM y recien visto: el siguiente mensaje no vuelve a presentarse
+        assert not build_reply("y ahora?", n).startswith(("Hola", "Buenas"))
     finally:
         clientes._padron = orig_padron
         panel_sync.get_projects = orig_projs
