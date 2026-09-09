@@ -236,52 +236,264 @@ _SIN_NOVEDAD = [
 ]
 
 # Cuando ya ofrecimos "te paso el detalle?", un "dale/si/porfa" alcanza para forzarlo.
+# A proposito NO incluye "quiero"/"contame" y demas: son pedidos nuevos, no un "si".
 _AFIRMA = re.compile(
-    r"\b(s[ií]|dale|ok(ay)?|oka|bueno|obv[io]o|de una|porfa|por ?favor|"
-    r"mandale?|pasa(la|me)?|quiero|contame|cuenta|as[ií] es|joya|listo|va|epa)\b",
-    re.I,
+    r"\b(s[ií]+|sip|dale|okey?|okay|oka|bueno|de una|obv[io]o|porfa|por ?favor|"
+    r"mandale?|pasa(la|me))\b", re.I,
 )
 _PIDE_DETALLE = re.compile(r"repet|detalle|complet|de nuevo|otra vez|todo", re.I)
 
 
-def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
+def _n(s: str) -> str:
+    return clientes._norm(s)  # minusculas, sin tildes
+
+
+def _panel_de(cliente: dict):
+    """(proyecto_del_panel, None) o (None, mensaje_de_error)."""
     panel_name = clientes.panel_nombre(cliente.get("Proyecto"))
     if not panel_name:
-        return SIN_PANEL
+        return None, SIN_PANEL
     try:
         proyectos = panel_sync.get_projects()
     except Exception as e:
         print(f"panel_sync fallo: {e}")
-        return PANEL_CAIDO
+        return None, PANEL_CAIDO
     p = next((x for x in proyectos if x.get("nombre") == panel_name), None)
     if p is None:
-        return PANEL_CAIDO
+        return None, PANEL_CAIDO
+    return p, None
 
+
+def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
+    p, err = _panel_de(cliente)
+    if err:
+        return err
     snapshot = [p.get("avanceGestion"), p.get("avanceObra")]  # lista: sobrevive el JSON
-    if not forzar and estado["proyectos"].get(panel_name) == snapshot:
+    if not forzar and estado["proyectos"].get(p["nombre"]) == snapshot:
         estado["ofreci_detalle"] = True
         return random.choice(_SIN_NOVEDAD)
     estado["ofreci_detalle"] = False
-    estado["proyectos"][panel_name] = snapshot
+    estado["proyectos"][p["nombre"]] = snapshot
     return format_postventa_reply(p)
 
 
-def _responder(text_in: str, estado: dict, reengancha: bool = False):
+# ------------------- temas de atencion al cliente -------------------
+# Router por palabras clave. No "entiende", matchea; cubre el grueso de lo que
+# le llega a un bot de postventa de una desarrolladora. Orden = prioridad.
+_TEMAS = [
+    ("reclamo", re.compile(
+        r"verguenza|cansad[oa]|hart[oa]|podrid[oa]|reclam|abogad|denunci|estafa|"
+        r"tomada?\s+de\s+pelo|tomadura|falta\s+de\s+respeto|defensa\s+del\s+consumidor|"
+        r"carta\s+documento|un\s+desastre|siempre\s+lo\s+mismo|una\s+falta\s+de|"
+        r"no\s+puede\s+ser|nadie\s+(me\s+)?(responde|contesta|atiende)|"
+        r"nunca\s+(contestan|responden)|me\s+tienen\s+(cansad|hart|podrid|de)|"
+        r"hace\s+(un|dos|tres|cuatro|cinco|\d+|mucho)\s+(a[nñ]?os?|meses?|semanas?|tiempo)\s+que")),
+    ("humano", re.compile(
+        r"hablar\s+con\s+(alguien|una\s+persona|un\s+humano|un\s+asesor|un\s+encargado|un\s+responsable)|"
+        r"atenci[o]n\s+humana|una\s+persona\s+real|pas[a]me\s+(un|el)\s+(numero|telefono|contacto)|"
+        r"quiero\s+un\s+asesor|un\s+ejecutivo|derivame")),
+    ("pagos", re.compile(
+        r"\bcuota|\bpag(o|ar|ue|os)\b|cuanto\s+debo|mi\s+deuda|estado\s+de\s+cuenta|"
+        r"cup[o]n|factura|comprobante|transferenc|adelantar\s+cuota|\bsaldo\b|expensas?|"
+        r"donde\s+pago|como\s+pago")),
+    ("escritura", re.compile(
+        r"escritur|posesi[o]n|\bboleto\b|dominio|mensura|\btitulo\b|papele|documentaci[o]n")),
+    ("comercial", re.compile(
+        r"quiero\s+comprar|comprar\s+(un|otro)\s+lote|otro\s+lote|lotes?\s+disponible|"
+        r"tienen\s+lotes|\bprecio|financiaci[o]n|invertir|cuanto\s+(sale|cuesta|vale)")),
+    ("visita", re.compile(
+        r"visitar|ir\s+a\s+ver|conocer\s+el\s+(lote|barrio|predio)|puedo\s+ir|"
+        r"como\s+llego|donde\s+queda|ubicaci[o]n\s+exacta|dar\s+una\s+vuelta")),
+    ("que_falta", re.compile(
+        r"que\s+falta|que\s+queda|que\s+resta|en\s+que\s+estan|que\s+estan\s+haciendo|"
+        r"que\s+obras?\s+(falta|quedan|restan)")),
+    ("fecha", re.compile(
+        r"cuando|para\s+cuando|\bfecha\b|cuanto\s+falta|en\s+cuanto\s+tiempo|"
+        r"falta\s+mucho|falta\s+poco|se\s+entrega|la\s+entrega|terminan|termina\s+la\s+obra")),
+    ("gracias", re.compile(
+        r"^(gracias|muchas\s+gracias|mil\s+gracias|genial|buenisimo|perfecto|joya|"
+        r"de\s+diez|barbaro|excelente|ok\s+gracias|dale\s+gracias)[\s!.]*$")),
+]
+
+# palabra del cliente -> (gatillos en el mensaje, fragmentos del nombre del rubro en el panel)
+_RUBROS = {
+    "agua":      (["agua"], ["agua"]),
+    "luz":       (["luz", "electri", "alumbrad", "corriente", "energia", "clesa"],
+                  ["electric", "alumbrad", "clesa", "transformador"]),
+    "gas":       (["gas"], ["gas"]),
+    "cloacas":   (["cloaca", "cloacal"], ["cloacal", "cloaca"]),
+    "calles":    (["calle", "asfalt", "paviment", "camino", "ripio", "cordon", "cuneta"],
+                  ["calzad", "paviment", "asfalt", "cordon", "cuneta", "enripi"]),
+    "pluviales": (["pluvial", "desague", "drenaje", "zanjeo", "inundac"],
+                  ["pluvial", "desague", "drenaje", "hidraulic"]),
+    "verde":     (["plaza", "espacio verde", "arboles", "forestac", "parque"],
+                  ["plaza", "espacio verde", "forestac", "parquiz"]),
+    "señales":   (["cartel", "senializ", "senaliz", "nomenclatura"],
+                  ["senaliz", "cartel", "nomenclatura"]),
+}
+
+_SIN_FECHA = [
+    "De fechas de entrega no te puedo confirmar nada desde aca, no las manejo y no quiero mandarte cualquiera. Lo que si te cuento es como viene: {resumen}. Apenas el equipo tenga una fecha firme te la pasan por este mismo medio.",
+    "Fecha exacta no te doy porque no la tengo. El estado de hoy es: {resumen}. Cuando el equipo defina la entrega te avisan por aca.",
+    "Te soy sincero: fechas no confirmo desde el chat. Hoy esta asi: {resumen}. El equipo te confirma la fecha cuando este cerrada.",
+]
+_RECLAMO = [
+    "Te entiendo, y lamento la demora y la bronca. Le paso tu mensaje al equipo ahora mismo para que se contacten con vos y te den una respuesta como corresponde.",
+    "Escucho tu reclamo y tenes razon en estar molesto. Ya lo derivo al equipo para que te contacten y te expliquen en detalle en que estado esta tu caso.",
+    "Lamento que estes pasando por esto, no te lo voy a minimizar por chat. Le paso tu mensaje al equipo para que se comuniquen con vos directamente.",
+]
+_HUMANO = [
+    "Dale, le paso tu consulta al equipo asi te contacta una persona. Si es urgente contame el tema y lo marco como prioritario.",
+    "Sin problema, esto lo sigue una persona del equipo. Ya lo derivo con tus datos.",
+]
+_PAGOS = [
+    "De cuotas, pagos y estado de cuenta te ayuda administracion, yo no tengo acceso a eso. Le paso tu consulta para que te contacten.",
+    "Los temas de pago los maneja el area de administracion. Ya derivo tu mensaje con tus datos asi te responden.",
+]
+_ESCRITURA = [
+    "Los tramites de escritura y posesion los lleva el equipo de legales. Te cuento que la gestion general de tu proyecto va al {gestion}%. Igual derivo tu consulta para que te den el detalle de tu caso.",
+    "Escritura, boleto y posesion los ve el area de legales. La gestion del proyecto esta al {gestion}%. Paso tu mensaje para que te contacten con lo puntual.",
+]
+_COMERCIAL = [
+    "Para comprar otro lote o ver disponibilidad te contacta el equipo comercial. Ya les paso tu consulta.",
+    "Eso lo ve el equipo comercial. Derivo tu mensaje asi se comunican con vos.",
+]
+_VISITA = [
+    "Las visitas a la obra las coordina el equipo, no se manejan por este chat. Ya paso tu pedido para que se pongan en contacto.",
+    "Para ir a ver el lote hay que coordinar con el equipo. Derivo tu consulta asi te avisan como y cuando.",
+]
+_GRACIAS = [
+    "De nada! Cualquier cosa me escribis.",
+    "Gracias a vos. Aca estoy para lo que necesites.",
+    "Un gusto. Si necesitas algo mas del avance, me decis.",
+]
+
+
+def _clasificar(text: str):
+    t = _n(text)
+    for label, rx in _TEMAS:
+        if rx.search(t):
+            return label
+    return None
+
+
+def _rubro_reply(text: str, cliente: dict):
+    """Si el cliente pregunta por un servicio puntual (agua, luz, calles...),
+    le contesta el estado de ESE rubro. None si no menciona ninguno."""
+    t = _n(text)
+    grupos = [frag for gatillos, frag in _RUBROS.values() if any(g in t for g in gatillos)]
+    if not grupos:
+        return None
+    p, err = _panel_de(cliente)
+    if err:
+        return err
+    dichos = []
+    for frags in grupos:
+        for r in p.get("obra", []):
+            if any(f in _n(r.get("r", "")) for f in frags):
+                pct = r.get("p")
+                estado_r = ("ya esta listo" if pct == 100
+                            else "todavia no arranco" if pct == 0
+                            else f"va al {pct}%")
+                dichos.append(f"{r.get('r')} {estado_r}")
+    dichos = list(dict.fromkeys(dichos))
+    if not dichos:
+        return None
+    return "Te cuento puntual: " + "; ".join(dichos) + ". Cualquier otra cosa me decis."
+
+
+def _fecha_reply(cliente: dict) -> str:
+    p, err = _panel_de(cliente)
+    if err:
+        return err
+    resumen = (f"gestion y tramites al {p.get('avanceGestion', '?')}%, "
+               f"obra al {p.get('avanceObra', '?')}%")
+    return random.choice(_SIN_FECHA).format(resumen=resumen)
+
+
+def _que_falta(cliente: dict) -> str:
+    p, err = _panel_de(cliente)
+    if err:
+        return err
+    en_curso = [r.get("r", "") for r in p.get("obra", []) if r.get("p") != 100]
+    if not en_curso:
+        return "Por lo que tengo, ya esta todo terminado. Si falta algo puntual me decis y lo consulto con el equipo."
+    return ("Ahora esta en curso: " + ", ".join(en_curso) +
+            ". El resto de los rubros ya estan terminados.")
+
+
+def _registrar(numero: str, cliente: dict, categoria: str, texto: str):
+    """Deja el mensaje en una lista de Redis (y en los logs) para que el equipo lo
+    revise y contacte al cliente. Leer con: LRANGE derivaciones 0 -1."""
+    quien = f"{cliente.get('Apellido', '')} {cliente.get('Nombre', '')}".strip() or "sin identificar"
+    print(f"DERIVACION [{categoria}] {numero} ({quien} - {cliente.get('Proyecto', '?')} "
+          f"lote {cliente.get('Lote', '?')} mz {cliente.get('Manzana', '?')}): {texto!r}")
+    if not (UPSTASH_URL and UPSTASH_TOKEN):
+        return
+    item = json.dumps({
+        "ts": time.strftime("%Y-%m-%d %H:%M"), "categoria": categoria, "numero": numero,
+        "cliente": quien, "proyecto": cliente.get("Proyecto"),
+        "lote": cliente.get("Lote"), "manzana": cliente.get("Manzana"), "mensaje": texto,
+    }, ensure_ascii=False)
+    try:
+        _redis("RPUSH", "derivaciones", item)
+    except Exception as e:
+        print(f"Redis RPUSH fallo: {e}")
+
+
+_DERIVA = {
+    "reclamo": _RECLAMO, "humano": _HUMANO, "pagos": _PAGOS,
+    "escritura": _ESCRITURA, "comercial": _COMERCIAL, "visita": _VISITA,
+}
+
+
+def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False):
     if estado["cliente"] is None:
         cliente, pregunta = _identificar(text_in, estado)
         if cliente is None:
+            if pregunta and _clasificar(text_in) == "reclamo":
+                _registrar(numero, {}, "reclamo", text_in)
+                return ("Te entiendo y lamento la situacion. Para derivarlo bien necesito "
+                        "ubicarte: pasame tu barrio, lote y manzana.")
             return pregunta  # texto a preguntar, o None para no responder
         estado["cliente"] = cliente
         return _saludo(cliente) + "\n\n" + _avance_para(estado["cliente"], estado, forzar=True)
 
+    cliente = estado["cliente"]
+    # El "te paso el detalle?" vale solo para el mensaje siguiente. _avance_para lo
+    # vuelve a activar si corresponde.
+    ofrecido = estado.get("ofreci_detalle", False)
+    estado["ofreci_detalle"] = False
+
     # Si vuelve tras una pausa larga (o un redeploy), le pasamos el avance completo
     # con su identificacion adelante, asi la respuesta se entiende sola.
     if reengancha:
-        return _rehola(estado["cliente"]) + "\n\n" + _avance_para(estado["cliente"], estado, forzar=True)
+        return _rehola(cliente) + "\n\n" + _avance_para(cliente, estado, forzar=True)
 
-    forzar = bool(_PIDE_DETALLE.search(text_in)) or (
-        estado.get("ofreci_detalle") and bool(_AFIRMA.search(text_in)))
-    return _avance_para(estado["cliente"], estado, forzar=forzar)
+    # "dale/si/porfa" despues de que ofrecimos pasar el detalle
+    if ofrecido and _AFIRMA.search(text_in) and not _PIDE_DETALLE.search(text_in):
+        return _avance_para(cliente, estado, forzar=True)
+
+    rub = _rubro_reply(text_in, cliente)
+    if rub:
+        return rub
+
+    tema = _clasificar(text_in)
+    if tema in _DERIVA:
+        _registrar(numero, cliente, tema, text_in)
+        msg = random.choice(_DERIVA[tema])
+        if tema == "escritura":
+            p, _ = _panel_de(cliente)
+            msg = msg.format(gestion=p.get("avanceGestion", "?") if p else "?")
+        return msg
+    if tema == "fecha":
+        return _fecha_reply(cliente)
+    if tema == "que_falta":
+        return _que_falta(cliente)
+    if tema == "gracias":
+        return random.choice(_GRACIAS)
+
+    return _avance_para(cliente, estado, forzar=bool(_PIDE_DETALLE.search(text_in)))
 
 
 def build_reply(text_in: str, from_number: str):
@@ -295,7 +507,7 @@ def build_reply(text_in: str, from_number: str):
     estado["visto"] = ahora
     historial[from_number] = estado
 
-    respuesta = _responder(text_in, estado, reengancha)
+    respuesta = _responder(text_in, estado, from_number, reengancha)
     guardar_estado(from_number, estado)
     return respuesta
 
@@ -419,6 +631,38 @@ def selftest():
         assert "97" in r  # ademas le da el avance completo
         # ya en RAM y recien visto: el siguiente mensaje no vuelve a presentarse
         assert not build_reply("y ahora?", n).startswith(("Hola", "Buenas"))
+
+        # --- temas de atencion al cliente ---
+        assert _clasificar("para cuando estaria todo?") == "fecha"
+        assert _clasificar("hace 2 años que vienen pedaleando la entrega") == "reclamo"
+        assert _clasificar("esto es una verguenza") == "reclamo"
+        assert _clasificar("quiero hablar con una persona") == "humano"
+        assert _clasificar("cuando puedo escriturar?") == "escritura"
+        assert _clasificar("cuanto debo de cuotas?") == "pagos"
+        assert _clasificar("tienen otros lotes disponibles?") == "comercial"
+        assert _clasificar("puedo ir a ver el lote?") == "visita"
+        assert _clasificar("que falta por hacer?") == "que_falta"
+        assert _clasificar("gracias!") == "gracias"
+        assert _clasificar("como viene la obra?") is None
+
+        nc = "5493410000009"
+        historial.pop(nc, None)
+        build_reply("campo madero lote 45 manzana G", nc)
+        build_reply("perez", nc)  # identificado
+        assert "fecha" in build_reply("para cuando entregan?", nc).lower()
+        assert "97" in build_reply("para cuando entregan?", nc)  # da el avance, nunca la fecha
+        assert "40%" in build_reply("como viene el pavimento?", nc)  # rubro puntual
+
+        grabado = []
+        orig_url, orig_tok, orig_redis = UPSTASH_URL, UPSTASH_TOKEN, _redis
+        globals().update(UPSTASH_URL="http://x", UPSTASH_TOKEN="x",
+                         _redis=lambda *c: grabado.append(c))
+        try:
+            rr = build_reply("hace un año que espero, es una verguenza", nc)
+        finally:
+            globals().update(UPSTASH_URL=orig_url, UPSTASH_TOKEN=orig_tok, _redis=orig_redis)
+        assert "equipo" in rr.lower()
+        assert any(c[0] == "RPUSH" and c[1] == "derivaciones" for c in grabado)
     finally:
         clientes._padron = orig_padron
         panel_sync.get_projects = orig_projs
