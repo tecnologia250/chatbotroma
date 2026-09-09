@@ -264,17 +264,62 @@ def _panel_de(cliente: dict):
     return p, None
 
 
+def _snapshot(p: dict) -> dict:
+    """Foto del avance para comparar contra la ultima vez que le contamos algo."""
+    return {
+        "gestion": p.get("avanceGestion"),
+        "obra": p.get("avanceObra"),
+        "rubros": {r.get("r", ""): r.get("p") for r in p.get("obra", [])},
+    }
+
+
+def _lista(xs: list) -> str:
+    return ", ".join(xs) if len(xs) <= 3 else ", ".join(xs[:3]) + f" y {len(xs) - 3} mas"
+
+
+def _cambios(viejo: dict, nuevo: dict) -> list:
+    """Que se movio entre dos snapshots. Lista vacia = nada cambio. Solo cuenta
+    un rubro como cambiado si antes teniamos su valor (numerico) y era menor."""
+    ch = []
+    if viejo.get("obra") != nuevo.get("obra"):
+        ch.append(f"la obra paso del {viejo.get('obra', '?')}% al {nuevo.get('obra', '?')}%")
+    if viejo.get("gestion") != nuevo.get("gestion"):
+        ch.append(f"la gestion paso del {viejo.get('gestion', '?')}% al {nuevo.get('gestion', '?')}%")
+    rv, rn = viejo.get("rubros", {}), nuevo.get("rubros", {})
+
+    def prev(k):
+        x = rv.get(k)
+        return x if isinstance(x, (int, float)) else None
+
+    term = [k for k, v in rn.items() if v == 100 and prev(k) is not None and prev(k) < 100]
+    avz = [k for k, v in rn.items() if v != 100 and prev(k) is not None and prev(k) < v]
+    if term:
+        ch.append("se termino " + _lista(term))
+    if avz:
+        ch.append("avanzo " + _lista(avz))
+    return ch
+
+
 def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
     p, err = _panel_de(cliente)
     if err:
         return err
-    snapshot = [p.get("avanceGestion"), p.get("avanceObra")]  # lista: sobrevive el JSON
-    if not forzar and estado["proyectos"].get(p["nombre"]) == snapshot:
+    nuevo = _snapshot(p)
+    viejo = estado["proyectos"].get(p["nombre"])
+    if not isinstance(viejo, dict):  # primera vez o formato viejo -> contamos todo
+        viejo = None
+    estado["proyectos"][p["nombre"]] = nuevo
+
+    if forzar or viejo is None:
+        estado["ofreci_detalle"] = False
+        return format_postventa_reply(p)
+
+    ch = _cambios(viejo, nuevo)
+    if not ch:
         estado["ofreci_detalle"] = True
         return random.choice(_SIN_NOVEDAD)
     estado["ofreci_detalle"] = False
-    estado["proyectos"][p["nombre"]] = snapshot
-    return format_postventa_reply(p)
+    return "Novedades desde la ultima vez que te conte: " + "; ".join(ch) + ". El resto sigue igual."
 
 
 # ------------------- temas de atencion al cliente -------------------
@@ -465,10 +510,11 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
     ofrecido = estado.get("ofreci_detalle", False)
     estado["ofreci_detalle"] = False
 
-    # Si vuelve tras una pausa larga (o un redeploy), le pasamos el avance completo
-    # con su identificacion adelante, asi la respuesta se entiende sola.
+    # Si vuelve tras una pausa larga (o un redeploy), se re-presenta y le cuenta
+    # SOLO lo que cambio desde la ultima vez (o que no hubo novedades), sin repetir
+    # todo el detalle.
     if reengancha:
-        return _rehola(cliente) + "\n\n" + _avance_para(cliente, estado, forzar=True)
+        return _rehola(cliente) + "\n\n" + _avance_para(cliente, estado, forzar=False)
 
     # "dale/si/porfa" despues de que ofrecimos pasar el detalle
     if ofrecido and _AFIRMA.search(text_in) and not _PIDE_DETALLE.search(text_in):
@@ -616,8 +662,8 @@ def selftest():
         historial[n] = revivido
         assert build_reply("novedades?", n) in _SIN_NOVEDAD
 
-        # Reenganche: cliente ya identificado que vuelve a escribir tras una pausa
-        # larga (o un redeploy). El bot se re-presenta y le pasa el avance completo.
+        # Reenganche SIN cambios: se re-presenta y dice que no hubo novedades,
+        # NO repite todo el detalle.
         guardado = json.loads(json.dumps(historial[n]))
         guardado["visto"] = 0            # ultima charla hace rato
         historial.pop(n, None)
@@ -627,10 +673,24 @@ def selftest():
             r = build_reply("hola, alguna novedad?", n)
         finally:
             globals()["cargar_estado"] = orig_cargar
-        assert r.startswith(("Hola", "Buenas")) and "manzana" in r.lower() and "Campo Madero" in r
-        assert "97" in r  # ademas le da el avance completo
+        assert r.startswith(("Hola", "Buenas")) and "Campo Madero" in r
+        assert r.split("\n\n", 1)[1] in _SIN_NOVEDAD   # no repitio el detalle
         # ya en RAM y recien visto: el siguiente mensaje no vuelve a presentarse
         assert not build_reply("y ahora?", n).startswith(("Hola", "Buenas"))
+
+        # Reenganche CON cambios: dice que se movio, no repite todo.
+        guardado2 = json.loads(json.dumps(historial[n]))
+        guardado2["visto"] = 0
+        guardado2["proyectos"]["Campo Madero"] = {
+            "gestion": 90, "obra": 80, "rubros": {"Redes": 100, "Pavimento": 20}}
+        historial.pop(n, None)
+        globals()["cargar_estado"] = lambda num, _g=guardado2: json.loads(json.dumps(_g)) if num == n else None
+        try:
+            r2 = build_reply("hola, hay novedades?", n)
+        finally:
+            globals()["cargar_estado"] = orig_cargar
+        assert "80%" in r2 and "97%" in r2          # obra 80 -> 97
+        assert "avanzo Pavimento" in r2             # rubro 20 -> 40
 
         # --- temas de atencion al cliente ---
         assert _clasificar("para cuando estaria todo?") == "fecha"
