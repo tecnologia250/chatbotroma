@@ -61,6 +61,7 @@ def _estado_nuevo() -> dict:
         "ident": {"proyectos": [], "lote": None, "manzana": None},
         "visto": 0.0,          # timestamp del ultimo mensaje del cliente
         "ofreci_detalle": False,  # ya le ofrecimos "te paso el detalle completo?"
+        "baja": False,         # pidio no ser contactado
     }
 
 
@@ -491,8 +492,28 @@ _DERIVA = {
     "escritura": _ESCRITURA, "comercial": _COMERCIAL, "visita": _VISITA,
 }
 
+# Opt-out: el cliente pide no ser contactado. Politica de WhatsApp Business.
+_BAJA = re.compile(
+    r"^\s*baja\s*$|^\s*stop\s*$|dar(me)?\s+de\s+baja|pedir\s+la\s+baja|desuscri|unsubscribe|"
+    r"no\s+me\s+(contacten|escrib\w*|manden|molesten|hablen)|"
+    r"no\s+quiero\s+que\s+me\s+(contacten|escriban|hablen|manden)|"
+    r"dejen\s+de\s+(escribir|contactar|molestar|mandar)|sacame\s+de\s+la\s+lista|"
+    r"no\s+me\s+manden\s+mas", re.I)
+# Volver despues de una baja: intencion clara de retomar.
+_VUELVE = re.compile(r"^\s*(hola|buenas|buen\s?dia|alta|volver|reactiv|quiero\s+(saber|consultar)|consulta)\b", re.I)
+
 
 def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False):
+    if _BAJA.search(_n(text_in)):
+        estado["baja"] = True
+        return ("Listo, no te escribo mas por aca. Si mas adelante necesitas algo del "
+                "avance de tu lote, mandame un 'hola' y seguimos.")
+    if estado.get("baja"):
+        if not _VUELVE.search(_n(text_in)):
+            return None  # pidio no ser contactado: silencio total
+        estado["baja"] = False
+        reengancha = bool(estado.get("cliente"))  # lo tratamos como que vuelve
+
     if estado["cliente"] is None:
         cliente, pregunta = _identificar(text_in, estado)
         if cliente is None:
@@ -723,6 +744,18 @@ def selftest():
             globals().update(UPSTASH_URL=orig_url, UPSTASH_TOKEN=orig_tok, _redis=orig_redis)
         assert "equipo" in rr.lower()
         assert any(c[0] == "RPUSH" and c[1] == "derivaciones" for c in grabado)
+
+        # --- opt-out ---
+        nb = "5493410000010"
+        historial.pop(nb, None)
+        build_reply("campo madero lote 45 manzana G", nb)
+        build_reply("perez", nb)  # identificado
+        assert "no te escribo mas" in build_reply("no me contacten mas por favor", nb).lower()
+        assert build_reply("hay novedades?", nb) is None       # silencio
+        assert build_reply("gracias igual", nb) is None
+        r = build_reply("hola, quiero saber de mi lote", nb)    # vuelve
+        assert r is not None and "Campo Madero" in r
+        assert build_reply("BAJA", nb).lower().startswith("listo")  # una sola palabra tambien
     finally:
         clientes._padron = orig_padron
         panel_sync.get_projects = orig_projs
