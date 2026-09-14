@@ -10,11 +10,14 @@ Uso:
     python panel_sync.py --selftest
 """
 import json
+import logging
 import re
 import subprocess
 import sys
 import unicodedata
 import urllib.request
+
+logger = logging.getLogger("chatbot")
 
 PANEL_URL = "https://marianottzz.github.io/dashboardgeneral/"
 
@@ -194,7 +197,7 @@ def selftest():
     ])
     assert len(con_tilde_en_nombre) == 1
 
-    print("selftest OK")
+    logger.info("selftest OK")
 
 
 if __name__ == "__main__":

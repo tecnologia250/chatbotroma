@@ -11,11 +11,14 @@ Uso:
     python clientes.py "campo madero" 45 G
     python clientes.py --selftest
 """
+import logging
 import os
 import re
 import sys
 import unicodedata
 from functools import lru_cache
+
+logger = logging.getLogger("chatbot")
 
 XLSX_PATH = os.path.join(os.path.dirname(__file__), "data_clients.xlsx")
 
@@ -225,7 +228,7 @@ def selftest():
         assert panel_nombre("ECO PUEBLO") is None
     finally:
         _padron = orig
-    print("selftest OK")
+    logger.info("selftest OK")
 
 
 if __name__ == "__main__":

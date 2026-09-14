@@ -17,6 +17,7 @@ Local (PowerShell):
     # exponer el puerto 8000 con: ngrok http 8000
 """
 import json
+import logging
 import os
 import random
 import re
@@ -25,8 +26,19 @@ import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
-# Render no usa TTY: sin esto los print() quedan en buffer y no aparecen en los logs.
+# Render no usa TTY: sin esto los logs quedan en buffer y no aparecen en los logs.
 sys.stdout.reconfigure(line_buffering=True)
+
+# Configurar logging: archivo + stdout
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)-8s | %(message)s",
+    handlers=[
+        logging.FileHandler("chatbot.log", encoding="utf-8"),
+        logging.StreamHandler(sys.stdout),
+    ],
+)
+logger = logging.getLogger("chatbot")
 
 import requests
 
@@ -79,7 +91,7 @@ def cargar_estado(numero: str) -> dict | None:
         raw = _redis("GET", f"hist:{numero}")
         return json.loads(raw) if raw else None
     except Exception as e:
-        print(f"Redis GET fallo: {e}")
+        logger.error(f"Redis GET fallo: {e}")
         return None
 
 
@@ -89,7 +101,7 @@ def guardar_estado(numero: str, estado: dict):
     try:
         _redis("SET", f"hist:{numero}", json.dumps(estado), "EX", str(ESTADO_TTL))
     except Exception as e:
-        print(f"Redis SET fallo: {e}")
+        logger.error(f"Redis SET fallo: {e}")
 
 # Varias variantes asi el primer mensaje no siempre responde igual. Todas piden
 # barrio + lote + manzana para que el cliente pueda mandar todo en un solo mensaje.
@@ -257,7 +269,7 @@ def _panel_de(cliente: dict):
     try:
         proyectos = panel_sync.get_projects()
     except Exception as e:
-        print(f"panel_sync fallo: {e}")
+        logger.error(f"panel_sync fallo: {e}")
         return None, PANEL_CAIDO
     p = next((x for x in proyectos if x.get("nombre") == panel_name), None)
     if p is None:
@@ -472,7 +484,7 @@ def _registrar(numero: str, cliente: dict, categoria: str, texto: str):
     """Deja el mensaje en una lista de Redis (y en los logs) para que el equipo lo
     revise y contacte al cliente. Leer con: LRANGE derivaciones 0 -1."""
     quien = f"{cliente.get('Apellido', '')} {cliente.get('Nombre', '')}".strip() or "sin identificar"
-    print(f"DERIVACION [{categoria}] {numero} ({quien} - {cliente.get('Proyecto', '?')} "
+    logger.info(f"DERIVACION [{categoria}] {numero} ({quien} - {cliente.get('Proyecto', '?')} "
           f"lote {cliente.get('Lote', '?')} mz {cliente.get('Manzana', '?')}): {texto!r}")
     if not (UPSTASH_URL and UPSTASH_TOKEN):
         return
@@ -484,7 +496,7 @@ def _registrar(numero: str, cliente: dict, categoria: str, texto: str):
     try:
         _redis("RPUSH", "derivaciones", item)
     except Exception as e:
-        print(f"Redis RPUSH fallo: {e}")
+        logger.error(f"Redis RPUSH fallo: {e}")
 
 
 _DERIVA = {
@@ -587,9 +599,9 @@ def send_whatsapp_message(to: str, text: str):
         timeout=15,
     )
     if resp.status_code >= 400:
-        print(f"ERROR al enviar a WhatsApp ({resp.status_code}): {resp.text}")
+        logger.error(f"ERROR al enviar a WhatsApp ({resp.status_code}): {resp.text}")
     else:
-        print(f"Mensaje enviado a {to}")
+        logger.info(f"Mensaje enviado a {to}")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -613,10 +625,10 @@ class Handler(BaseHTTPRequestHandler):
         if parsed is None:
             return  # eventos que no son mensajes de texto (status, entregado, etc.)
         from_number, text_in = parsed
-        print(f"Mensaje recibido de {from_number}: {text_in!r}")
+        logger.info(f"Mensaje recibido de {from_number}: {text_in!r}")
         reply = build_reply(text_in, from_number)
         if reply is None:
-            print(f"Sin respuesta para {from_number} (ya se intento varias veces)")
+            logger.info(f"Sin respuesta para {from_number} (ya se intento varias veces)")
             return
         time.sleep(random.uniform(4, 9))  # ponytail: delay fijo random, no simula "escribiendo..." real
         send_whatsapp_message(from_number, reply)
@@ -627,7 +639,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def run(port: int = None):
     port = port or int(os.environ.get("PORT", 8000))  # Render/Railway asignan el puerto via $PORT
-    print(f"Escuchando en el puerto {port}... (Ctrl+C para cortar)")
+    logger.info(f"Escuchando en el puerto {port}... (Ctrl+C para cortar)")
     HTTPServer(("0.0.0.0", port), Handler).serve_forever()
 
 
@@ -760,7 +772,7 @@ def selftest():
         clientes._padron = orig_padron
         panel_sync.get_projects = orig_projs
         historial.clear()
-    print("selftest OK")
+    logger.info("selftest OK")
 
 
 if __name__ == "__main__":
