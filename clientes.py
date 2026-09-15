@@ -170,12 +170,15 @@ def _k(v: str) -> str:
     return (v or "").strip().upper()
 
 
-def buscar(proyectos, lote: str, manzana: str) -> list:
-    lote, manzana = _k(lote), _k(manzana)
+def buscar(proyectos, lote: str, manzana: str = None) -> list:
+    lote = _k(lote)
     proyectos = set(proyectos)
-    return [r for r in _padron()
-            if r.get("Proyecto") in proyectos
-            and _k(r.get("Lote")) == lote and _k(r.get("Manzana")) == manzana]
+    resultados = [r for r in _padron()
+                  if r.get("Proyecto") in proyectos and _k(r.get("Lote")) == lote]
+    if manzana:
+        manzana = _k(manzana)
+        resultados = [r for r in resultados if _k(r.get("Manzana")) == manzana]
+    return resultados
 
 
 def filtrar_apellido(filas, text: str) -> list:

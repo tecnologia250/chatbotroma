@@ -103,20 +103,19 @@ def guardar_estado(numero: str, estado: dict):
     except Exception as e:
         logger.error(f"Redis SET fallo: {e}")
 
-# Varias variantes asi el primer mensaje no siempre responde igual. Todas piden
-# barrio + lote + manzana para que el cliente pueda mandar todo en un solo mensaje.
+# Varias variantes asi el primer mensaje no siempre responde igual.
 PREGUNTA_PROYECTO = [
-    "Hola! Te ayudo. Pasame tu barrio, el lote y la manzana (por ej: Campo Madero, lote 45, manzana G).",
-    "Hola! Para ubicarte necesito el barrio, el lote y la manzana. Por ej: Los Muchachos, lote 12, manzana B.",
-    "Buenas! Decime en que barrio esta tu lote, con el numero de lote y de manzana, y te cuento como viene.",
+    "Hola! Te ayudo. Pasame tu barrio y el lote (por ej: Campo Madero, lote 45).",
+    "Hola! Para ubicarte necesito el barrio y el lote. Por ej: Los Muchachos, lote 12.",
+    "Buenas! Decime en que barrio esta tu lote y el numero de lote, y te cuento como viene.",
 ]
-PREGUNTA_LOTE_MZ = [
-    "Perfecto. Ahora pasame el numero de lote y la manzana (por ej: lote 45, manzana G).",
-    "Bien. Me falta el lote y la manzana. Por ej: lote 45, manzana G.",
-    "Dale. Decime el lote y la manzana asi te ubico (por ej: lote 45, manzana G).",
+PREGUNTA_LOTE = [
+    "Perfecto. Ahora pasame el numero de lote (por ej: lote 45).",
+    "Bien. Me falta el lote. Por ej: lote 45.",
+    "Dale. Decime el lote asi te ubico (por ej: lote 45).",
 ]
 PREGUNTA_APELLIDO = "Ese lote figura a nombre de mas de una persona. Cual es tu apellido?"
-NO_ENCONTRADO = "No encuentro el lote {lote} manzana {manzana} en {proyecto}. Me los repetis?"
+NO_ENCONTRADO = "No encuentro el lote {lote} en {proyecto}. Me lo repetis?"
 SIN_PANEL = ("Ya te ubico, pero todavia no tengo cargado el avance de obra de tu "
              "proyecto. Apenas lo tenga te aviso por aca.")
 PANEL_CAIDO = "Ahora no puedo traer el avance, proba de nuevo en un rato."
@@ -167,8 +166,9 @@ def _nombre(cliente: dict) -> str:
 
 
 def _ubic(cliente: dict) -> str:
-    return (f"lote {cliente.get('Lote')} manzana {cliente.get('Manzana')} "
-            f"de {_proyecto_lindo(cliente.get('Proyecto'))}")
+    mz = cliente.get('Manzana')
+    mz_str = f" manzana {mz}" if mz else ""
+    return f"lote {cliente.get('Lote')}{mz_str} de {_proyecto_lindo(cliente.get('Proyecto'))}"
 
 
 def _saludo(cliente: dict) -> str:
@@ -206,7 +206,7 @@ def _identificar(text_in: str, estado: dict):
     (None, texto)   -> falta un dato, hay que preguntar.
     (None, None)    -> varios intentos sin progreso, no responder."""
     ident = estado["ident"]
-    antes = (tuple(ident["proyectos"]), ident["lote"], ident["manzana"])
+    antes = (tuple(ident["proyectos"]), ident["lote"])
 
     pr = clientes.match_proyectos(text_in)
     if pr:
@@ -217,18 +217,18 @@ def _identificar(text_in: str, estado: dict):
     if manzana:
         ident["manzana"] = manzana
 
-    progreso = (tuple(ident["proyectos"]), ident["lote"], ident["manzana"]) != antes
+    progreso = (tuple(ident["proyectos"]), ident["lote"]) != antes
 
     if not ident["proyectos"]:
         return _preguntar(estado, random.choice(PREGUNTA_PROYECTO), progreso)
-    if not (ident["lote"] and ident["manzana"]):
-        return _preguntar(estado, random.choice(PREGUNTA_LOTE_MZ), progreso)
+    if not ident["lote"]:
+        return _preguntar(estado, random.choice(PREGUNTA_LOTE), progreso)
 
-    filas = clientes.buscar(ident["proyectos"], ident["lote"], ident["manzana"])
+    filas = clientes.buscar(ident["proyectos"], ident["lote"], ident.get("manzana"))
     if not filas:
-        msg = NO_ENCONTRADO.format(lote=ident["lote"], manzana=ident["manzana"],
+        msg = NO_ENCONTRADO.format(lote=ident["lote"],
                                    proyecto=_proyecto_lindo(ident["proyectos"][0]))
-        ident["lote"] = ident["manzana"] = None
+        ident["lote"] = None
         return _preguntar(estado, msg, progreso=False)
     if len(filas) > 1:
         cand = clientes.filtrar_apellido(filas, text_in)
@@ -664,7 +664,7 @@ def selftest():
         historial.pop(n, None)
         assert "barrio" in build_reply("hola", n).lower()
         assert "lote" in build_reply("soy de campo madero", n).lower()
-        assert "apellido" in build_reply("lote 45 manzana G", n).lower()
+        assert "apellido" in build_reply("lote 45", n).lower()
         r = build_reply("mi apellido es perez", n)
         assert "Juan" in r and "97" in r
         assert build_reply("hay alguna novedad?", n) in _SIN_NOVEDAD
@@ -676,7 +676,7 @@ def selftest():
         n2 = "5493410000002"
         historial.pop(n2, None)
         build_reply("vitta urbano", n2)
-        assert "todavia no tengo" in build_reply("lote 3 manzana B", n2).lower()
+        assert "todavia no tengo" in build_reply("lote 3", n2).lower()
 
         n3 = "5493410000003"
         historial.pop(n3, None)
@@ -686,13 +686,13 @@ def selftest():
         n4 = "5493410000004"
         historial.pop(n4, None)
         build_reply("campo madero", n4)
-        assert "no encuentro" in build_reply("lote 999 manzana Z", n4).lower()
+        assert "no encuentro" in build_reply("lote 999", n4).lower()
 
         # el estado tiene que sobrevivir un round-trip por JSON (asi se persiste en
         # Redis). Si el snapshot volviera como tupla vs lista, "sigue igual" se
         # rompe y siempre repetiria el detalle completo.
         historial.pop(n, None)
-        for m in ["campo madero", "lote 45 manzana G", "perez"]:
+        for m in ["campo madero", "lote 45", "perez"]:
             build_reply(m, n)
         revivido = json.loads(json.dumps(historial[n]))
         historial[n] = revivido
@@ -743,7 +743,7 @@ def selftest():
 
         nc = "5493410000009"
         historial.pop(nc, None)
-        build_reply("campo madero lote 45 manzana G", nc)
+        build_reply("campo madero lote 45", nc)
         build_reply("perez", nc)  # identificado
         assert "fecha" in build_reply("para cuando entregan?", nc).lower()
         assert "97" in build_reply("para cuando entregan?", nc)  # da el avance, nunca la fecha
@@ -763,7 +763,7 @@ def selftest():
         # --- opt-out ---
         nb = "5493410000010"
         historial.pop(nb, None)
-        build_reply("campo madero lote 45 manzana G", nb)
+        build_reply("campo madero lote 45", nb)
         build_reply("perez", nb)  # identificado
         assert "no te escribo mas" in build_reply("no me contacten mas por favor", nb).lower()
         assert build_reply("hay novedades?", nb) is None       # silencio
