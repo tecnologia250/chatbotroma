@@ -61,8 +61,8 @@ UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").rstrip("/")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
 ESTADO_TTL = 3 * 24 * 3600  # la charla no necesita vivir mas que unos dias
 
-
 REENGANCHE_GAP = 30 * 60  # si vuelve a escribir tras esta pausa, el bot se re-presenta
+RESET_FALLOS_GAP = 5 * 60  # si pasan 5 min sin intentos, reset de fallos (nueva oportunidad)
 
 
 def _estado_nuevo() -> dict:
@@ -583,6 +583,9 @@ def build_reply(text_in: str, from_number: str):
     # Se mide por tiempo, no por memoria del proceso, asi funciona igual tras un
     # redeploy o cuando Render duerme el servicio.
     reengancha = bool(estado.get("cliente")) and (ahora - estado.get("visto", 0) > REENGANCHE_GAP)
+    # Reset de fallos: si pasan 5 min sin intentos, le damos una nueva oportunidad
+    if ahora - estado.get("visto", 0) > RESET_FALLOS_GAP:
+        estado["fallos"] = 0
     estado["visto"] = ahora
     historial[from_number] = estado
 
