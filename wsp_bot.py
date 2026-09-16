@@ -118,7 +118,7 @@ PREGUNTA_LOTE = [
     "Bien. Me falta el lote. Por ej: lote 45.",
     "Dale. Decime el lote asi te ubico (por ej: lote 45).",
 ]
-PREGUNTA_APELLIDO = "Ese lote figura a nombre de mas de una persona. Cual es tu apellido?"
+PREGUNTA_IDENTIDAD = "Ese lote figura a nombre de mas de una persona. Pasame tu DNI o nombre y apellido del titular."
 NO_ENCONTRADO = "No encuentro el lote {lote} en {proyecto}. Me lo repetis?"
 SIN_PANEL = ("Ya te ubico, pero todavia no tengo cargado el avance de obra de tu "
              "proyecto. Apenas lo tenga te aviso por aca.")
@@ -235,9 +235,9 @@ def _identificar(text_in: str, estado: dict):
         ident["lote"] = None
         return _preguntar(estado, msg, progreso=False)
     if len(filas) > 1:
-        cand = clientes.filtrar_apellido(filas, text_in)
+        cand = clientes.filtrar_por_identidad(filas, text_in)
         if len(cand) != 1:
-            return _preguntar(estado, PREGUNTA_APELLIDO, progreso)
+            return _preguntar(estado, PREGUNTA_IDENTIDAD, progreso)
         filas = cand
 
     estado["fallos"] = 0

@@ -186,6 +186,28 @@ def filtrar_apellido(filas, text: str) -> list:
     return [r for r in filas if _word_in(r.get("Apellido", ""), t)]
 
 
+def filtrar_por_identidad(filas, text: str) -> list:
+    """Filtra por DNI o por nombre+apellido del titular."""
+    t = _norm(text)
+    resultados = []
+
+    # Buscar por DNI (si el texto parece un número)
+    if re.match(r"^\d+", text):
+        dni_norm = _norm(text.replace(".", "").replace("-", ""))
+        resultados = [r for r in filas
+                      if _norm(r.get("DNI", "")).replace(".", "").replace("-", "") == dni_norm]
+        if resultados:
+            return resultados
+
+    # Buscar por nombre + apellido
+    for r in filas:
+        nombre_apellido = _norm(f"{r.get('Nombre', '')} {r.get('Apellido', '')}")
+        if _word_in(r.get("Nombre", ""), t) or _word_in(r.get("Apellido", ""), t):
+            resultados.append(r)
+
+    return resultados
+
+
 def panel_nombre(proyecto_excel: str):
     return PROYECTO_PANEL.get(proyecto_excel)
 
@@ -226,6 +248,10 @@ def selftest():
         dos = buscar(["CAMPO MADERO - IBARLUCEA"], "45", "G")
         assert [r["Apellido"] for r in filtrar_apellido(dos, "mi apellido es perez")] == ["Perez"]
         assert filtrar_apellido(dos, "no digo apellido") == []
+
+        # Tests para filtrar por identidad (DNI o nombre+apellido)
+        assert [r["Apellido"] for r in filtrar_por_identidad(dos, "perez")] == ["Perez"]
+        assert [r["Apellido"] for r in filtrar_por_identidad(dos, "juan perez")] == ["Perez"]
 
         assert panel_nombre("CAMPO MADERO - IBARLUCEA") == "Campo Madero"
         assert panel_nombre("ECO PUEBLO") is None
