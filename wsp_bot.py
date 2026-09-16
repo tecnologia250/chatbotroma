@@ -629,13 +629,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.end_headers()
 
-        # Deduplicación: ignorar webhooks duplicados de Meta
-        webhook_id = body.get("entry", [{}])[0].get("id")
-        if webhook_id and webhook_id in webhooks_procesados:
-            logger.info(f"Webhook duplicado ignorado: {webhook_id}")
-            return
-        if webhook_id:
-            webhooks_procesados.add(webhook_id)
+        # Deduplicación comentada temporalmente para debugging
+        # webhook_id = body.get("entry", [{}])[0].get("id")
+        # if webhook_id and webhook_id in webhooks_procesados:
+        #     logger.info(f"Webhook duplicado ignorado: {webhook_id}")
+        #     return
+        # if webhook_id:
+        #     webhooks_procesados.add(webhook_id)
 
         parsed = parse_incoming(body)
         if parsed is None:
