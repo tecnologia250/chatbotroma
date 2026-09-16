@@ -49,6 +49,10 @@ import panel_sync
 # Redis (Render free borra el disco y la RAM al dormirse o redesplegar).
 historial: dict[str, dict] = {}
 
+# Deduplicación de webhooks: Meta a veces envía el mismo evento dos veces.
+# Guardamos los IDs procesados para ignorar duplicados.
+webhooks_procesados: set = set()
+
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "")
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID = os.environ.get("WHATSAPP_PHONE_ID", "")
@@ -624,6 +628,15 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length) or b"{}")
         self.send_response(200)
         self.end_headers()
+
+        # Deduplicación: ignorar webhooks duplicados de Meta
+        webhook_id = body.get("entry", [{}])[0].get("id")
+        if webhook_id and webhook_id in webhooks_procesados:
+            logger.info(f"Webhook duplicado ignorado: {webhook_id}")
+            return
+        if webhook_id:
+            webhooks_procesados.add(webhook_id)
+
         parsed = parse_incoming(body)
         if parsed is None:
             return  # eventos que no son mensajes de texto (status, entregado, etc.)
