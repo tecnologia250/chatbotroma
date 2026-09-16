@@ -50,7 +50,7 @@ import panel_sync
 historial: dict[str, dict] = {}
 
 # Deduplicación de webhooks: Meta a veces envía el mismo evento dos veces.
-# Guardamos los IDs procesados para ignorar duplicados.
+# Clave: (webhook_id, from_number, timestamp) para evitar bloquear mensajes legítimos.
 webhooks_procesados: set = set()
 
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "")
@@ -629,18 +629,20 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.end_headers()
 
-        # Deduplicación comentada temporalmente para debugging
-        # webhook_id = body.get("entry", [{}])[0].get("id")
-        # if webhook_id and webhook_id in webhooks_procesados:
-        #     logger.info(f"Webhook duplicado ignorado: {webhook_id}")
-        #     return
-        # if webhook_id:
-        #     webhooks_procesados.add(webhook_id)
-
         parsed = parse_incoming(body)
         if parsed is None:
             return  # eventos que no son mensajes de texto (status, entregado, etc.)
         from_number, text_in = parsed
+
+        # Deduplicación mejorada: (webhook_id, from_number, texto) para evitar bloquear mensajes legítimos
+        webhook_id = body.get("entry", [{}])[0].get("id")
+        dedup_key = (webhook_id, from_number, text_in)
+        if dedup_key in webhooks_procesados:
+            logger.info(f"Webhook duplicado ignorado: {from_number}")
+            return
+        if webhook_id:
+            webhooks_procesados.add(dedup_key)
+
         logger.info(f"Mensaje recibido de {from_number}: {text_in!r}")
         reply = build_reply(text_in, from_number)
         if reply is None:
