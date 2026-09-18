@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: chatbotroma-bot
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python wsp_bot.py
+    envVars:
+      - key: PORT
+        value: 10000
+      - key: WHATSAPP_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_ID
+        sync: false
+      - key: VERIFY_TOKEN
+        sync: false
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+
+  - type: web
+    name: chatbotroma-dashboard
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python web_dashboard.py
+    envVars:
+      - key: PORT
+        value: 5000
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
