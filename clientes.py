@@ -36,7 +36,7 @@ PROYECTO_PANEL = {
     "Clos del Este 1 / Ciudades del Vino": "Clos del Este",
     "EL NARANJO - IBARLUCEA": "El Naranjo",
     "ORIGENES - SOLDINI": "Orígenes",
-    "CAMPO MADERO 2- IBARLUCEA": "Campo Madero 2",
+    "CAMPO MADERO 2 - IBARLUCEA": "Campo Madero 2",
     "CAMPO MADERO 2 - ROMA": "Campo Madero 2",       # (?)
     "COMUNIDAD EVOLUTIVA - ROMA": "CEPE",            # (?)
     "VITTA - GENERAL LAGOS": "Vitta",
@@ -55,7 +55,7 @@ PROYECTO_PANEL = {
 # Frases con las que un cliente nombraria cada proyecto. Gana la mas larga que
 # aparezca en el mensaje. Sumar frases cuando el bot no reconozca un caso real.
 TRIGGERS = {
-    "CAMPO MADERO 2- IBARLUCEA": ["campo madero 2", "campo madero ii"],
+    "CAMPO MADERO 2 - IBARLUCEA": ["campo madero 2", "campo madero ii"],
     "CAMPO MADERO 2 - ROMA": [],
     "CAMPO MADERO - IBARLUCEA": ["campo madero"],
     "EL NARANJO 2 - IBARLUCEA": ["el naranjo 2", "naranjo 2"],
@@ -186,6 +186,16 @@ def filtrar_apellido(filas, text: str) -> list:
     return [r for r in filas if _word_in(r.get("Apellido", ""), t)]
 
 
+def _norm_dni(dni: str) -> str:
+    """Normaliza DNI: quita puntos, guiones, espacios; convierte a string limpio."""
+    if not dni:
+        return ""
+    # Convert float to int if needed (Excel lee DNI como número)
+    if isinstance(dni, float):
+        dni = str(int(dni)) if dni.is_integer() else str(dni)
+    return str(dni).replace(".", "").replace("-", "").replace(" ", "").strip()
+
+
 def filtrar_por_identidad(filas, text: str) -> list:
     """Filtra por DNI o por nombre+apellido del titular."""
     t = _norm(text)
@@ -193,15 +203,13 @@ def filtrar_por_identidad(filas, text: str) -> list:
 
     # Buscar por DNI (si el texto parece un número)
     if re.match(r"^\d+", text):
-        dni_norm = _norm(text.replace(".", "").replace("-", ""))
-        resultados = [r for r in filas
-                      if _norm(r.get("DNI", "")).replace(".", "").replace("-", "") == dni_norm]
+        dni_norm = _norm_dni(text)
+        resultados = [r for r in filas if _norm_dni(r.get("DNI", "")) == dni_norm]
         if resultados:
             return resultados
 
     # Buscar por nombre + apellido
     for r in filas:
-        nombre_apellido = _norm(f"{r.get('Nombre', '')} {r.get('Apellido', '')}")
         if _word_in(r.get("Nombre", ""), t) or _word_in(r.get("Apellido", ""), t):
             resultados.append(r)
 
@@ -217,14 +225,14 @@ def selftest():
     fake = [
         {"Apellido": "Gomez", "Nombre": "Ana", "Proyecto": "CAMPO MADERO - IBARLUCEA", "Lote": "45", "Manzana": "G"},
         {"Apellido": "Perez", "Nombre": "Juan", "Proyecto": "CAMPO MADERO - IBARLUCEA", "Lote": "45", "Manzana": "G"},
-        {"Apellido": "Lopez", "Nombre": "Eva", "Proyecto": "CAMPO MADERO 2- IBARLUCEA", "Lote": "45", "Manzana": "G"},
+        {"Apellido": "Lopez", "Nombre": "Eva", "Proyecto": "CAMPO MADERO 2 - IBARLUCEA", "Lote": "45", "Manzana": "G"},
         {"Apellido": "Diaz", "Nombre": "Leo", "Proyecto": "COMUNIDAD EVOLUTIVA - ZAVALLA", "Lote": "12", "Manzana": "A2"},
     ]
     orig = _padron
     _padron = lambda: fake
     try:
         assert match_proyectos("hola soy de campo madero") == ["CAMPO MADERO - IBARLUCEA"]
-        assert match_proyectos("mi lote de campo madero 2") == ["CAMPO MADERO 2- IBARLUCEA"]
+        assert match_proyectos("mi lote de campo madero 2") == ["CAMPO MADERO 2 - IBARLUCEA"]
         assert match_proyectos("comunidad evolutiva zavalla") == ["COMUNIDAD EVOLUTIVA - ZAVALLA"]
         assert match_proyectos("estoy en comunidad evolutiva") == ["COMUNIDAD EVOLUTIVA - PUEBLO ESTHER"]
         assert match_proyectos("hola que tal como andan") == []
@@ -241,7 +249,7 @@ def selftest():
         assert parse_lote_manzana("lote 129") == ("129", None)  # sin manzana, no inventa
 
         assert len(buscar(["CAMPO MADERO - IBARLUCEA"], "45", "g")) == 2
-        assert len(buscar(["CAMPO MADERO 2- IBARLUCEA"], "45", "G")) == 1
+        assert len(buscar(["CAMPO MADERO 2 - IBARLUCEA"], "45", "G")) == 1
         assert len(buscar(["COMUNIDAD EVOLUTIVA - ZAVALLA"], "12", "a2")) == 1
         assert buscar(["CAMPO MADERO - IBARLUCEA"], "999", "Z") == []
 
