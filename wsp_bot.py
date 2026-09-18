@@ -408,33 +408,33 @@ _SIN_FECHA = [
     "Te soy sincero: fechas no confirmo desde el chat. Hoy esta asi: {resumen}. El equipo te confirma la fecha cuando este cerrada.",
 ]
 _RECLAMO = [
-    "Te entiendo, y lamento la demora y la bronca. Le paso tu mensaje al equipo ahora mismo para que se contacten con vos y te den una respuesta como corresponde.",
-    "Escucho tu reclamo y tenes razon en estar molesto. Ya lo derivo al equipo para que te contacten y te expliquen en detalle en que estado esta tu caso.",
-    "Lamento que estes pasando por esto, no te lo voy a minimizar por chat. Le paso tu mensaje al equipo para que se comuniquen con vos directamente.",
+    "Te entiendo, y lamento la demora. Le paso tu mensaje al equipo ahora mismo. Tu ticket: {ticket}",
+    "Escucho tu reclamo y tenes razon. Ya lo derivo al equipo. Tu referencia: {ticket}",
+    "Lamento que estes pasando por esto. Le paso tu mensaje al equipo. Ticket: {ticket}",
 ]
 _HUMANO = [
-    "Dale, le paso tu consulta al equipo asi te contacta una persona. Si es urgente contame el tema y lo marco como prioritario.",
-    "Sin problema, esto lo sigue una persona del equipo. Ya lo derivo con tus datos.",
+    "Dale, le paso tu consulta al equipo asi te contacta una persona. Tu ticket: {ticket}",
+    "Sin problema, esto lo sigue una persona. Tu referencia: {ticket}",
 ]
 _PAGOS = [
-    "De cuotas, pagos y estado de cuenta te ayuda administracion, yo no tengo acceso a eso. Le paso tu consulta para que te contacten.",
-    "Los temas de pago los maneja el area de administracion. Ya derivo tu mensaje con tus datos asi te responden.",
+    "De cuotas y pagos te ayuda administracion. Tu ticket: {ticket}",
+    "Los temas de pago los maneja el area de administracion. Tu referencia: {ticket}",
 ]
 _ESCRITURA = [
-    "Los tramites de escritura y posesion los lleva el equipo de legales. Te cuento que la gestion general de tu proyecto va al {gestion}%. Igual derivo tu consulta para que te den el detalle de tu caso.",
-    "Escritura, boleto y posesion los ve el area de legales. La gestion del proyecto esta al {gestion}%. Paso tu mensaje para que te contacten con lo puntual.",
+    "Los tramites de escritura los lleva el equipo de legales. Gestion va al {gestion}%. Ticket: {ticket}",
+    "Escritura y posesion los ve legales. Tu referencia: {ticket}",
 ]
 _COMERCIAL = [
-    "Para comprar otro lote o ver disponibilidad te contacta el equipo comercial. Ya les paso tu consulta.",
-    "Eso lo ve el equipo comercial. Derivo tu mensaje asi se comunican con vos.",
+    "Para comprar otro lote o cambios, te contacta el equipo comercial. Tu ticket: {ticket}",
+    "Eso lo ve el equipo comercial. Tu referencia: {ticket}",
 ]
 _GARANTIA = [
-    "Los detalles de garantia y cobertura los maneja el equipo. Ya derivo tu consulta para que te den toda la info.",
-    "Garantia y cobertura es algo que tiene que aclarar el equipo directamente. Paso tu mensaje asi te contactan.",
+    "Garantia la maneja el equipo. Tu ticket: {ticket}",
+    "Garantia es algo que tiene que aclarar el equipo. Tu referencia: {ticket}",
 ]
 _VISITA = [
-    "Las visitas a la obra las coordina el equipo, no se manejan por este chat. Ya paso tu pedido para que se pongan en contacto.",
-    "Para ir a ver el lote hay que coordinar con el equipo. Derivo tu consulta asi te avisan como y cuando.",
+    "Las visitas las coordina el equipo. Tu ticket: {ticket}",
+    "Para ir a ver el lote coordina el equipo. Tu referencia: {ticket}",
 ]
 _GRACIAS = [
     "De nada! Cualquier cosa me escribis.",
@@ -496,23 +496,52 @@ def _que_falta(cliente: dict) -> str:
             ". El resto de los rubros ya estan terminados.")
 
 
-def _registrar(numero: str, cliente: dict, categoria: str, texto: str):
-    """Deja el mensaje en una lista de Redis (y en los logs) para que el equipo lo
-    revise y contacte al cliente. Leer con: LRANGE derivaciones 0 -1."""
+def _generar_ticket_id() -> str:
+    """Genera ID único: 3 letras + 6 dígitos (sin repetir)."""
+    import random
+    import string
+    while True:
+        codigo = ''.join(random.choices(string.ascii_uppercase, k=3)) + str(random.randint(100000, 999999))
+        # Verificar que no existe en Redis
+        try:
+            if not (UPSTASH_URL and UPSTASH_TOKEN):
+                return codigo  # Sin Redis, no validar
+            existe = _redis("SISMEMBER", "tickets_asignados", codigo)
+            if not existe:
+                _redis("SADD", "tickets_asignados", codigo)
+                return codigo
+        except Exception:
+            return codigo  # Si falla Redis, devolver igual
+
+
+def _registrar(numero: str, cliente: dict, categoria: str, texto: str) -> str:
+    """Crea mini-ticket y lo guarda en Redis para que el equipo lo procese.
+    Asigna token único al cliente. Retorna el ticket_id."""
     quien = f"{cliente.get('Apellido', '')} {cliente.get('Nombre', '')}".strip() or "sin identificar"
-    logger.info(f"DERIVACION [{categoria}] {numero} ({quien} - {cliente.get('Proyecto', '?')} "
+    ticket_id = _generar_ticket_id()
+
+    logger.info(f"DERIVACION [{categoria}] {ticket_id} | {numero} ({quien} - {cliente.get('Proyecto', '?')} "
           f"lote {cliente.get('Lote', '?')} mz {cliente.get('Manzana', '?')}): {texto!r}")
-    if not (UPSTASH_URL and UPSTASH_TOKEN):
-        return
-    item = json.dumps({
-        "ts": time.strftime("%Y-%m-%d %H:%M"), "categoria": categoria, "numero": numero,
-        "cliente": quien, "proyecto": cliente.get("Proyecto"),
-        "lote": cliente.get("Lote"), "manzana": cliente.get("Manzana"), "mensaje": texto,
-    }, ensure_ascii=False)
-    try:
-        _redis("RPUSH", "derivaciones", item)
-    except Exception as e:
-        logger.error(f"Redis RPUSH fallo: {e}")
+
+    if UPSTASH_URL and UPSTASH_TOKEN:
+        item = json.dumps({
+            "ticket_id": ticket_id,
+            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "categoria": categoria,
+            "estado": "abierto",
+            "numero": numero,
+            "cliente": quien,
+            "proyecto": cliente.get("Proyecto"),
+            "lote": cliente.get("Lote"),
+            "manzana": cliente.get("Manzana"),
+            "mensaje": texto,
+        }, ensure_ascii=False)
+        try:
+            _redis("RPUSH", "derivaciones", item)
+        except Exception as e:
+            logger.error(f"Redis RPUSH fallo: {e}")
+
+    return ticket_id
 
 
 _DERIVA = {
@@ -575,11 +604,13 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
 
     tema = _clasificar(text_in)
     if tema in _DERIVA:
-        _registrar(numero, cliente, tema, text_in)
+        ticket_id = _registrar(numero, cliente, tema, text_in)
         msg = random.choice(_DERIVA[tema])
         if tema == "escritura":
             p, _ = _panel_de(cliente)
-            msg = msg.format(gestion=p.get("avanceGestion", "?") if p else "?")
+            msg = msg.format(gestion=p.get("avanceGestion", "?") if p else "?", ticket=ticket_id)
+        else:
+            msg = msg.format(ticket=ticket_id)
         return msg
     if tema == "fecha":
         return _fecha_reply(cliente)
