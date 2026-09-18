@@ -362,13 +362,17 @@ _TEMAS = [
         r"escritur|posesi[o]n|\bboleto\b|dominio|mensura|\btitulo\b|papele|documentaci[o]n")),
     ("comercial", re.compile(
         r"quiero\s+comprar|comprar\s+(un|otro)\s+lote|otro\s+lote|lotes?\s+disponible|"
-        r"tienen\s+lotes|\bprecio|financiaci[o]n|invertir|cuanto\s+(sale|cuesta|vale)")),
+        r"tienen\s+lotes|\bprecio|financiaci[o]n|invertir|cuanto\s+(sale|cuesta|vale)|"
+        r"quiero\s+cambiar|se\s+puede\s+modificar|puedo\s+cambiar")),
+    ("garantia", re.compile(
+        r"garantia|garantizado|esta\s+cubierto|cobertura|que\s+cubre")),
     ("visita", re.compile(
         r"visitar|ir\s+a\s+ver|conocer\s+el\s+(lote|barrio|predio)|puedo\s+ir|"
         r"como\s+llego|donde\s+queda|ubicaci[o]n\s+exacta|dar\s+una\s+vuelta")),
     ("que_falta", re.compile(
         r"que\s+falta|que\s+queda|que\s+resta|en\s+que\s+estan|que\s+estan\s+haciendo|"
-        r"que\s+obras?\s+(falta|quedan|restan)")),
+        r"que\s+obras?\s+(falta|quedan|restan)|donde\s+(estan|esta|estamos)|cual\s+es\s+el\s+siguiente|"
+        r"proxim[oa]|siguiente\s+paso")),
     ("fecha", re.compile(
         r"cuando|para\s+cuando|\bfecha\b|cuanto\s+falta|en\s+cuanto\s+tiempo|"
         r"falta\s+mucho|falta\s+poco|se\s+entrega|la\s+entrega|terminan|termina\s+la\s+obra")),
@@ -392,6 +396,10 @@ _RUBROS = {
                   ["plaza", "espacio verde", "forestac", "parquiz"]),
     "señales":   (["cartel", "senializ", "senaliz", "nomenclatura"],
                   ["senaliz", "cartel", "nomenclatura"]),
+    "cerramientos": (["cerco", "alambr", "reja", "cerca", "cerramiento", "valla"],
+                     ["alambr", "reja", "cerco", "cerramiento", "valla"]),
+    "conexiones": (["conexion", "cañeria", "desague interno", "tuber", "instalacion hidra"],
+                   ["conexion", "cañeria", "tuber", "instalacion"]),
 }
 
 _SIN_FECHA = [
@@ -419,6 +427,10 @@ _ESCRITURA = [
 _COMERCIAL = [
     "Para comprar otro lote o ver disponibilidad te contacta el equipo comercial. Ya les paso tu consulta.",
     "Eso lo ve el equipo comercial. Derivo tu mensaje asi se comunican con vos.",
+]
+_GARANTIA = [
+    "Los detalles de garantia y cobertura los maneja el equipo. Ya derivo tu consulta para que te den toda la info.",
+    "Garantia y cobertura es algo que tiene que aclarar el equipo directamente. Paso tu mensaje asi te contactan.",
 ]
 _VISITA = [
     "Las visitas a la obra las coordina el equipo, no se manejan por este chat. Ya paso tu pedido para que se pongan en contacto.",
@@ -505,7 +517,7 @@ def _registrar(numero: str, cliente: dict, categoria: str, texto: str):
 
 _DERIVA = {
     "reclamo": _RECLAMO, "humano": _HUMANO, "pagos": _PAGOS,
-    "escritura": _ESCRITURA, "comercial": _COMERCIAL, "visita": _VISITA,
+    "escritura": _ESCRITURA, "comercial": _COMERCIAL, "visita": _VISITA, "garantia": _GARANTIA,
 }
 
 # Opt-out: el cliente pide no ser contactado. Politica de WhatsApp Business.
@@ -753,7 +765,10 @@ def selftest():
         assert _clasificar("tienen otros lotes disponibles?") == "comercial"
         assert _clasificar("puedo ir a ver el lote?") == "visita"
         assert _clasificar("que falta por hacer?") == "que_falta"
+        assert _clasificar("donde estan?") == "que_falta"
         assert _clasificar("gracias!") == "gracias"
+        assert _clasificar("tiene garantia?") == "garantia"
+        assert _clasificar("puedo cambiar el color?") == "comercial"
         assert _clasificar("como viene la obra?") is None
 
         nc = "5493410000009"
@@ -763,6 +778,7 @@ def selftest():
         assert "fecha" in build_reply("para cuando entregan?", nc).lower()
         assert "97" in build_reply("para cuando entregan?", nc)  # da el avance, nunca la fecha
         assert "40%" in build_reply("como viene el pavimento?", nc)  # rubro puntual
+        assert "equipo" in build_reply("tiene garantia?", nc).lower()  # derivacion a garantia
 
         grabado = []
         orig_url, orig_tok, orig_redis = UPSTASH_URL, UPSTASH_TOKEN, _redis
