@@ -408,33 +408,33 @@ _SIN_FECHA = [
     "Te soy sincero: fechas no confirmo desde el chat. Hoy esta asi: {resumen}. El equipo te confirma la fecha cuando este cerrada.",
 ]
 _RECLAMO = [
-    "Te entiendo, y lamento la demora. Le paso tu mensaje al equipo ahora mismo. Tu ticket: {ticket}",
-    "Escucho tu reclamo y tenes razon. Ya lo derivo al equipo. Tu referencia: {ticket}",
-    "Lamento que estes pasando por esto. Le paso tu mensaje al equipo. Ticket: {ticket}",
+    "Te entiendo, y lamento la demora. Le paso tu mensaje al equipo ahora mismo. Te asigno tu ticket de consulta: {ticket}",
+    "Escucho tu reclamo y tenes razon. Ya lo derivo al equipo. Te asigno tu ticket: {ticket}",
+    "Lamento que estes pasando por esto. Le paso tu mensaje al equipo. Te asigno tu ticket de consulta: {ticket}",
 ]
 _HUMANO = [
-    "Dale, le paso tu consulta al equipo asi te contacta una persona. Tu ticket: {ticket}",
-    "Sin problema, esto lo sigue una persona. Tu referencia: {ticket}",
+    "Dale, le paso tu consulta al equipo asi te contacta una persona. Te asigno tu ticket: {ticket}",
+    "Sin problema, esto lo sigue una persona. Te asigno tu ticket de consulta: {ticket}",
 ]
 _PAGOS = [
-    "De cuotas y pagos te ayuda administracion. Tu ticket: {ticket}",
-    "Los temas de pago los maneja el area de administracion. Tu referencia: {ticket}",
+    "De cuotas y pagos te ayuda administracion. Te asigno tu ticket: {ticket}",
+    "Los temas de pago los maneja el area de administracion. Te asigno tu ticket de consulta: {ticket}",
 ]
 _ESCRITURA = [
-    "Los tramites de escritura los lleva el equipo de legales. Gestion va al {gestion}%. Ticket: {ticket}",
-    "Escritura y posesion los ve legales. Tu referencia: {ticket}",
+    "Los tramites de escritura los lleva el equipo de legales. Gestion va al {gestion}%. Te asigno tu ticket: {ticket}",
+    "Escritura y posesion los ve legales. Te asigno tu ticket de consulta: {ticket}",
 ]
 _COMERCIAL = [
-    "Para comprar otro lote o cambios, te contacta el equipo comercial. Tu ticket: {ticket}",
-    "Eso lo ve el equipo comercial. Tu referencia: {ticket}",
+    "Para comprar otro lote o cambios, te contacta el equipo comercial. Te asigno tu ticket: {ticket}",
+    "Eso lo ve el equipo comercial. Te asigno tu ticket de consulta: {ticket}",
 ]
 _GARANTIA = [
-    "Garantia la maneja el equipo. Tu ticket: {ticket}",
-    "Garantia es algo que tiene que aclarar el equipo. Tu referencia: {ticket}",
+    "Garantia la maneja el equipo. Te asigno tu ticket: {ticket}",
+    "Garantia es algo que tiene que aclarar el equipo. Te asigno tu ticket de consulta: {ticket}",
 ]
 _VISITA = [
-    "Las visitas las coordina el equipo. Tu ticket: {ticket}",
-    "Para ir a ver el lote coordina el equipo. Tu referencia: {ticket}",
+    "Las visitas las coordina el equipo. Te asigno tu ticket: {ticket}",
+    "Para ir a ver el lote coordina el equipo. Te asigno tu ticket de consulta: {ticket}",
 ]
 _GRACIAS = [
     "De nada! Cualquier cosa me escribis.",
@@ -524,20 +524,18 @@ def _registrar(numero: str, cliente: dict, categoria: str, texto: str) -> str:
           f"lote {cliente.get('Lote', '?')} mz {cliente.get('Manzana', '?')}): {texto!r}")
 
     if UPSTASH_URL and UPSTASH_TOKEN:
-        item = json.dumps({
-            "ticket_id": ticket_id,
-            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "categoria": categoria,
-            "estado": "abierto",
-            "numero": numero,
-            "cliente": quien,
-            "proyecto": cliente.get("Proyecto"),
-            "lote": cliente.get("Lote"),
-            "manzana": cliente.get("Manzana"),
-            "mensaje": texto,
-        }, ensure_ascii=False)
+        # Resumen legible para el equipo (sin JSON estructurado)
+        proyecto = cliente.get('Proyecto', '?')
+        lote = cliente.get('Lote', '?')
+        manzana = cliente.get('Manzana', '?')
+        resumen = (f"ticket: {ticket_id}\n"
+                  f"fecha: {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+                  f"tipo: {categoria}\n"
+                  f"cliente: {quien} ({proyecto}, lote {lote}, mz {manzana})\n"
+                  f"telefono: {numero}\n"
+                  f"consulta: {texto}")
         try:
-            _redis("RPUSH", "derivaciones", item)
+            _redis("RPUSH", "derivaciones", resumen)
         except Exception as e:
             logger.error(f"Redis RPUSH fallo: {e}")
 
