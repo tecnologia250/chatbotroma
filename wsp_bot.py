@@ -630,6 +630,14 @@ def build_reply(text_in: str, from_number: str):
     historial[from_number] = estado
 
     respuesta = _responder(text_in, estado, from_number, reengancha)
+
+    # Loguear mensaje en historial
+    if "_chat_log" not in estado:
+        estado["_chat_log"] = []
+    estado["_chat_log"].append({"tipo": "cliente", "texto": text_in})
+    if respuesta:
+        estado["_chat_log"].append({"tipo": "bot", "texto": respuesta})
+
     guardar_estado(from_number, estado)
     return respuesta
 
