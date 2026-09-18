@@ -524,16 +524,11 @@ def _registrar(numero: str, cliente: dict, categoria: str, texto: str) -> str:
           f"lote {cliente.get('Lote', '?')} mz {cliente.get('Manzana', '?')}): {texto!r}")
 
     if UPSTASH_URL and UPSTASH_TOKEN:
-        # Resumen legible para el equipo (sin JSON estructurado)
+        # Una línea con todo: ticket-categoria, cliente, ubicación, teléfono, motivo
         proyecto = cliente.get('Proyecto', '?')
         lote = cliente.get('Lote', '?')
         manzana = cliente.get('Manzana', '?')
-        resumen = (f"ticket: {ticket_id}\n"
-                  f"fecha: {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
-                  f"tipo: {categoria}\n"
-                  f"cliente: {quien} ({proyecto}, lote {lote}, mz {manzana})\n"
-                  f"telefono: {numero}\n"
-                  f"consulta: {texto}")
+        resumen = f"[{ticket_id}-{categoria.upper()}] {quien} ({proyecto}, lote {lote}, mz {manzana}) {numero} → {texto}"
         try:
             _redis("RPUSH", "derivaciones", resumen)
         except Exception as e:
