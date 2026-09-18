@@ -55,14 +55,15 @@ PROYECTO_PANEL = {
 # Frases con las que un cliente nombraria cada proyecto. Gana la mas larga que
 # aparezca en el mensaje. Sumar frases cuando el bot no reconozca un caso real.
 TRIGGERS = {
+    # Evitar ambigüedades: requerir número cuando hay variantes
     "CAMPO MADERO 2 - IBARLUCEA": ["campo madero 2", "campo madero ii"],
-    "CAMPO MADERO 2 - ROMA": [],
-    "CAMPO MADERO - IBARLUCEA": ["campo madero"],
+    "CAMPO MADERO 2 - ROMA": ["campo madero 2 roma"],
+    "CAMPO MADERO - IBARLUCEA": ["campo madero 1", "campo madero i"],
     "EL NARANJO 2 - IBARLUCEA": ["el naranjo 2", "naranjo 2"],
-    "EL NARANJO - IBARLUCEA": ["el naranjo", "naranjo"],
+    "EL NARANJO - IBARLUCEA": ["el naranjo 1", "naranjo 1", "el naranjo", "naranjo"],
     "COMUNIDAD EVOLUTIVA - ZAVALLA": ["comunidad evolutiva zavalla", "evolutiva zavalla", "ceza"],
     "COMUNIDAD EVOLUTIVA - ROMA": ["comunidad evolutiva roma", "evolutiva roma"],
-    "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER": ["comunidad evolutiva", "evolutiva pueblo esther", "cepe"],
+    "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER": ["comunidad evolutiva pueblo esther", "evolutiva pueblo esther", "cepe"],
     "TIERRA DE AUTORES - PUEBLO ESTHER": ["tierra de autores"],
     "LOS MUCHACHOS - PIÑERO": ["los muchachos", "muchachos"],
     "Clos del Este 1 / Ciudades del Vino": ["clos del este", "ciudades del vino", "clos"],
@@ -71,7 +72,7 @@ TRIGGERS = {
     "VITTA RIO - GENERAL LAGOS": ["vitta rio", "vita rio"],
     "Vita Norte": ["vitta norte", "vita norte"],
     "VITTA URBANO": ["vitta urbano", "vita urbano"],
-    "VITTA - GENERAL LAGOS": ["vitta", "vita"],
+    "VITTA - GENERAL LAGOS": ["vitta 1", "vita 1", "vitta general lagos"],
     "LOCALES ECOPUEBLO": ["locales ecopueblo", "locales eco pueblo"],
     "ECO PUEBLO": ["eco pueblo", "ecopueblo"],
     "Lomas del Parana": ["lomas del parana", "lomas"],
@@ -231,10 +232,10 @@ def selftest():
     orig = _padron
     _padron = lambda: fake
     try:
-        assert match_proyectos("hola soy de campo madero") == ["CAMPO MADERO - IBARLUCEA"]
+        assert match_proyectos("hola soy de campo madero 1") == ["CAMPO MADERO - IBARLUCEA"]
         assert match_proyectos("mi lote de campo madero 2") == ["CAMPO MADERO 2 - IBARLUCEA"]
         assert match_proyectos("comunidad evolutiva zavalla") == ["COMUNIDAD EVOLUTIVA - ZAVALLA"]
-        assert match_proyectos("estoy en comunidad evolutiva") == ["COMUNIDAD EVOLUTIVA - PUEBLO ESTHER"]
+        assert match_proyectos("estoy en comunidad evolutiva pueblo esther") == ["COMUNIDAD EVOLUTIVA - PUEBLO ESTHER"]
         assert match_proyectos("hola que tal como andan") == []
 
         assert parse_lote_manzana("lote 45 manzana G") == ("45", "G")

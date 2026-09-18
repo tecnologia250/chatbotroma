@@ -690,7 +690,7 @@ def selftest():
         n = "5493410000001"
         historial.pop(n, None)
         assert "barrio" in build_reply("hola", n).lower()
-        assert "lote" in build_reply("soy de campo madero", n).lower()
+        assert "lote" in build_reply("soy de campo madero 1", n).lower()
         assert "apellido" in build_reply("lote 45", n).lower()
         r = build_reply("mi apellido es perez", n)
         assert "Juan" in r and "97" in r
@@ -712,14 +712,14 @@ def selftest():
 
         n4 = "5493410000004"
         historial.pop(n4, None)
-        build_reply("campo madero", n4)
+        build_reply("campo madero 1", n4)
         assert "no encuentro" in build_reply("lote 999", n4).lower()
 
         # el estado tiene que sobrevivir un round-trip por JSON (asi se persiste en
         # Redis). Si el snapshot volviera como tupla vs lista, "sigue igual" se
         # rompe y siempre repetiria el detalle completo.
         historial.pop(n, None)
-        for m in ["campo madero", "lote 45", "perez"]:
+        for m in ["campo madero 1", "lote 45", "perez"]:
             build_reply(m, n)
         revivido = json.loads(json.dumps(historial[n]))
         historial[n] = revivido
@@ -773,7 +773,7 @@ def selftest():
 
         nc = "5493410000009"
         historial.pop(nc, None)
-        build_reply("campo madero lote 45", nc)
+        build_reply("campo madero 1 lote 45", nc)
         build_reply("perez", nc)  # identificado
         assert "fecha" in build_reply("para cuando entregan?", nc).lower()
         assert "97" in build_reply("para cuando entregan?", nc)  # da el avance, nunca la fecha
