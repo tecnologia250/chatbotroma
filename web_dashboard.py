@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Dashboard Web: Historial de chats por número/proyecto
+Dashboard Web: Historial de chats por número/proyecto (tiempo real)
 """
 import os
 import json
@@ -21,7 +21,6 @@ def _redis(*cmd):
     return r.json().get("result")
 
 
-@lru_cache(maxsize=1)
 def obtener_chats():
     """Lee los chats de Redis, agrupa por número y proyecto."""
     if not (UPSTASH_URL and UPSTASH_TOKEN):
@@ -62,13 +61,12 @@ def obtener_chats():
     return chats
 
 
-HTML_TEMPLATE = '''
-<!DOCTYPE html>
+HTML_TEMPLATE = '''<!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Dashboard Chatbot - Historial de Chats</title>
+    <title>Dashboard Chatbot - Historial en Tiempo Real</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -81,6 +79,26 @@ HTML_TEMPLATE = '''
             color: white;
             padding: 30px;
             text-align: center;
+            position: relative;
+        }
+        .status {
+            position: absolute;
+            top: 15px;
+            right: 20px;
+            font-size: 12px;
+            background: rgba(255,255,255,0.2);
+            padding: 5px 10px;
+            border-radius: 20px;
+        }
+        .status.live::before {
+            content: "●";
+            color: #4caf50;
+            margin-right: 5px;
+            animation: blink 1s infinite;
+        }
+        @keyframes blink {
+            0%, 49% { opacity: 1; }
+            50%, 100% { opacity: 0.5; }
         }
         .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
         .proyecto { margin: 30px 0; }
@@ -122,6 +140,7 @@ HTML_TEMPLATE = '''
             border-radius: 3px;
             font-size: 11px;
             font-weight: bold;
+            margin-left: 5px;
         }
         .badge-lote { background: #e3f2fd; color: #1976d2; }
         .badge-baja { background: #ffebee; color: #c62828; }
@@ -131,6 +150,8 @@ HTML_TEMPLATE = '''
             padding-top: 10px;
             border-top: 1px solid #e0e0e0;
             font-size: 12px;
+            max-height: 300px;
+            overflow-y: auto;
         }
         .mensajes.show { display: block; }
         .mensaje {
@@ -153,70 +174,97 @@ HTML_TEMPLATE = '''
             padding: 40px;
             color: #999;
         }
+        #contenedor { min-height: 400px; }
     </style>
 </head>
 <body>
     <header>
         <h1>📱 Historial de Chats - Grupo Roma Bot</h1>
-        <p>Historial completo de conversaciones por proyecto y cliente</p>
+        <p>Historial completo en tiempo real (se actualiza cada 5 segundos)</p>
+        <div class="status live">Actualizando en vivo</div>
     </header>
 
     <div class="container">
-        {% if chats %}
-            {% for proyecto, clientes in chats.items() %}
-            <div class="proyecto">
-                <div class="proyecto-title">🏗️ {{ proyecto }} ({{ clientes|length }} clientes)</div>
-                <div class="clientes">
-                    {% for numero, info in clientes.items() %}
-                    <div class="cliente" onclick="this.nextElementSibling.classList.toggle('show')">
-                        <div class="cliente-header">
-                            <span>{{ info.cliente }}</span>
-                            <div>
-                                <span class="badge badge-lote">Lote {{ info.lote }} mz {{ info.manzana }}</span>
-                                {% if info.baja %}
-                                <span class="badge badge-baja">BAJA</span>
-                                {% endif %}
-                            </div>
-                        </div>
-                        <div class="cliente-info">{{ numero }} • {{ info.mensajes|length }} mensajes</div>
-                    </div>
-                    <div class="mensajes">
-                        {% if info.mensajes %}
-                            {% for msg in info.mensajes %}
-                            <div class="mensaje {% if msg.tipo == 'cliente' %}cliente{% else %}bot{% endif %}">
-                                <strong>{% if msg.tipo == 'cliente' %}Cliente:{% else %}Bot:{% endif %}</strong> {{ msg.texto }}
-                            </div>
-                            {% endfor %}
-                        {% else %}
-                        <div style="padding: 10px; color: #999;">Sin mensajes registrados</div>
-                        {% endif %}
-                    </div>
-                    {% endfor %}
-                </div>
+        <div id="contenedor">
+            <div class="empty">
+                <p>Cargando...</p>
             </div>
-            {% endfor %}
-        {% else %}
-        <div class="empty">
-            <h2>📭 Sin chats aún</h2>
-            <p>Los chats aparecerán aquí cuando los clientes escriban al bot</p>
         </div>
-        {% endif %}
     </div>
+
+    <script>
+        function renderChats(chats) {
+            const container = document.getElementById('contenedor');
+
+            if (!chats || Object.keys(chats).length === 0) {
+                container.innerHTML = '<div class="empty"><h2>📭 Sin chats aún</h2><p>Los chats aparecerán aquí cuando los clientes escriban al bot</p></div>';
+                return;
+            }
+
+            let html = '';
+            for (const [proyecto, clientes] of Object.entries(chats)) {
+                html += `<div class="proyecto">
+                    <div class="proyecto-title">🏗️ ${proyecto} (${Object.keys(clientes).length} clientes)</div>
+                    <div class="clientes">`;
+
+                for (const [numero, info] of Object.entries(clientes)) {
+                    const badge_baja = info.baja ? '<span class="badge badge-baja">BAJA</span>' : '';
+                    html += `
+                        <div class="cliente" onclick="this.nextElementSibling.classList.toggle('show')">
+                            <div class="cliente-header">
+                                <span>${info.cliente}</span>
+                                <div>
+                                    <span class="badge badge-lote">Lote ${info.lote} mz ${info.manzana}</span>
+                                    ${badge_baja}
+                                </div>
+                            </div>
+                            <div class="cliente-info">${numero} • ${info.mensajes.length} mensajes</div>
+                        </div>
+                        <div class="mensajes">`;
+
+                    if (info.mensajes.length > 0) {
+                        for (const msg of info.mensajes) {
+                            const tipo = msg.tipo === 'cliente' ? 'cliente' : 'bot';
+                            const label = msg.tipo === 'cliente' ? 'Cliente:' : 'Bot:';
+                            html += `<div class="mensaje ${tipo}"><strong>${label}</strong> ${msg.texto}</div>`;
+                        }
+                    } else {
+                        html += '<div style="padding: 10px; color: #999;">Sin mensajes registrados</div>';
+                    }
+                    html += '</div>';
+                }
+
+                html += '</div></div>';
+            }
+
+            container.innerHTML = html;
+        }
+
+        function cargarChats() {
+            fetch('/api/chats')
+                .then(r => r.json())
+                .then(chats => renderChats(chats))
+                .catch(e => console.error('Error:', e));
+        }
+
+        // Cargar al inicio
+        cargarChats();
+
+        // Actualizar cada 5 segundos
+        setInterval(cargarChats, 5000);
+    </script>
 </body>
-</html>
-'''
+</html>'''
 
 @app.route('/')
 def index():
-    chats = obtener_chats()
-    return render_template_string(HTML_TEMPLATE, chats=chats)
+    return render_template_string(HTML_TEMPLATE)
 
 
 @app.route('/api/chats')
 def api_chats():
     """Retorna JSON de todos los chats"""
-    chats = obtener_chats()
-    return chats
+    return obtener_chats()
 
 
 if __name__ == '__main__':
