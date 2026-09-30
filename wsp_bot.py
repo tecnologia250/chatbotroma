@@ -125,22 +125,22 @@ def guardar_estado(numero: str, estado: dict):
 
 # Varias variantes asi el primer mensaje no siempre responde igual.
 PREGUNTA_PROYECTO = [
-    "Hola! Te ayudo. Pasame tu nombre y apellido y el barrio.",
-    "Hola! Para ubicarte necesito tu nombre y apellido y el barrio.",
-    "Buenas! Decime tu nombre y apellido y en que barrio esta tu lote, y te cuento como viene.",
+    "¡Hola! Te ayudo. Pasame tu nombre, apellido y el barrio.",
+    "¡Hola! Para ubicarte, necesito tu nombre, apellido y el barrio.",
+    "¡Buenas! Decime tu nombre, apellido y en qué barrio está tu lote, y te cuento cómo viene.",
 ]
 PREGUNTA_NOMBRE = [
     "Perfecto. Ahora pasame tu nombre y apellido.",
     "Bien. Me falta tu nombre y apellido, tal como figuran en el boleto.",
-    "Dale. Decime tu nombre y apellido asi te ubico.",
+    "Dale. Decime tu nombre y apellido para que te pueda ubicar.",
 ]
-PREGUNTA_NOMBRE_COMPLETO = ("En ese barrio hay mas de una persona con ese nombre. Pasame tu "
+PREGUNTA_NOMBRE_COMPLETO = ("En ese barrio hay más de una persona con ese nombre. Pasame tu "
                             "nombre completo, con segundo nombre o segundo apellido.")
 NO_ENCONTRADO = ("No te encuentro como titular en {proyecto}. Pasame tu nombre y apellido "
-                 "tal como figuran en el boleto, o revisa el barrio.")
-SIN_PANEL = ("Ya te ubico, pero todavia no tengo cargado el avance de obra de tu "
-             "proyecto. Apenas lo tenga te aviso por aca.")
-PANEL_CAIDO = "Ahora no puedo traer el avance, proba de nuevo en un rato."
+                 "tal como figuran en el boleto, o revisá el barrio.")
+SIN_PANEL = ("Ya te ubiqué, pero todavía no tengo cargado el avance de obra de tu "
+             "proyecto. Apenas lo tenga, te aviso por acá.")
+PANEL_CAIDO = "Ahora no puedo traer el avance. Probá de nuevo en un rato."
 
 
 def verify_challenge(query_params: dict, token: str):
@@ -161,21 +161,28 @@ def parse_incoming(body: dict):
         return None
 
 
+def _enumerar(xs: list) -> str:
+    """'a, b y c' en vez de 'a, b, c'."""
+    xs = [x for x in xs if x]
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " y " + xs[-1] if xs else ""
+
+
 def format_postventa_reply(p: dict) -> str:
     """Respuesta de cara al cliente, en tono charla: sin bullets, sin direcciones,
     sin jerga interna, sin sugerir reuniones. Todo se resuelve por este chat."""
     partes = [
-        f"Te cuento como viene {p['nombre']}: la gestion y los tramites estan "
-        f"al {p.get('avanceGestion', '?')}%, y la obra en si al {p.get('avanceObra', '?')}%."
+        f"Te cuento cómo viene {p['nombre']}: la gestión y los trámites están "
+        f"al {p.get('avanceGestion', '?')}%, y la obra en sí, al {p.get('avanceObra', '?')}%."
     ]
     rubros = p.get("obra", [])
     completos = [r.get("r", "") for r in rubros if r.get("p") == 100]
     en_curso = [r.get("r", "") for r in rubros if r.get("p") != 100]
     if completos:
-        partes.append(f"Ya esta terminado: {', '.join(completos)}.")
+        verbo = "Ya se terminó" if len(completos) == 1 else "Ya se terminaron"
+        partes.append(f"{verbo}: {_enumerar(completos)}.")
     if en_curso:
-        partes.append(f"Todavia en curso: {', '.join(en_curso)}.")
-    partes.append("Cualquier cosa me decis y seguimos por aca.")
+        partes.append(f"Todavía en curso: {_enumerar(en_curso)}.")
+    partes.append("Cualquier cosa, me decís y seguimos por acá.")
     return " ".join(partes)
 
 
@@ -196,17 +203,17 @@ def _barrio(cliente: dict) -> str:
 
 def _saludo(cliente: dict) -> str:
     nom = _nombre(cliente)
-    hola = f"Hola {nom}!" if nom else "Hola!"
-    return f"{hola} Ya te ubico en {_barrio(cliente)}."
+    hola = f"¡Hola, {nom}!" if nom else "¡Hola!"
+    return f"{hola} Ya te ubiqué en {_barrio(cliente)}."
 
 
 # Variantes asi el reenganche (cliente que vuelve tras una pausa o un redeploy) no
 # suena siempre igual. {n} = nombre con coma adelante si hay, {b} = barrio.
 _REHOLA = [
-    "Hola de nuevo{n}! Seguimos con lo de {b}.",
-    "Hola{n}! Te ubico en {b}.",
-    "Buenas de nuevo{n}. Estamos con lo de {b}.",
-    "Hola{n}! Retomamos con {b}.",
+    "¡Hola de nuevo{n}! Seguimos con lo de {b}.",
+    "¡Hola{n}! Te tengo ubicado en {b}.",
+    "¡Buenas de nuevo{n}! Estamos con lo de {b}.",
+    "¡Hola{n}! Retomamos con {b}.",
 ]
 
 
@@ -264,10 +271,10 @@ def _identificar(text_in: str, estado: dict):
 
 # Variantes del "no hubo novedades" para que no sea siempre el mismo renglon.
 _SIN_NOVEDAD = [
-    "Sigue todo igual que la ultima vez, no hubo novedades. Si queres te paso el detalle completo igual.",
-    "No hay cambios desde la ultima vez que te conte. Si queres te lo detallo de nuevo, decime.",
-    "Por ahora sin novedades, sigue como la ultima vez. Te puedo pasar el detalle completo si queres.",
-    "Todo sigue igual, no se movio nada todavia. Avisame si queres el detalle completo otra vez.",
+    "Sigue todo igual que la última vez; no hubo novedades. Si querés, te paso el detalle completo igual.",
+    "No hay cambios desde la última vez que te conté. Si querés que te lo detalle de nuevo, decime.",
+    "Por ahora no hay novedades; sigue como la última vez. Si querés, te paso el detalle completo.",
+    "Todo sigue igual; todavía no se movió nada. Avisame si querés el detalle completo otra vez.",
 ]
 
 # Cuando ya ofrecimos "te paso el detalle?", un "dale/si/porfa" alcanza para forzarlo.
@@ -309,7 +316,7 @@ def _snapshot(p: dict) -> dict:
 
 
 def _lista(xs: list) -> str:
-    return ", ".join(xs) if len(xs) <= 3 else ", ".join(xs[:3]) + f" y {len(xs) - 3} mas"
+    return _enumerar(xs) if len(xs) <= 3 else ", ".join(xs[:3]) + f" y {len(xs) - 3} más"
 
 
 def _cambios(viejo: dict, nuevo: dict) -> list:
@@ -317,9 +324,9 @@ def _cambios(viejo: dict, nuevo: dict) -> list:
     un rubro como cambiado si antes teniamos su valor (numerico) y era menor."""
     ch = []
     if viejo.get("obra") != nuevo.get("obra"):
-        ch.append(f"la obra paso del {viejo.get('obra', '?')}% al {nuevo.get('obra', '?')}%")
+        ch.append(f"la obra pasó del {viejo.get('obra', '?')}% al {nuevo.get('obra', '?')}%")
     if viejo.get("gestion") != nuevo.get("gestion"):
-        ch.append(f"la gestion paso del {viejo.get('gestion', '?')}% al {nuevo.get('gestion', '?')}%")
+        ch.append(f"la gestión pasó del {viejo.get('gestion', '?')}% al {nuevo.get('gestion', '?')}%")
     rv, rn = viejo.get("rubros", {}), nuevo.get("rubros", {})
 
     def prev(k):
@@ -329,9 +336,9 @@ def _cambios(viejo: dict, nuevo: dict) -> list:
     term = [k for k, v in rn.items() if v == 100 and prev(k) is not None and prev(k) < 100]
     avz = [k for k, v in rn.items() if v != 100 and prev(k) is not None and prev(k) < v]
     if term:
-        ch.append("se termino " + _lista(term))
+        ch.append(("se terminó " if len(term) == 1 else "se terminaron ") + _lista(term))
     if avz:
-        ch.append("avanzo " + _lista(avz))
+        ch.append(("avanzó " if len(avz) == 1 else "avanzaron ") + _lista(avz))
     return ch
 
 
@@ -354,7 +361,7 @@ def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
         estado["ofreci_detalle"] = True
         return random.choice(_SIN_NOVEDAD)
     estado["ofreci_detalle"] = False
-    return "Novedades desde la ultima vez que te conte: " + "; ".join(ch) + ". El resto sigue igual."
+    return "Novedades desde la última vez que te conté: " + "; ".join(ch) + ". El resto sigue igual."
 
 
 # ------------------- temas de atencion al cliente -------------------
@@ -421,43 +428,43 @@ _RUBROS = {
 }
 
 _SIN_FECHA = [
-    "De fechas de entrega no te puedo confirmar nada desde aca, no las manejo y no quiero mandarte cualquiera. Lo que si te cuento es como viene: {resumen}. Apenas el equipo tenga una fecha firme te la pasan por este mismo medio.",
-    "Fecha exacta no te doy porque no la tengo. El estado de hoy es: {resumen}. Cuando el equipo defina la entrega te avisan por aca.",
-    "Te soy sincero: fechas no confirmo desde el chat. Hoy esta asi: {resumen}. El equipo te confirma la fecha cuando este cerrada.",
+    "Sobre fechas de entrega no te puedo confirmar nada desde acá: no las manejo y no quiero pasarte una incorrecta. Lo que sí te cuento es cómo viene: {resumen}. Apenas el equipo tenga una fecha firme, te la pasan por este mismo medio.",
+    "No te doy una fecha exacta porque no la tengo. El estado de hoy es el siguiente: {resumen}. Cuando el equipo defina la entrega, te avisan por acá.",
+    "Te soy sincero: no confirmo fechas desde el chat. Hoy está así: {resumen}. El equipo te confirma la fecha cuando esté cerrada.",
 ]
 _RECLAMO = [
-    "Te entiendo, y lamento la demora. Le paso tu mensaje al equipo ahora mismo. Te asigno tu ticket de consulta: {ticket}",
-    "Escucho tu reclamo y tenes razon. Ya lo derivo al equipo. Te asigno tu ticket: {ticket}",
-    "Lamento que estes pasando por esto. Le paso tu mensaje al equipo. Te asigno tu ticket de consulta: {ticket}",
+    "Te entiendo, y lamento la demora. Le paso tu mensaje al equipo ahora mismo. Tu número de ticket es {ticket}.",
+    "Entiendo tu reclamo y tenés razón. Ya lo derivo al equipo. Tu número de ticket es {ticket}.",
+    "Lamento que estés pasando por esto. Le paso tu mensaje al equipo. Tu número de ticket es {ticket}.",
 ]
 _HUMANO = [
-    "Dale, le paso tu consulta al equipo asi te contacta una persona. Te asigno tu ticket: {ticket}",
-    "Sin problema, esto lo sigue una persona. Te asigno tu ticket de consulta: {ticket}",
+    "Dale, le paso tu consulta al equipo para que te contacte una persona. Tu número de ticket es {ticket}.",
+    "Sin problema, esto lo sigue una persona del equipo. Tu número de ticket es {ticket}.",
 ]
 _PAGOS = [
-    "De cuotas y pagos te ayuda administracion. Te asigno tu ticket: {ticket}",
-    "Los temas de pago los maneja el area de administracion. Te asigno tu ticket de consulta: {ticket}",
+    "Con las cuotas y los pagos te ayuda el área de administración. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
+    "Los temas de pagos los maneja el área de administración. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
 ]
 _ESCRITURA = [
-    "Los tramites de escritura los lleva el equipo de legales. Gestion va al {gestion}%. Te asigno tu ticket: {ticket}",
-    "Escritura y posesion los ve legales. Te asigno tu ticket de consulta: {ticket}",
+    "Los trámites de escritura los lleva el equipo de legales. La gestión va al {gestion}%. Tu número de ticket es {ticket}.",
+    "La escritura y la posesión las ve el equipo de legales. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
 ]
 _COMERCIAL = [
-    "Para comprar otro lote o cambios, te contacta el equipo comercial. Te asigno tu ticket: {ticket}",
-    "Eso lo ve el equipo comercial. Te asigno tu ticket de consulta: {ticket}",
+    "Para comprar otro lote o hacer cambios, te va a contactar el equipo comercial. Tu número de ticket es {ticket}.",
+    "Eso lo ve el equipo comercial. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
 ]
 _GARANTIA = [
-    "Garantia la maneja el equipo. Te asigno tu ticket: {ticket}",
-    "Garantia es algo que tiene que aclarar el equipo. Te asigno tu ticket de consulta: {ticket}",
+    "Los temas de garantía los maneja el equipo. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
+    "La garantía es algo que tiene que aclararte el equipo. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
 ]
 _VISITA = [
-    "Las visitas las coordina el equipo. Te asigno tu ticket: {ticket}",
-    "Para ir a ver el lote coordina el equipo. Te asigno tu ticket de consulta: {ticket}",
+    "Las visitas las coordina el equipo. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
+    "Para ir a ver el lote, la visita la coordina el equipo. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
 ]
 _GRACIAS = [
-    "De nada! Cualquier cosa me escribis.",
-    "Gracias a vos. Aca estoy para lo que necesites.",
-    "Un gusto. Si necesitas algo mas del avance, me decis.",
+    "¡De nada! Cualquier cosa, me escribís.",
+    "Gracias a vos. Acá estoy para lo que necesites.",
+    "Un gusto. Si necesitás algo más sobre el avance, me decís.",
 ]
 
 
@@ -484,22 +491,22 @@ def _rubro_reply(text: str, cliente: dict):
         for r in p.get("obra", []):
             if any(f in _n(r.get("r", "")) for f in frags):
                 pct = r.get("p")
-                estado_r = ("ya esta listo" if pct == 100
-                            else "todavia no arranco" if pct == 0
+                estado_r = ("ya se terminó" if pct == 100
+                            else "todavía no arrancó" if pct == 0
                             else f"va al {pct}%")
-                dichos.append(f"{r.get('r')} {estado_r}")
+                dichos.append(f"{r.get('r')}: {estado_r}")
     dichos = list(dict.fromkeys(dichos))
     if not dichos:
         return None
-    return "Te cuento puntual: " + "; ".join(dichos) + ". Cualquier otra cosa me decis."
+    return "Así viene lo que me preguntás. " + "; ".join(dichos) + ". Cualquier otra cosa, me decís."
 
 
 def _fecha_reply(cliente: dict) -> str:
     p, err = _panel_de(cliente)
     if err:
         return err
-    resumen = (f"gestion y tramites al {p.get('avanceGestion', '?')}%, "
-               f"obra al {p.get('avanceObra', '?')}%")
+    resumen = (f"la gestión y los trámites están al {p.get('avanceGestion', '?')}%, "
+               f"y la obra, al {p.get('avanceObra', '?')}%")
     return random.choice(_SIN_FECHA).format(resumen=resumen)
 
 
@@ -509,9 +516,11 @@ def _que_falta(cliente: dict) -> str:
         return err
     en_curso = [r.get("r", "") for r in p.get("obra", []) if r.get("p") != 100]
     if not en_curso:
-        return "Por lo que tengo, ya esta todo terminado. Si falta algo puntual me decis y lo consulto con el equipo."
-    return ("Ahora esta en curso: " + ", ".join(en_curso) +
-            ". El resto de los rubros ya estan terminados.")
+        return ("Por lo que tengo, ya está todo terminado. Si falta algo puntual, "
+                "me decís y lo consulto con el equipo.")
+    verbo = "está" if len(en_curso) == 1 else "están"
+    return (f"Ahora {verbo} en curso: " + _enumerar(en_curso) +
+            ". El resto de los rubros ya están terminados.")
 
 
 def _generar_ticket_id() -> str:
@@ -574,8 +583,8 @@ _VUELVE = re.compile(r"^\s*(hola|buenas|buen\s?dia|alta|volver|reactiv|quiero\s+
 def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False):
     if _BAJA.search(_n(text_in)):
         estado["baja"] = True
-        return ("Listo, no te escribo mas por aca. Si mas adelante necesitas algo del "
-                "avance de tu lote, mandame un 'hola' y seguimos.")
+        return ("Listo, no te escribo más por acá. Si más adelante necesitás algo sobre el "
+                "avance de tu lote, mandame un «hola» y seguimos.")
     if estado.get("baja"):
         if not _VUELVE.search(_n(text_in)):
             return None  # pidio no ser contactado: silencio total
@@ -587,8 +596,8 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
         if cliente is None:
             if pregunta and _clasificar(text_in) == "reclamo":
                 _registrar(numero, {}, "reclamo", text_in)
-                return ("Te entiendo y lamento la situacion. Para derivarlo bien necesito "
-                        "ubicarte: pasame tu nombre y apellido y el barrio.")
+                return ("Te entiendo, y lamento la situación. Para derivarlo bien, necesito "
+                        "ubicarte: pasame tu nombre, apellido y el barrio.")
             return pregunta  # texto a preguntar, o None para no responder
         estado["cliente"] = cliente
         return _saludo(cliente) + "\n\n" + _avance_para(estado["cliente"], estado, forzar=True)
@@ -738,7 +747,7 @@ def selftest():
         assert "apellido" in build_reply("soy de campo madero 1", n).lower()
         r = build_reply("juan perez", n)
         assert "Juan" in r and "97" in r
-        assert r.startswith("Hola Juan! Ya te ubico en Campo Madero.")
+        assert r.startswith("¡Hola, Juan! Ya te ubiqué en Campo Madero.")
         assert "lote" not in r.lower() and "manzana" not in r.lower()  # nunca se le dice
         assert build_reply("hay alguna novedad?", n) in _SIN_NOVEDAD
         # tras el "te paso el detalle?", un "dale" solo alcanza para forzarlo
@@ -749,7 +758,7 @@ def selftest():
         n2 = "5493410000002"
         historial.pop(n2, None)
         build_reply("vitta urbano", n2)
-        assert "todavia no tengo" in build_reply("sol ruiz", n2).lower()
+        assert "todavía no tengo" in build_reply("sol ruiz", n2).lower()
 
         # nombre primero, barrio despues (en otro mensaje)
         n5 = "5493410000005"
@@ -794,11 +803,11 @@ def selftest():
             r = build_reply("hola, alguna novedad?", n)
         finally:
             globals()["cargar_estado"] = orig_cargar
-        assert r.startswith(("Hola", "Buenas")) and "Campo Madero" in r
+        assert r.startswith(("¡Hola", "¡Buenas")) and "Campo Madero" in r
         assert "lote" not in r.lower()
         assert r.split("\n\n", 1)[1] in _SIN_NOVEDAD   # no repitio el detalle
         # ya en RAM y recien visto: el siguiente mensaje no vuelve a presentarse
-        assert not build_reply("y ahora?", n).startswith(("Hola", "Buenas"))
+        assert not build_reply("y ahora?", n).startswith(("¡Hola", "¡Buenas"))
 
         # Reenganche CON cambios: dice que se movio, no repite todo.
         guardado2 = json.loads(json.dumps(historial[n]))
@@ -812,7 +821,7 @@ def selftest():
         finally:
             globals()["cargar_estado"] = orig_cargar
         assert "80%" in r2 and "97%" in r2          # obra 80 -> 97
-        assert "avanzo Pavimento" in r2             # rubro 20 -> 40
+        assert "avanzó Pavimento" in r2             # rubro 20 -> 40
 
         # --- temas de atencion al cliente ---
         assert _clasificar("para cuando estaria todo?") == "fecha"
@@ -853,7 +862,7 @@ def selftest():
         nb = "5493410000010"
         historial.pop(nb, None)
         build_reply("juan perez de campo madero 1", nb)  # identificado
-        assert "no te escribo mas" in build_reply("no me contacten mas por favor", nb).lower()
+        assert "no te escribo más" in build_reply("no me contacten mas por favor", nb).lower()
         assert build_reply("hay novedades?", nb) is None       # silencio
         assert build_reply("gracias igual", nb) is None
         r = build_reply("hola, quiero saber de mi lote", nb)    # vuelve
