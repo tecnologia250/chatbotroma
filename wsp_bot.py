@@ -23,6 +23,7 @@ import random
 import re
 import sys
 import time
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -49,9 +50,24 @@ import panel_sync
 # Redis (Render free borra el disco y la RAM al dormirse o redesplegar).
 historial: dict[str, dict] = {}
 
-# Deduplicación de webhooks: Meta a veces envía el mismo evento dos veces.
-# Clave: (webhook_id, from_number, timestamp) para evitar bloquear mensajes legítimos.
-webhooks_procesados: set = set()
+# Deduplicación de webhooks: Meta a veces reenvía el mismo mensaje. Cada mensaje
+# trae su propio id (wamid) que se repite en los reenvíos, así que dedupeamos por
+# ese id: un cliente que escribe dos veces "hola" son dos wamid distintos.
+# Guardamos solo los últimos N para que no crezca sin límite.
+webhooks_procesados: "OrderedDict[str, None]" = OrderedDict()
+DEDUP_MAX = 2000
+
+
+def _ya_procesado(msg_id: str) -> bool:
+    """True si ese wamid ya llegó antes (reenvío de Meta). Si no, lo registra."""
+    if not msg_id:
+        return False  # sin id no podemos saber, mejor responder
+    if msg_id in webhooks_procesados:
+        return True
+    webhooks_procesados[msg_id] = None
+    if len(webhooks_procesados) > DEDUP_MAX:
+        webhooks_procesados.popitem(last=False)
+    return False
 
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "")
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
@@ -135,11 +151,12 @@ def verify_challenge(query_params: dict, token: str):
 
 
 def parse_incoming(body: dict):
-    """(numero_remitente, texto) de un payload de webhook, o None si no es texto."""
+    """(numero_remitente, texto, id_mensaje) de un payload de webhook, o None si
+    no es un mensaje."""
     try:
         entry = body["entry"][0]["changes"][0]["value"]
         message = entry["messages"][0]
-        return message["from"], message.get("text", {}).get("body", "")
+        return message["from"], message.get("text", {}).get("body", ""), message.get("id", "")
     except (KeyError, IndexError):
         return None
 
@@ -679,16 +696,11 @@ class Handler(BaseHTTPRequestHandler):
         parsed = parse_incoming(body)
         if parsed is None:
             return  # eventos que no son mensajes de texto (status, entregado, etc.)
-        from_number, text_in = parsed
+        from_number, text_in, msg_id = parsed
 
-        # Deduplicación mejorada: (webhook_id, from_number, texto) para evitar bloquear mensajes legítimos
-        webhook_id = body.get("entry", [{}])[0].get("id")
-        dedup_key = (webhook_id, from_number, text_in)
-        if dedup_key in webhooks_procesados:
-            logger.info(f"Webhook duplicado ignorado: {from_number}")
+        if _ya_procesado(msg_id):
+            logger.info(f"Webhook duplicado ignorado: {from_number} ({msg_id})")
             return
-        if webhook_id:
-            webhooks_procesados.add(dedup_key)
 
         logger.info(f"Mensaje recibido de {from_number}: {text_in!r}")
         reply = build_reply(text_in, from_number)
@@ -846,7 +858,24 @@ def selftest():
         r = build_reply("hola, quiero saber de mi lote", nb)    # vuelve
         assert r is not None and "Campo Madero" in r
         assert build_reply("BAJA", nb).lower().startswith("listo")  # una sola palabra tambien
+
+        # --- deduplicacion por id de mensaje (wamid) ---
+        def payload(wamid, texto):
+            return {"entry": [{"id": "WABA_ID", "changes": [{"value": {"messages": [
+                {"from": "549341", "id": wamid, "text": {"body": texto}}]}}]}]}
+        assert parse_incoming(payload("wamid.A", "hola")) == ("549341", "hola", "wamid.A")
+        assert parse_incoming({"entry": [{"changes": [{"value": {"statuses": []}}]}]}) is None
+        webhooks_procesados.clear()
+        assert not _ya_procesado("wamid.A")   # primera vez
+        assert _ya_procesado("wamid.A")       # reenvio de Meta
+        assert not _ya_procesado("wamid.B")   # mismo texto otro dia = otro wamid
+        assert not _ya_procesado("")          # sin id: se responde
+        for i in range(DEDUP_MAX + 10):
+            _ya_procesado(f"wamid.{i}")
+        assert len(webhooks_procesados) == DEDUP_MAX
+        assert not _ya_procesado("wamid.A")   # el mas viejo ya salio de la lista
     finally:
+        webhooks_procesados.clear()
         clientes._padron = orig_padron
         panel_sync.get_projects = orig_projs
         historial.clear()
