@@ -125,12 +125,12 @@ def guardar_estado(numero: str, estado: dict):
 
 # Varias variantes asi el primer mensaje no siempre responde igual.
 PREGUNTA_PROYECTO = [
-    "Hola! Te ayudo. Pasame tu nombre y apellido y el barrio (por ej: Juan Perez, Campo Madero 1).",
-    "Hola! Para ubicarte necesito tu nombre y apellido y el barrio. Por ej: Ana Gomez, Los Muchachos.",
+    "Hola! Te ayudo. Pasame tu nombre y apellido y el barrio.",
+    "Hola! Para ubicarte necesito tu nombre y apellido y el barrio.",
     "Buenas! Decime tu nombre y apellido y en que barrio esta tu lote, y te cuento como viene.",
 ]
 PREGUNTA_NOMBRE = [
-    "Perfecto. Ahora pasame tu nombre y apellido (por ej: Juan Perez).",
+    "Perfecto. Ahora pasame tu nombre y apellido.",
     "Bien. Me falta tu nombre y apellido, tal como figuran en el boleto.",
     "Dale. Decime tu nombre y apellido asi te ubico.",
 ]
