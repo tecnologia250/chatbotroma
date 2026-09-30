@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Padron de clientes de Grupo Roma. Identifica al cliente por proyecto + lote +
-manzana (y apellido si el lote figura a nombre de varios) para que el bot de
-WhatsApp lo salude por su nombre y le pase el avance de SU obra.
+Padron de clientes de Grupo Roma. Identifica al cliente por barrio (proyecto) +
+nombre y apellido del titular para que el bot de WhatsApp lo salude por su
+nombre y le pase el avance de SU obra.
 
 Fuente: data_clients.xlsx (mismo formato que 'data clients.xlsx' original).
 Para actualizar el padron, reemplazar ese archivo y listo.
@@ -182,39 +182,41 @@ def buscar(proyectos, lote: str, manzana: str = None) -> list:
     return resultados
 
 
-def filtrar_apellido(filas, text: str) -> list:
+# Particulas de apellidos/nombres compuestos que no identifican a nadie solas.
+_PARTICULAS = {"de", "del", "la", "las", "los", "y", "da", "di", "van", "von"}
+
+
+def _tokens(s: str) -> list:
+    return [w for w in _norm(s).split() if w not in _PARTICULAS and len(w) > 1]
+
+
+def buscar_por_nombre(proyectos, text: str) -> list:
+    """Titulares de esos proyectos cuyo nombre Y apellido aparecen en el mensaje.
+    Alcanza con un nombre y un apellido ('Juan Perez' para 'Juan Carlos Perez').
+    Si hay varios, se quedan solo los que mas palabras coinciden, asi 'Juan
+    Carlos Perez' desempata contra un 'Juan Pablo Perez' del mismo barrio."""
     t = _norm(text)
-    return [r for r in filas if _word_in(r.get("Apellido", ""), t)]
+    proyectos = set(proyectos)
+    puntuados = []
+    for r in _padron():
+        if r.get("Proyecto") not in proyectos:
+            continue
+        nom = sum(_word_in(w, t) for w in _tokens(r.get("Nombre", "")))
+        ape = sum(_word_in(w, t) for w in _tokens(r.get("Apellido", "")))
+        if nom and ape:
+            puntuados.append((nom + ape, r))
+    if not puntuados:
+        return []
+    top = max(p for p, _ in puntuados)
+    return [r for p, r in puntuados if p == top]
 
 
-def _norm_dni(dni: str) -> str:
-    """Normaliza DNI: quita puntos, guiones, espacios; convierte a string limpio."""
-    if not dni:
-        return ""
-    # Convert float to int if needed (Excel lee DNI como número)
-    if isinstance(dni, float):
-        dni = str(int(dni)) if dni.is_integer() else str(dni)
-    return str(dni).replace(".", "").replace("-", "").replace(" ", "").strip()
-
-
-def filtrar_por_identidad(filas, text: str) -> list:
-    """Filtra por DNI o por nombre+apellido del titular."""
-    t = _norm(text)
-    resultados = []
-
-    # Buscar por DNI (si el texto parece un número)
-    if re.match(r"^\d+", text):
-        dni_norm = _norm_dni(text)
-        resultados = [r for r in filas if _norm_dni(r.get("DNI", "")) == dni_norm]
-        if resultados:
-            return resultados
-
-    # Buscar por nombre + apellido
-    for r in filas:
-        if _word_in(r.get("Nombre", ""), t) or _word_in(r.get("Apellido", ""), t):
-            resultados.append(r)
-
-    return resultados
+def misma_persona(filas) -> bool:
+    """True si todas las filas son del mismo titular (ej. una persona con dos
+    lotes en el mismo barrio), aunque el DNI este vacio en alguna."""
+    dnis = {re.sub(r"\D", "", r.get("DNI") or "") for r in filas} - {""}
+    nombres = {(_norm(r.get("Nombre", "")), _norm(r.get("Apellido", ""))) for r in filas}
+    return len(dnis) <= 1 and len(nombres) == 1
 
 
 def panel_nombre(proyecto_excel: str):
@@ -254,13 +256,24 @@ def selftest():
         assert len(buscar(["COMUNIDAD EVOLUTIVA - ZAVALLA"], "12", "a2")) == 1
         assert buscar(["CAMPO MADERO - IBARLUCEA"], "999", "Z") == []
 
-        dos = buscar(["CAMPO MADERO - IBARLUCEA"], "45", "G")
-        assert [r["Apellido"] for r in filtrar_apellido(dos, "mi apellido es perez")] == ["Perez"]
-        assert filtrar_apellido(dos, "no digo apellido") == []
+        cm = ["CAMPO MADERO - IBARLUCEA"]
+        assert [r["Apellido"] for r in buscar_por_nombre(cm, "soy juan perez")] == ["Perez"]
+        assert [r["Apellido"] for r in buscar_por_nombre(cm, "Pérez, Juan")] == ["Perez"]
+        assert buscar_por_nombre(cm, "mi apellido es perez") == []   # falta el nombre
+        assert buscar_por_nombre(cm, "juan") == []                   # falta el apellido
+        assert buscar_por_nombre(cm, "eva lopez") == []              # es de otro barrio
+        assert len(buscar_por_nombre(["CAMPO MADERO - IBARLUCEA", "CAMPO MADERO 2 - IBARLUCEA"],
+                                     "eva lopez")) == 1
 
-        # Tests para filtrar por identidad (DNI o nombre+apellido)
-        assert [r["Apellido"] for r in filtrar_por_identidad(dos, "perez")] == ["Perez"]
-        assert [r["Apellido"] for r in filtrar_por_identidad(dos, "juan perez")] == ["Perez"]
+        homonimos = [
+            {"Apellido": "Perez", "Nombre": "Juan Carlos", "Proyecto": "P", "DNI": "1"},
+            {"Apellido": "Perez", "Nombre": "Juan Pablo", "Proyecto": "P", "DNI": "2"},
+        ]
+        _padron = lambda: homonimos
+        assert len(buscar_por_nombre(["P"], "juan perez")) == 2
+        assert not misma_persona(buscar_por_nombre(["P"], "juan perez"))
+        assert [r["DNI"] for r in buscar_por_nombre(["P"], "juan pablo perez")] == ["2"]
+        assert misma_persona([homonimos[0], dict(homonimos[0], Lote="9")])
 
         assert panel_nombre("CAMPO MADERO - IBARLUCEA") == "Campo Madero"
         assert panel_nombre("ECO PUEBLO") is None

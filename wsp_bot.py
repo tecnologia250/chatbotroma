@@ -2,7 +2,7 @@
 """
 Webhook de WhatsApp Cloud API para el bot de Grupo Roma.
 
-Identifica al cliente por proyecto + lote + manzana (padron en clientes.py) y le
+Identifica al cliente por barrio + nombre y apellido (padron en clientes.py) y le
 responde el avance de SU obra (datos en vivo del panel, panel_sync.py). Sin
 frameworks: el server HTTP que trae Python.
 
@@ -74,7 +74,7 @@ def _estado_nuevo() -> dict:
         "fallos": 0,
         "proyectos": {},
         "cliente": None,
-        "ident": {"proyectos": [], "lote": None, "manzana": None},
+        "ident": {"proyectos": [], "texto": "", "pedi_nombre": False},
         "visto": 0.0,          # timestamp del ultimo mensaje del cliente
         "ofreci_detalle": False,  # ya le ofrecimos "te paso el detalle completo?"
         "baja": False,         # pidio no ser contactado
@@ -109,17 +109,19 @@ def guardar_estado(numero: str, estado: dict):
 
 # Varias variantes asi el primer mensaje no siempre responde igual.
 PREGUNTA_PROYECTO = [
-    "Hola! Te ayudo. Pasame tu barrio y el lote (por ej: Campo Madero, lote 45).",
-    "Hola! Para ubicarte necesito el barrio y el lote. Por ej: Los Muchachos, lote 12.",
-    "Buenas! Decime en que barrio esta tu lote y el numero de lote, y te cuento como viene.",
+    "Hola! Te ayudo. Pasame tu nombre y apellido y el barrio (por ej: Juan Perez, Campo Madero 1).",
+    "Hola! Para ubicarte necesito tu nombre y apellido y el barrio. Por ej: Ana Gomez, Los Muchachos.",
+    "Buenas! Decime tu nombre y apellido y en que barrio esta tu lote, y te cuento como viene.",
 ]
-PREGUNTA_LOTE = [
-    "Perfecto. Ahora pasame el numero de lote (por ej: lote 45).",
-    "Bien. Me falta el lote. Por ej: lote 45.",
-    "Dale. Decime el lote asi te ubico (por ej: lote 45).",
+PREGUNTA_NOMBRE = [
+    "Perfecto. Ahora pasame tu nombre y apellido (por ej: Juan Perez).",
+    "Bien. Me falta tu nombre y apellido, tal como figuran en el boleto.",
+    "Dale. Decime tu nombre y apellido asi te ubico.",
 ]
-PREGUNTA_IDENTIDAD = "Ese lote figura a nombre de mas de una persona. Pasame tu DNI o nombre y apellido del titular."
-NO_ENCONTRADO = "No encuentro el lote {lote} en {proyecto}. Me lo repetis?"
+PREGUNTA_NOMBRE_COMPLETO = ("En ese barrio hay mas de una persona con ese nombre. Pasame tu "
+                            "nombre completo, con segundo nombre o segundo apellido.")
+NO_ENCONTRADO = ("No te encuentro como titular en {proyecto}. Pasame tu nombre y apellido "
+                 "tal como figuran en el boleto, o revisa el barrio.")
 SIN_PANEL = ("Ya te ubico, pero todavia no tengo cargado el avance de obra de tu "
              "proyecto. Apenas lo tenga te aviso por aca.")
 PANEL_CAIDO = "Ahora no puedo traer el avance, proba de nuevo en un rato."
@@ -170,9 +172,11 @@ def _nombre(cliente: dict) -> str:
 
 
 def _ubic(cliente: dict) -> str:
+    lote = cliente.get('Lote') or ""
     mz = cliente.get('Manzana')
     mz_str = f" manzana {mz}" if mz else ""
-    return f"lote {cliente.get('Lote')}{mz_str} de {_proyecto_lindo(cliente.get('Proyecto'))}"
+    palabra = "lotes" if " y " in lote else "lote"
+    return f"{palabra} {lote}{mz_str} de {_proyecto_lindo(cliente.get('Proyecto'))}"
 
 
 def _saludo(cliente: dict) -> str:
@@ -210,38 +214,37 @@ def _identificar(text_in: str, estado: dict):
     (None, texto)   -> falta un dato, hay que preguntar.
     (None, None)    -> varios intentos sin progreso, no responder."""
     ident = estado["ident"]
-    antes = (tuple(ident["proyectos"]), ident["lote"])
+    antes = tuple(ident.get("proyectos", []))
 
     pr = clientes.match_proyectos(text_in)
     if pr:
         ident["proyectos"] = pr
-    lote, manzana = clientes.parse_lote_manzana(text_in)
-    if lote:
-        ident["lote"] = lote
-    if manzana:
-        ident["manzana"] = manzana
+    # El nombre puede llegar en un mensaje y el barrio en otro: buscamos el
+    # nombre sobre los ultimos mensajes juntos.
+    ident["texto"] = (ident.get("texto", "") + " | " + text_in)[-300:]
 
-    progreso = (tuple(ident["proyectos"]), ident["lote"]) != antes
+    progreso = tuple(ident["proyectos"]) != antes
 
     if not ident["proyectos"]:
         return _preguntar(estado, random.choice(PREGUNTA_PROYECTO), progreso)
-    if not ident["lote"]:
-        return _preguntar(estado, random.choice(PREGUNTA_LOTE), progreso)
 
-    filas = clientes.buscar(ident["proyectos"], ident["lote"], ident.get("manzana"))
+    filas = clientes.buscar_por_nombre(ident["proyectos"], ident["texto"])
     if not filas:
-        msg = NO_ENCONTRADO.format(lote=ident["lote"],
-                                   proyecto=_proyecto_lindo(ident["proyectos"][0]))
-        ident["lote"] = None
-        return _preguntar(estado, msg, progreso=False)
-    if len(filas) > 1:
-        cand = clientes.filtrar_por_identidad(filas, text_in)
-        if len(cand) != 1:
-            return _preguntar(estado, PREGUNTA_IDENTIDAD, progreso)
-        filas = cand
+        if not ident.get("pedi_nombre"):
+            ident["pedi_nombre"] = True
+            return _preguntar(estado, random.choice(PREGUNTA_NOMBRE), progreso)
+        msg = NO_ENCONTRADO.format(proyecto=_proyecto_lindo(ident["proyectos"][0]))
+        return _preguntar(estado, msg, progreso)
+    if not clientes.misma_persona(filas):
+        return _preguntar(estado, PREGUNTA_NOMBRE_COMPLETO, progreso)
 
     estado["fallos"] = 0
-    return filas[0], None
+    cliente = dict(filas[0])
+    if len(filas) > 1:  # mismo titular con varios lotes en el barrio
+        cliente["Lote"] = " y ".join(dict.fromkeys(r.get("Lote", "") for r in filas))
+        if len({r.get("Manzana") for r in filas}) > 1:
+            cliente["Manzana"] = ""
+    return cliente, None
 
 
 # Variantes del "no hubo novedades" para que no sea siempre el mismo renglon.
@@ -570,7 +573,7 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
             if pregunta and _clasificar(text_in) == "reclamo":
                 _registrar(numero, {}, "reclamo", text_in)
                 return ("Te entiendo y lamento la situacion. Para derivarlo bien necesito "
-                        "ubicarte: pasame tu barrio, lote y manzana.")
+                        "ubicarte: pasame tu nombre y apellido y el barrio.")
             return pregunta  # texto a preguntar, o None para no responder
         estado["cliente"] = cliente
         return _saludo(cliente) + "\n\n" + _avance_para(estado["cliente"], estado, forzar=True)
@@ -722,10 +725,9 @@ def selftest():
         n = "5493410000001"
         historial.pop(n, None)
         assert "barrio" in build_reply("hola", n).lower()
-        assert "lote" in build_reply("soy de campo madero 1", n).lower()
-        assert "apellido" in build_reply("lote 45", n).lower()
-        r = build_reply("mi apellido es perez", n)
-        assert "Juan" in r and "97" in r
+        assert "apellido" in build_reply("soy de campo madero 1", n).lower()
+        r = build_reply("juan perez", n)
+        assert "Juan" in r and "97" in r and "lote 45" in r
         assert build_reply("hay alguna novedad?", n) in _SIN_NOVEDAD
         # tras el "te paso el detalle?", un "dale" solo alcanza para forzarlo
         assert "97" in build_reply("dale porfa", n)
@@ -735,7 +737,19 @@ def selftest():
         n2 = "5493410000002"
         historial.pop(n2, None)
         build_reply("vitta urbano", n2)
-        assert "todavia no tengo" in build_reply("lote 3", n2).lower()
+        assert "todavia no tengo" in build_reply("sol ruiz", n2).lower()
+
+        # nombre primero, barrio despues (en otro mensaje)
+        n5 = "5493410000005"
+        historial.pop(n5, None)
+        assert "barrio" in build_reply("hola, soy Ana Gómez", n5).lower()
+        assert "Ana" in build_reply("campo madero 1", n5)
+
+        # un lote ya no alcanza para identificarse
+        n6 = "5493410000006"
+        historial.pop(n6, None)
+        build_reply("campo madero 1 lote 45 mz G", n6)
+        assert historial[n6]["cliente"] is None
 
         n3 = "5493410000003"
         historial.pop(n3, None)
@@ -745,13 +759,13 @@ def selftest():
         n4 = "5493410000004"
         historial.pop(n4, None)
         build_reply("campo madero 1", n4)
-        assert "no encuentro" in build_reply("lote 999", n4).lower()
+        assert "no te encuentro" in build_reply("pedro gonzalez", n4).lower()
 
         # el estado tiene que sobrevivir un round-trip por JSON (asi se persiste en
         # Redis). Si el snapshot volviera como tupla vs lista, "sigue igual" se
         # rompe y siempre repetiria el detalle completo.
         historial.pop(n, None)
-        for m in ["campo madero 1", "lote 45", "perez"]:
+        for m in ["campo madero 1", "juan perez"]:
             build_reply(m, n)
         revivido = json.loads(json.dumps(historial[n]))
         historial[n] = revivido
@@ -805,8 +819,7 @@ def selftest():
 
         nc = "5493410000009"
         historial.pop(nc, None)
-        build_reply("campo madero 1 lote 45", nc)
-        build_reply("perez", nc)  # identificado
+        build_reply("campo madero 1, soy juan carlos perez", nc)  # identificado
         assert "fecha" in build_reply("para cuando entregan?", nc).lower()
         assert "97" in build_reply("para cuando entregan?", nc)  # da el avance, nunca la fecha
         assert "40%" in build_reply("como viene el pavimento?", nc)  # rubro puntual
@@ -826,8 +839,7 @@ def selftest():
         # --- opt-out ---
         nb = "5493410000010"
         historial.pop(nb, None)
-        build_reply("campo madero lote 45", nb)
-        build_reply("perez", nb)  # identificado
+        build_reply("juan perez de campo madero 1", nb)  # identificado
         assert "no te escribo mas" in build_reply("no me contacten mas por favor", nb).lower()
         assert build_reply("hay novedades?", nb) is None       # silencio
         assert build_reply("gracias igual", nb) is None
