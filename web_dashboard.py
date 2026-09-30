@@ -51,7 +51,7 @@ def obtener_chats():
                     "cliente": f"{cliente.get('Nombre', '')} {cliente.get('Apellido', '')}".strip() or "Sin nombre",
                     "lote": cliente.get('Lote', '?'),
                     "manzana": cliente.get('Manzana', '?'),
-                    "mensajes": estado.get("_chat_log", [])[:20],  # Últimos 20 mensajes
+                    "mensajes": estado.get("_chat_log", [])[-20:],  # Últimos 20 mensajes
                     "fallos": estado.get("fallos", 0),
                     "baja": estado.get("baja", False),
                 }
@@ -193,8 +193,24 @@ HTML_TEMPLATE = '''<!DOCTYPE html>
     </div>
 
     <script>
+        // El refresco cada 5 s vuelve a dibujar todo: guardamos que chats estaban
+        // abiertos (y donde estaba el scroll) para no cerrarlos mientras se leen.
+        const abiertos = new Set();
+        let ultimoJson = '';
+
+        function toggleChat(numero, el) {
+            const box = el.nextElementSibling;
+            box.classList.toggle('show');
+            if (box.classList.contains('show')) abiertos.add(numero);
+            else abiertos.delete(numero);
+        }
+
         function renderChats(chats) {
             const container = document.getElementById('contenedor');
+            const scrolls = {};
+            container.querySelectorAll('.mensajes.show').forEach(box => {
+                scrolls[box.dataset.numero] = box.scrollTop;
+            });
 
             if (!chats || Object.keys(chats).length === 0) {
                 container.innerHTML = '<div class="empty"><h2>📭 Sin chats aún</h2><p>Los chats aparecerán aquí cuando los clientes escriban al bot</p></div>';
@@ -210,7 +226,7 @@ HTML_TEMPLATE = '''<!DOCTYPE html>
                 for (const [numero, info] of Object.entries(clientes)) {
                     const badge_baja = info.baja ? '<span class="badge badge-baja">BAJA</span>' : '';
                     html += `
-                        <div class="cliente" onclick="this.nextElementSibling.classList.toggle('show')">
+                        <div class="cliente" onclick="toggleChat('${numero}', this)">
                             <div class="cliente-header">
                                 <span>${info.cliente}</span>
                                 <div>
@@ -220,7 +236,7 @@ HTML_TEMPLATE = '''<!DOCTYPE html>
                             </div>
                             <div class="cliente-info">${numero} • ${info.mensajes.length} mensajes</div>
                         </div>
-                        <div class="mensajes">`;
+                        <div class="mensajes${abiertos.has(numero) ? ' show' : ''}" data-numero="${numero}">`;
 
                     if (info.mensajes.length > 0) {
                         for (const msg of info.mensajes) {
@@ -238,12 +254,19 @@ HTML_TEMPLATE = '''<!DOCTYPE html>
             }
 
             container.innerHTML = html;
+            container.querySelectorAll('.mensajes.show').forEach(box => {
+                if (box.dataset.numero in scrolls) box.scrollTop = scrolls[box.dataset.numero];
+            });
         }
 
         function cargarChats() {
             fetch('/api/chats')
-                .then(r => r.json())
-                .then(chats => renderChats(chats))
+                .then(r => r.text())
+                .then(txt => {
+                    if (txt === ultimoJson) return;  // sin cambios: no tocamos nada
+                    ultimoJson = txt;
+                    renderChats(JSON.parse(txt));
+                })
                 .catch(e => console.error('Error:', e));
         }
 
