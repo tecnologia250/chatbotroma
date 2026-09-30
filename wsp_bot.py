@@ -374,7 +374,8 @@ _TEMAS = [
         r"carta\s+documento|un\s+desastre|siempre\s+lo\s+mismo|una\s+falta\s+de|"
         r"no\s+puede\s+ser|nadie\s+(me\s+)?(responde|contesta|atiende)|"
         r"nunca\s+(contestan|responden)|me\s+tienen\s+(cansad|hart|podrid|de)|"
-        r"hace\s+(un|dos|tres|cuatro|cinco|\d+|mucho)\s+(a[nñ]?os?|meses?|semanas?|tiempo)\s+que")),
+        r"hace\s+((un|dos|tres|cuatro|cinco|\d+|mucho|muchos|varios)\s+)?"
+        r"(a[nñ]?os?|meses?|semanas?|tiempo)\s+que")),
     ("humano", re.compile(
         r"hablar\s+con\s+(alguien|una\s+persona|un\s+humano|un\s+asesor|un\s+encargado|un\s+responsable)|"
         r"atenci[o]n\s+humana|una\s+persona\s+real|pas[a]me\s+(un|el)\s+(numero|telefono|contacto)|"
@@ -407,25 +408,48 @@ _TEMAS = [
 ]
 
 # palabra del cliente -> (gatillos en el mensaje, fragmentos del nombre del rubro en el panel)
+# Los gatillos son comienzos de palabra ("paviment" -> pavimento, pavimentacion),
+# no texto suelto: asi "aguardo" no es agua ni "gastos" es gas. Los que terminan
+# en "=" tienen que ser la palabra entera (con plural). No usar "cerca": casi
+# siempre es "cerca de" (distancia), no un cerco.
 _RUBROS = {
-    "agua":      (["agua"], ["agua"]),
-    "luz":       (["luz", "electri", "alumbrad", "corriente", "energia", "clesa"],
+    "agua":      (["agua="], ["agua"]),
+    "luz":       (["luz=", "luces=", "electri", "alumbrad", "energia", "clesa"],
                   ["electric", "alumbrad", "clesa", "transformador"]),
-    "gas":       (["gas"], ["gas"]),
-    "cloacas":   (["cloaca", "cloacal"], ["cloacal", "cloaca"]),
+    "gas":       (["gas="], ["gas"]),
+    "cloacas":   (["cloaca"], ["cloacal", "cloaca"]),
     "calles":    (["calle", "asfalt", "paviment", "camino", "ripio", "cordon", "cuneta"],
                   ["calzad", "paviment", "asfalt", "cordon", "cuneta", "enripi"]),
     "pluviales": (["pluvial", "desague", "drenaje", "zanjeo", "inundac"],
                   ["pluvial", "desague", "drenaje", "hidraulic"]),
-    "verde":     (["plaza", "espacio verde", "arboles", "forestac", "parque"],
+    "verde":     (["plaza", "espacio verde", "arbol", "forestac", "parque"],
                   ["plaza", "espacio verde", "forestac", "parquiz"]),
     "señales":   (["cartel", "senializ", "senaliz", "nomenclatura"],
                   ["senaliz", "cartel", "nomenclatura"]),
-    "cerramientos": (["cerco", "alambr", "reja", "cerca", "cerramiento", "valla"],
+    "cerramientos": (["cerco", "alambr", "reja", "cerramiento", "valla"],
                      ["alambr", "reja", "cerco", "cerramiento", "valla"]),
     "conexiones": (["conexion", "cañeria", "desague interno", "tuber", "instalacion hidra"],
                    ["conexion", "cañeria", "tuber", "instalacion"]),
 }
+
+
+def _gatillo_rx(g: str) -> str:
+    if g.endswith("="):
+        return r"\b" + re.escape(_n(g[:-1])) + r"(e?s)?\b"
+    return r"\b" + re.escape(_n(g))
+
+
+# (regex de gatillos, fragmentos normalizados) por rubro, compilado una sola vez.
+_RUBROS_RX = [
+    (re.compile("|".join(_gatillo_rx(g) for g in gatillos)), [_n(f) for f in frags])
+    for gatillos, frags in _RUBROS.values()
+]
+
+
+def _grupos_rubro(text: str) -> list:
+    """Fragmentos de rubros del panel que corresponden a lo que menciona el mensaje."""
+    t = _n(text)
+    return [frags for rx, frags in _RUBROS_RX if rx.search(t)]
 
 _SIN_FECHA = [
     "Sobre fechas de entrega no te puedo confirmar nada desde acá: no las manejo y no quiero pasarte una incorrecta. Lo que sí te cuento es cómo viene: {resumen}. Apenas el equipo tenga una fecha firme, te la pasan por este mismo medio.",
@@ -476,29 +500,50 @@ def _clasificar(text: str):
     return None
 
 
-def _rubro_reply(text: str, cliente: dict):
-    """Si el cliente pregunta por un servicio puntual (agua, luz, calles...),
-    le contesta el estado de ESE rubro. None si no menciona ninguno."""
-    t = _n(text)
-    grupos = [frag for gatillos, frag in _RUBROS.values() if any(g in t for g in gatillos)]
+def _rubros_mencionados(text: str, cliente: dict):
+    """Rubros del panel por los que pregunta el cliente (agua, luz, calles...).
+    Devuelve (lista de (nombre, pct), None), (None, mensaje_de_error) o
+    (None, None) si no menciona ninguno."""
+    grupos = _grupos_rubro(text)
     if not grupos:
-        return None
+        return None, None
     p, err = _panel_de(cliente)
     if err:
-        return err
-    dichos = []
+        return None, err
+    items = {}
     for frags in grupos:
         for r in p.get("obra", []):
             if any(f in _n(r.get("r", "")) for f in frags):
-                pct = r.get("p")
-                estado_r = ("ya se terminó" if pct == 100
-                            else "todavía no arrancó" if pct == 0
-                            else f"va al {pct}%")
-                dichos.append(f"{r.get('r')}: {estado_r}")
-    dichos = list(dict.fromkeys(dichos))
-    if not dichos:
-        return None
-    return "Así viene lo que me preguntás. " + "; ".join(dichos) + ". Cualquier otra cosa, me decís."
+                items[r.get("r")] = r.get("p")
+    return (list(items.items()) or None), None
+
+
+def _estado_rubro(nombre: str, pct) -> str:
+    estado_r = ("ya se terminó" if pct == 100
+                else "todavía no arrancó" if pct == 0
+                else f"va al {pct}%")
+    return f"{nombre}: {estado_r}"
+
+
+def _rubro_reply(items: list) -> str:
+    dichos = "; ".join(_estado_rubro(n, p) for n, p in items)
+    return "Así viene lo que me preguntás. " + dichos + ". Cualquier otra cosa, me decís."
+
+
+_SIN_FECHA_RUBRO = [
+    "No tengo una fecha confirmada para eso, y no quiero pasarte una incorrecta. Así está hoy. {estado}. Cuando el equipo la defina, te avisan por acá.",
+    "Todavía no tengo una fecha exacta. Lo que sí te puedo contar es cómo está hoy. {estado}. Apenas el equipo tenga una fecha firme, te la pasan por este mismo medio.",
+]
+
+
+def _fecha_rubro_reply(items: list) -> str:
+    """'¿Para cuándo las plazas?': sin fecha, pero con el estado de ESE rubro."""
+    if all(p == 100 for _, p in items):
+        nombres = _enumerar([n for n, _ in items])
+        verbo = "ya se terminó" if len(items) == 1 else "ya se terminaron"
+        return f"¡Buena noticia! {nombres} {verbo}. Cualquier otra cosa, me decís."
+    estado = "; ".join(_estado_rubro(n, p) for n, p in items)
+    return random.choice(_SIN_FECHA_RUBRO).format(estado=estado)
 
 
 def _fecha_reply(cliente: dict) -> str:
@@ -618,10 +663,8 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
     if ofrecido and _AFIRMA.search(text_in) and not _PIDE_DETALLE.search(text_in):
         return _avance_para(cliente, estado, forzar=True)
 
-    rub = _rubro_reply(text_in, cliente)
-    if rub:
-        return rub
-
+    # Primero lo que se deriva al equipo (reclamo, pagos, etc.): "hace un año que
+    # espero el agua" es un reclamo aunque nombre un rubro.
     tema = _clasificar(text_in)
     if tema in _DERIVA:
         ticket_id = _registrar(numero, cliente, tema, text_in)
@@ -632,6 +675,15 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
         else:
             msg = msg.format(ticket=ticket_id)
         return msg
+
+    # Pregunta por un rubro puntual. Si ademas pregunta "cuando", combinamos: sin
+    # fecha, pero con el estado de ESE rubro (no el resumen general).
+    items, err = _rubros_mencionados(text_in, cliente)
+    if err:
+        return err
+    if items:
+        return _fecha_rubro_reply(items) if tema == "fecha" else _rubro_reply(items)
+
     if tema == "fecha":
         return _fecha_reply(cliente)
     if tema == "que_falta":
@@ -827,6 +879,8 @@ def selftest():
         assert _clasificar("para cuando estaria todo?") == "fecha"
         assert _clasificar("hace 2 años que vienen pedaleando la entrega") == "reclamo"
         assert _clasificar("esto es una verguenza") == "reclamo"
+        assert _clasificar("hace meses que espero las plazas") == "reclamo"
+        assert _clasificar("hace tiempo que nadie hace nada") == "reclamo"
         assert _clasificar("quiero hablar con una persona") == "humano"
         assert _clasificar("cuando puedo escriturar?") == "escritura"
         assert _clasificar("cuanto debo de cuotas?") == "pagos"
@@ -846,6 +900,24 @@ def selftest():
         assert "97" in build_reply("para cuando entregan?", nc)  # da el avance, nunca la fecha
         assert "40%" in build_reply("como viene el pavimento?", nc)  # rubro puntual
         assert "equipo" in build_reply("tiene garantia?", nc).lower()  # derivacion a garantia
+
+        # rubro + "cuando": no repite el estado a secas, aclara que no hay fecha
+        r_como = build_reply("las calles que tal estan?", nc)
+        r_cuando = build_reply("alguna idea de cuando estarian las calles?", nc)
+        assert "40%" in r_como and "40%" in r_cuando and r_como != r_cuando
+        assert "fecha" in r_cuando.lower()
+        # rubros: palabra entera o comienzo de palabra, nunca texto suelto
+        assert _grupos_rubro("queda cerca de rosario?") == []
+        assert _grupos_rubro("aguardo respuesta") == []
+        assert _grupos_rubro("tengo muchos gastos") == []
+        assert _grupos_rubro("como viene el agua?") == [["agua"]]
+        assert _grupos_rubro("no hay luces en la calle")          # luz y calles
+        assert _grupos_rubro("y la cañería?") == [["conexion", "caneria", "tuber", "instalacion"]]
+        assert _grupos_rubro("los cercos perimetrales")
+        assert _fecha_rubro_reply([("Red de Agua", 100)]).startswith("¡Buena noticia! Red de Agua ya se terminó")
+        # reclamo que nombra un rubro: se deriva con ticket, no se contesta el %
+        r_rec = build_reply("hace un año que espero el pavimento", nc)
+        assert "ticket" in r_rec and "40%" not in r_rec
 
         grabado = []
         orig_url, orig_tok, orig_redis = UPSTASH_URL, UPSTASH_TOKEN, _redis
