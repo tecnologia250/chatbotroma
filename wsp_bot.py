@@ -188,33 +188,31 @@ def _nombre(cliente: dict) -> str:
     return nom[0].title() if nom else ""
 
 
-def _ubic(cliente: dict) -> str:
-    lote = cliente.get('Lote') or ""
-    mz = cliente.get('Manzana')
-    mz_str = f" manzana {mz}" if mz else ""
-    palabra = "lotes" if " y " in lote else "lote"
-    return f"{palabra} {lote}{mz_str} de {_proyecto_lindo(cliente.get('Proyecto'))}"
+# Al cliente solo le nombramos el barrio, nunca lote/manzana: esos datos pueden
+# cambiar internamente y no queremos comprometernos con un numero por chat.
+def _barrio(cliente: dict) -> str:
+    return _proyecto_lindo(cliente.get('Proyecto'))
 
 
 def _saludo(cliente: dict) -> str:
     nom = _nombre(cliente)
     hola = f"Hola {nom}!" if nom else "Hola!"
-    return f"{hola} Ya te ubico: {_ubic(cliente)}."
+    return f"{hola} Ya te ubico en {_barrio(cliente)}."
 
 
 # Variantes asi el reenganche (cliente que vuelve tras una pausa o un redeploy) no
-# suena siempre igual. {n} = nombre con coma adelante si hay, {u} = "lote .. manzana .. de ..".
+# suena siempre igual. {n} = nombre con coma adelante si hay, {b} = barrio.
 _REHOLA = [
-    "Hola de nuevo{n}! Seguimos con tu {u}.",
-    "Hola{n}! Te ubico: {u}.",
-    "Buenas de nuevo{n}. Estamos con tu {u}.",
-    "Hola{n}! Retomamos con {u}.",
+    "Hola de nuevo{n}! Seguimos con lo de {b}.",
+    "Hola{n}! Te ubico en {b}.",
+    "Buenas de nuevo{n}. Estamos con lo de {b}.",
+    "Hola{n}! Retomamos con {b}.",
 ]
 
 
 def _rehola(cliente: dict) -> str:
     nom = _nombre(cliente)
-    return random.choice(_REHOLA).format(n=(f", {nom}" if nom else ""), u=_ubic(cliente))
+    return random.choice(_REHOLA).format(n=(f", {nom}" if nom else ""), b=_barrio(cliente))
 
 
 def _preguntar(estado: dict, texto: str, progreso: bool):
@@ -739,7 +737,9 @@ def selftest():
         assert "barrio" in build_reply("hola", n).lower()
         assert "apellido" in build_reply("soy de campo madero 1", n).lower()
         r = build_reply("juan perez", n)
-        assert "Juan" in r and "97" in r and "lote 45" in r
+        assert "Juan" in r and "97" in r
+        assert r.startswith("Hola Juan! Ya te ubico en Campo Madero.")
+        assert "lote" not in r.lower() and "manzana" not in r.lower()  # nunca se le dice
         assert build_reply("hay alguna novedad?", n) in _SIN_NOVEDAD
         # tras el "te paso el detalle?", un "dale" solo alcanza para forzarlo
         assert "97" in build_reply("dale porfa", n)
@@ -795,6 +795,7 @@ def selftest():
         finally:
             globals()["cargar_estado"] = orig_cargar
         assert r.startswith(("Hola", "Buenas")) and "Campo Madero" in r
+        assert "lote" not in r.lower()
         assert r.split("\n\n", 1)[1] in _SIN_NOVEDAD   # no repitio el detalle
         # ya en RAM y recien visto: el siguiente mensaje no vuelve a presentarse
         assert not build_reply("y ahora?", n).startswith(("Hola", "Buenas"))
