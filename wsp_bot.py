@@ -399,7 +399,8 @@ _TEMAS = [
     ("humano", re.compile(
         r"hablar\s+con\s+(alguien|una\s+persona|un\s+humano|un\s+asesor|un\s+encargado|un\s+responsable)|"
         r"atenci[o]n\s+humana|una\s+persona\s+real|pas[a]me\s+(un|el)\s+(numero|telefono|contacto)|"
-        r"quiero\s+un\s+asesor|un\s+ejecutivo|derivame")),
+        r"quiero\s+un\s+asesor|un\s+ejecutivo|derivame|"
+        r"pas(a|ale|ales)\s+(mi\s+|la\s+)?consulta|consult(a|alo)\s+con\s+el\s+equipo")),
     ("pagos", re.compile(
         r"\bcuota|\bpag(o|ar|ue|os)\b|cuanto\s+debo|mi\s+deuda|estado\s+de\s+cuenta|"
         r"cup[o]n|factura|comprobante|transferenc|adelantar\s+cuota|\bsaldo\b|expensas?|"
@@ -415,6 +416,10 @@ _TEMAS = [
     ("visita", re.compile(
         r"visitar|ir\s+a\s+ver|conocer\s+el\s+(lote|barrio|predio)|puedo\s+ir|"
         r"como\s+llego|donde\s+queda|ubicaci[o]n\s+exacta|dar\s+una\s+vuelta")),
+    # Gestion y tramites: se contesta por etapas (hitos del panel). Va antes que
+    # "motivo" y "que_falta" para que "que falta de gestion?" no mire la obra.
+    ("gestion", re.compile(
+        r"\bgestion|\btramite|\bhabilitaci|\bpermisos?\b|\baprobaci")),
     # "por que no hay obras?": el bot no conoce los motivos, los explica el equipo.
     ("motivo", re.compile(
         r"^\W*por\s*que\b|\bpor\s+que\s+(no|todavia|tarda|tardan|esta|estan|hay|sigue|siguen)\b|"
@@ -422,7 +427,8 @@ _TEMAS = [
     ("que_falta", re.compile(
         r"que\s+falta|que\s+queda|que\s+resta|en\s+que\s+estan|que\s+estan\s+haciendo|"
         r"que\s+obras?\s+(falta|quedan|restan)|donde\s+(estan|esta|estamos)|cual\s+es\s+el\s+siguiente|"
-        r"proxim[oa]|siguiente\s+paso")),
+        r"proxim[oa]|siguiente\s+paso|algo\s+(debe|tiene\s+que|va\s+a)\s+faltar|debe\s+faltar|"
+        r"falta\s+algo|no\s+(esta|llega)\s+al\s+100")),
     ("fecha", re.compile(
         r"cuando|para\s+cuando|\bfecha\b|cuanto\s+falta|en\s+cuanto\s+tiempo|"
         r"falta\s+mucho|falta\s+poco|se\s+entrega|la\s+entrega|terminan|termina\s+la\s+obra")),
@@ -587,16 +593,75 @@ def _fecha_reply(cliente: dict) -> str:
     return random.choice(_SIN_FECHA).format(resumen=resumen)
 
 
+# Etapa de gestion del panel -> como se la nombramos al cliente ("las etapas
+# ambiental, hidrica y de cierre"). Las que no esten aca van como "de <etapa>".
+_ETAPA_CLIENTE = {
+    "admisibilidad": "de admisibilidad", "ambiental": "ambiental", "hidrico": "hídrica",
+    "electrico": "eléctrica", "convenio": "de convenio urbanístico", "urbanismo": "urbanística",
+    "vial": "vial", "gas": "de gas", "cierre": "de cierre",
+}
+
+
+def _etapa(nombre: str) -> str:
+    return _ETAPA_CLIENTE.get(_n(nombre), "de " + (nombre or "").strip().lower())
+
+
+def _etapas(etapas: list, singular: str, plural: str) -> str:
+    """'Ya se completó la etapa ambiental.' / 'Ya se completaron las etapas ambiental y de cierre.'"""
+    if len(etapas) == 1:
+        return f"{singular} la etapa {etapas[0]}."
+    return f"{plural} las etapas {_enumerar(etapas)}."
+
+
+def _gestion_reply(cliente: dict, p: dict = None) -> str:
+    """Estado de la gestion por etapas, a partir de los hitos del panel. Una etapa
+    esta completa si todos sus tramites estan 'done' (o 'na' = no corresponde), en
+    tramite si alguno esta 'proc'/'urgent', y programada si solo le quedan 'prog'.
+    Nunca se muestran siglas, expedientes ni 'pendientes' (son notas internas)."""
+    if p is None:
+        p, err = _panel_de(cliente)
+        if err:
+            return err
+    pct = p.get("avanceGestion", "?")
+    partes = [f"La gestión y los trámites de {p['nombre']} están al {pct}%."]
+
+    estados = {}  # etapa -> estados de sus tramites, en el orden del panel
+    for h in p.get("hitos") or []:
+        if h.get("est") != "na":
+            estados.setdefault(_etapa(h.get("etapa")), []).append(h.get("est"))
+    hechas = [e for e, ss in estados.items() if all(s == "done" for s in ss)]
+    en_tramite = [e for e, ss in estados.items() if any(s in ("proc", "urgent") for s in ss)]
+    programadas = [e for e, ss in estados.items() if e not in hechas and e not in en_tramite]
+
+    if not estados:
+        partes.append("Todavía no tengo cargado el detalle de los trámites de este barrio.")
+    if hechas:
+        partes.append(_etapas(hechas, "Ya se completó", "Ya se completaron"))
+    if en_tramite:
+        partes.append(_etapas(en_tramite, "Está en trámite", "Están en trámite"))
+    if programadas:
+        partes.append(_etapas(programadas, "Está programada", "Están programadas"))
+    if estados and not en_tramite and not programadas and pct != 100:
+        partes.append("Las etapas principales ya están completas; lo que resta es el cierre "
+                      "administrativo final.")
+    if pct != 100:
+        partes.append("Si querés más detalle, pedime que le pase tu consulta al equipo.")
+    return " ".join(partes)
+
+
 def _que_falta(cliente: dict) -> str:
     p, err = _panel_de(cliente)
     if err:
         return err
     if not p.get("obra"):  # el panel no tiene rubros cargados para este barrio
         if not p.get("avanceObra"):
-            return _SIN_OBRA + f" La gestión va al {p.get('avanceGestion', '?')}%."
+            return _SIN_OBRA + " " + _gestion_reply(cliente, p)
         return ("Todavía no tengo cargado el detalle de la obra por rubro. Si querés, "
                 "le paso tu consulta al equipo.")
     en_curso = [r.get("r", "") for r in p.get("obra", []) if r.get("p") != 100]
+    if not en_curso and p.get("avanceGestion") != 100:
+        # la obra esta terminada: lo que falta es gestion
+        return "La obra ya está terminada. " + _gestion_reply(cliente, p)
     if not en_curso:
         return ("Por lo que tengo, ya está todo terminado. Si falta algo puntual, "
                 "me decís y lo consulto con el equipo.")
@@ -794,6 +859,9 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
             msg = msg.format(ticket=ticket_id)
         return msg
 
+    if tema == "gestion":
+        return _gestion_reply(cliente)
+
     # Pregunta por un rubro puntual. Si ademas pregunta "cuando", combinamos: sin
     # fecha, pero con el estado de ESE rubro (no el resumen general).
     items, err = _rubros_mencionados(text_in, cliente)
@@ -913,6 +981,8 @@ def selftest():
          "Lote": "9", "Manzana": "C", "DNI": "123", "Email": "x@x.com", "Domicilio": "Calle 1"},
         {"Apellido": "Perez", "Nombre": "Juan Carlos", "Proyecto": "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER",
          "Lote": "7", "Manzana": "B"},
+        {"Apellido": "Suarez", "Nombre": "Luisina", "Proyecto": "TIERRA DE AUTORES - PUEBLO ESTHER",
+         "Lote": "5", "Manzana": "A"},
     ]
     orig_padron = clientes._padron
     orig_projs = panel_sync.get_projects
@@ -922,6 +992,20 @@ def selftest():
         "obra": [{"r": "Redes", "p": 100}, {"r": "Pavimento", "p": 40}],
     }, {
         "nombre": "CEPE", "loc": "Pueblo Esther", "avanceGestion": 4, "avanceObra": 0, "obra": [],
+        "hitos": [
+            {"etapa": "Ambiental", "nombre": "CAT", "est": "done", "exp": "EX-123"},
+            {"etapa": "Hídrico", "nombre": "CH1", "est": "done", "exp": "01801"},
+            {"etapa": "Hídrico", "nombre": "CH2", "est": "urgent", "exp": "01802"},
+            {"etapa": "Cierre", "nombre": "Inscripción Catastro", "est": "prog"},
+            {"etapa": "Gas", "nombre": "Factibilidad", "est": "na"},
+        ],
+        "pendientes": [{"titulo": "NOTA INTERNA SECRETA"}],
+    }, {
+        "nombre": "Tierra de Autores", "avanceGestion": 99, "avanceObra": 100,
+        "obra": [{"r": "Calzadas", "p": 100}, {"r": "Red de Agua", "p": 100}],
+        "hitos": [{"etapa": "Ambiental", "nombre": "EIA", "est": "done"},
+                  {"etapa": "Hídrico", "nombre": "CH1", "est": "na"},
+                  {"etapa": "Cierre", "nombre": "Inscripción Catastro", "est": "done"}],
     }]
     try:
         n = "5493410000001"
@@ -1102,6 +1186,31 @@ def selftest():
         assert historial[nx]["cliente"]["Nombre"] == "Mariano"
         assert "CEPE" in build_reply("quiero saber de cepe", nx)   # su propio barrio: detalle
         assert build_reply("pasame", nx) not in _NO_ENTENDI
+
+        # --- gestion por etapas (conversacion real reportada) ---
+        ng = "5493410000013"
+        historial.pop(ng, None)
+        build_reply("luisina suarez, tierra de autores", ng)
+        r = build_reply("que falta de gestion?", ng)
+        assert "99%" in r and "ya está todo terminado" not in r.lower()
+        assert "Ya se completaron las etapas ambiental y de cierre." in r
+        assert "hídrica" not in r                                   # solo tenia 'na'
+        assert "cierre administrativo" in r
+        r = build_reply("esta al 99, algo debe faltar", ng)
+        assert r.startswith("La obra ya está terminada.") and "99%" in r
+        assert "99%" in build_reply("la gestion y tramites quiero saber", ng)
+        assert "ticket" in build_reply("pasale mi consulta al equipo", ng)
+
+        historial.pop(ng, None)
+        build_reply("mariano martinez, cepe", ng)
+        r = build_reply("como vienen los tramites?", ng)
+        assert "Ya se completó la etapa ambiental." in r
+        assert "Está en trámite la etapa hídrica." in r               # 'urgent' -> en tramite
+        assert "Está programada la etapa de cierre." in r
+        assert "gas" not in r                                        # 'na' no se muestra
+        for interno in ("CAT", "CH2", "EX-123", "01802", "SECRETA", "urgent"):
+            assert interno not in r                                  # nada interno al cliente
+        assert "hídrica" in build_reply("que falta?", ng)             # sin rubros: gestion
 
         # --- deduplicacion por id de mensaje (wamid) ---
         def payload(wamid, texto):
