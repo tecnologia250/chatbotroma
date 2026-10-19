@@ -2,16 +2,32 @@
 """
 Dashboard Web: Historial de chats por número/proyecto (tiempo real)
 """
+import hmac
 import os
 import json
 import requests
-from flask import Flask, render_template_string
+from flask import Flask, Response, render_template_string, request
 from functools import lru_cache
 
 app = Flask(__name__)
 
 UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").rstrip("/")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
+ADMIN_USER = os.environ.get("DASHBOARD_USER", "")
+ADMIN_PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "")
+
+
+@app.before_request
+def exigir_login():
+    if not (ADMIN_USER and ADMIN_PASSWORD):
+        return Response("Dashboard deshabilitado: faltan DASHBOARD_USER / DASHBOARD_PASSWORD.", 503)
+    auth = request.authorization
+    ok = auth is not None and hmac.compare_digest(auth.username or "", ADMIN_USER) \
+        and hmac.compare_digest(auth.password or "", ADMIN_PASSWORD)
+    if not ok:
+        return Response("Login requerido", 401,
+                        {"WWW-Authenticate": 'Basic realm="Dashboard Grupo Roma"'})
+
 
 def _redis(*cmd):
     if not (UPSTASH_URL and UPSTASH_TOKEN):
