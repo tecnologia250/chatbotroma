@@ -37,7 +37,7 @@ def paso(nombre: str, ok: bool, detalle: str = "") -> bool:
 # en el Redis real o encolarian mensajes de WhatsApp.
 _SECRETAS = ("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "WHATSAPP_TOKEN",
              "WHATSAPP_PHONE_ID", "QSTASH_TOKEN", "BOT_URL", "META_APP_SECRET", "VERIFY_TOKEN",
-             "DASHBOARD_USER", "DASHBOARD_PASSWORD")
+             "DASHBOARD_USER", "DASHBOARD_PASSWORD", "RESPUESTA_INMEDIATA")
 
 
 def _entorno_de_prueba() -> dict:

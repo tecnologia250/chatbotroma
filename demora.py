@@ -98,8 +98,16 @@ def proxima_apertura(dt: datetime) -> datetime:
     return c
 
 
+def inmediata() -> bool:
+    """RESPUESTA_INMEDIATA=1 en Render: contesta apenas llega el mensaje, a cualquier
+    hora, sin demoras humanas. Sacando la variable (o en 0) vuelven las demoras."""
+    return os.environ.get("RESPUESTA_INMEDIATA", "").strip().lower() in ("1", "si", "true")
+
+
 def hora_de_envio(t_msg: float, demora: float | None = None) -> float:
     """Timestamp (UTC) en el que sale la respuesta a un mensaje recibido en t_msg."""
+    if inmediata():
+        return t_msg
     demora = sortear_demora() if demora is None else demora
     t = datetime.fromtimestamp(t_msg + demora, TZ)
     if not en_horario(t):
@@ -310,6 +318,15 @@ def selftest():
     assert c.proxima() is None
 
     assert not programar_despertar(t0) or os.environ.get("QSTASH_TOKEN")
+
+    # modo inmediato: sale a la hora del mensaje, aunque sea domingo a la noche
+    os.environ["RESPUESTA_INMEDIATA"] = "1"
+    try:
+        domingo = local(2026, 10, 25, 23, 0)
+        assert hora_de_envio(domingo) == domingo
+    finally:
+        del os.environ["RESPUESTA_INMEDIATA"]
+    assert hora_de_envio(domingo) > domingo
     logger.info("demora selftest OK")
 
 

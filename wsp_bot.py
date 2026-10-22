@@ -1475,7 +1475,9 @@ def marcar_leido(msg_id: str, escribiendo: bool = True):
 
 def _tiempo_tipeo(texto: str) -> float:
     """Lo que tarda alguien en escribir ese mensaje, con tope (WhatsApp muestra el
-    'escribiendo...' hasta 25 s)."""
+    'escribiendo...' hasta 25 s). En modo inmediato, apenas un instante."""
+    if demora.inmediata():
+        return random.uniform(1, 2)
     return min(3 + len(texto) / 18, 20) * random.uniform(0.8, 1.2)
 
 
@@ -1524,11 +1526,13 @@ def procesar_vencidos():
     if not _procesando.acquire(blocking=False):
         return  # ya hay una vuelta en curso
     try:
-        for numero, msgs in cola.vencidos():
-            try:
-                atender(numero, msgs)
-            except Exception as e:
-                logger.exception(f"Error respondiendo a {numero}: {e}")
+        # se repite hasta vaciar: lo que llega mientras se contesta sale en la vuelta siguiente
+        while lote := cola.vencidos():
+            for numero, msgs in lote:
+                try:
+                    atender(numero, msgs)
+                except Exception as e:
+                    logger.exception(f"Error respondiendo a {numero}: {e}")
     except Exception as e:
         logger.error(f"Error leyendo la cola: {e}")
     finally:
@@ -1629,6 +1633,9 @@ class Handler(BaseHTTPRequestHandler):
             logger.info(f"{from_number}: se suma a la respuesta ya programada")
             return
         cuando = time.strftime("%d/%m %H:%M", time.localtime(ts))
+        if demora.inmediata():
+            threading.Thread(target=procesar_vencidos, daemon=True).start()
+            return
         logger.info(f"{from_number}: respuesta programada para {cuando} (hora del servidor)")
         demora.programar_despertar(ts)
 
