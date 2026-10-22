@@ -1,0 +1,7 @@
+#!/bin/sh
+# Antes de cada commit: verificacion rapida. Para activarlo una vez:
+#   git config core.hooksPath .githooks
+python verificar.py --rapido || {
+  echo "Commit cancelado: hay errores. Corregilos o usa 'git commit --no-verify' si es urgente."
+  exit 1
+}
