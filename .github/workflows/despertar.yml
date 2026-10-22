@@ -1,0 +1,23 @@
+# Despertador del bot. Render (plan gratis) duerme el servicio a los 15 minutos
+# sin visitas; las respuestas programadas para mas tarde (la noche, el fin de
+# semana) quedarian esperando. Cada 30 minutos, de 9 a 21 hora argentina, esto
+# llama a /despertar: el bot se levanta y manda lo que ya vencio.
+# Si QSTASH_TOKEN esta cargado en Render, esto sobra pero no molesta.
+name: despertar
+
+on:
+  schedule:
+    - cron: "*/30 12-23 * * *"   # UTC: 9:00 a 20:30 en Argentina (UTC-3)
+  workflow_dispatch:
+
+jobs:
+  despertar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Llamar a /despertar
+        env:
+          BOT_URL: ${{ vars.BOT_URL || 'https://chatbotroma.onrender.com' }}
+        run: |
+          # el primer pedido puede tardar ~1 minuto si Render estaba dormido
+          curl -sS -m 120 --retry 2 -X POST "$BOT_URL/despertar" -o /dev/null -w "HTTP %{http_code}\n" || true
