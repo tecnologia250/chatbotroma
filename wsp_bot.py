@@ -161,19 +161,18 @@ PREGUNTA_NOMBRE = [
     "Bien. Me falta tu nombre y apellido, tal como figuran en el boleto.",
     "Dale. Decime tu nombre y apellido para que te pueda ubicar.",
 ]
-PREGUNTA_DNI_OTRA_VEZ = ("Para avanzar necesito el DNI del titular del lote. Pasámelo y seguimos "
-                         "con la verificación.")
-DNI_NO_ENCONTRADO = ("No encuentro ese DNI entre los titulares. Revisalo y mandámelo de nuevo: "
-                     "tiene que ser el del titular que figura en el boleto.")
-DNI_NO_ENCONTRADO_2 = ("Sigo sin encontrar ese DNI. Probemos de otra forma: decime en qué barrio "
-                       "está tu lote.")
+_NUMERO = "Te dejo el número de consulta por si lo necesitás: {ticket}."
+PREGUNTA_DNI_OTRA_VEZ = "Para seguir necesito el DNI del titular del lote. ¿Me lo pasás?"
+DNI_NO_ENCONTRADO = ("Mmm, ese DNI no me aparece entre los titulares. ¿Lo revisás y me lo mandás de "
+                     "nuevo? Tiene que ser el del titular que figura en el boleto.")
+DNI_NO_ENCONTRADO_2 = "Sigue sin aparecerme. Probemos de otra forma: ¿en qué barrio está tu lote?"
 PREGUNTA_NOMBRE_COMPLETO = ("En ese barrio hay más de una persona con ese nombre. Pasame tu "
                             "nombre completo, con segundo nombre o segundo apellido.")
-NO_ENCONTRADO = ("No te encuentro como titular en {proyecto}. Pasame tu nombre y apellido "
-                 "tal como figuran en el boleto, o revisá el barrio.")
-SIN_PANEL = ("Ya te ubiqué, pero todavía no tengo cargado el avance de obra de tu "
-             "proyecto. Apenas lo tenga, te aviso por acá.")
-PANEL_CAIDO = "Ahora no puedo traer el avance. Probá de nuevo en un rato."
+NO_ENCONTRADO = ("No te encuentro como titular en {proyecto}. ¿Me pasás tu nombre y apellido "
+                 "como figuran en el boleto? O fijate si es ese el barrio.")
+SIN_PANEL = ("Todavía no tengo cargado el avance de obra de tu barrio. Apenas lo tenga, te "
+             "cuento por acá.")
+PANEL_CAIDO = "Justo ahora no puedo ver el avance actualizado. ¿Me escribís de nuevo en un rato?"
 
 
 def verify_challenge(query_params: dict, token: str):
@@ -308,7 +307,7 @@ def _avance_txt(p: dict, obra_en_si: bool = False) -> str:
     g, o = _pct(p.get("avanceGestion")), _pct(p.get("avanceObra"))
     obra = "la obra en sí" if obra_en_si else "la obra"
     if g is not None and o is not None:
-        return f"la gestión y los trámites están al {g}%, y {obra}, al {o}%"
+        return f"la gestión y los trámites van por el {g}% y {obra} por el {o}%"
     if g is not None:
         return f"la gestión y los trámites están al {g}%"
     if o is not None:
@@ -336,8 +335,8 @@ _SIN_OBRA = ("Las obras todavía no arrancaron: por ahora se está avanzando con
 def _reply_portal(p: dict) -> str:
     po = p["portal"]
     a = po.get("avance", {})
-    partes = [f"Te cuento cómo viene {p['nombre']} (datos al {po.get('datos_al', '?')}): la gestión "
-              f"y los trámites están al {a.get('gestion', '?')}%, y la obra, al {a.get('obra', '?')}%."]
+    partes = [f"Te cuento cómo viene {p['nombre']} (actualizado al {po.get('datos_al', '?')}): la "
+              f"gestión y los trámites van por el {a.get('gestion', '?')}% y la obra por el {a.get('obra', '?')}%."]
     if a.get("obra_texto"):
         partes.append(a["obra_texto"])
     et = portales.etapa_actual(po)
@@ -348,7 +347,7 @@ def _reply_portal(p: dict) -> str:
     nv = portales.ultima_novedad(po)
     if nv:
         partes.append(f"Última novedad ({nv['fecha']}): {nv['titulo']}.")
-    partes.append("Si querés, preguntame por la luz, el agua, la posesión, la escritura o lo que necesites.")
+    partes.append("Si querés saber algo puntual, preguntame.")
     return " ".join(partes)
 
 
@@ -371,7 +370,7 @@ def format_postventa_reply(p: dict) -> str:
     nov = _novedad(p)
     if nov:
         partes.append(nov)
-    partes.append("Cualquier cosa, me decís y seguimos por acá.")
+    partes.append("Cualquier cosa, me decís.")
     return " ".join(partes)
 
 
@@ -400,7 +399,7 @@ def _saludo(cliente: dict) -> str:
 # suena siempre igual. {n} = nombre con coma adelante si hay, {b} = barrio.
 _REHOLA = [
     "¡Hola de nuevo{n}! Seguimos con lo de {b}.",
-    "¡Hola{n}! Te tengo ubicado en {b}.",
+    "¡Hola{n}! ¿Cómo andás? Seguimos con lo de {b}.",
     "¡Buenas de nuevo{n}! Estamos con lo de {b}.",
     "¡Hola{n}! Retomamos con {b}.",
 ]
@@ -473,7 +472,7 @@ def _cliente_de(filas: list) -> dict:
 
 # Variantes del "no hubo novedades" para que no sea siempre el mismo renglon.
 _SIN_NOVEDAD = [
-    "Sigue todo igual que la última vez; no hubo novedades. Si querés, te paso el detalle completo igual.",
+    "Por ahora sigue todo igual que la última vez, no hubo novedades. Si querés, te paso el detalle completo igual.",
     "No hay cambios desde la última vez que te conté. Si querés que te lo detalle de nuevo, decime.",
     "Por ahora no hay novedades; sigue como la última vez. Si querés, te paso el detalle completo.",
     "Todo sigue igual; todavía no se movió nada. Avisame si querés el detalle completo otra vez.",
@@ -610,14 +609,14 @@ def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
         extra = f"\n\nNovedad del {nv['fecha']}: {nv['titulo']}. {nv['texto']}"
         estado["ofreci_detalle"] = False
         if not ch:
-            return "Hay una novedad desde la última vez que te conté." + extra
-        return ("Novedades desde la última vez que te conté: " + "; ".join(ch) + "."
+            return "Hay una novedad desde la última vez que hablamos." + extra
+        return ("Desde la última vez que hablamos: " + "; ".join(ch) + "."
                 + extra)
     if not ch:
         estado["ofreci_detalle"] = True
         return random.choice(_SIN_NOVEDAD)
     estado["ofreci_detalle"] = False
-    return "Novedades desde la última vez que te conté: " + "; ".join(ch) + ". El resto sigue igual."
+    return "Desde la última vez que hablamos: " + "; ".join(ch) + ". El resto sigue igual."
 
 
 # ------------------- temas de atencion al cliente -------------------
@@ -725,34 +724,30 @@ def _grupos_rubro(text: str) -> list:
     return [frags for rx, frags in _RUBROS_RX if rx.search(t)]
 
 _SIN_FECHA = [
-    "Sobre fechas de entrega no te puedo confirmar nada desde acá: no las manejo y no quiero pasarte una incorrecta. Lo que sí te cuento es cómo viene: {resumen}. Apenas el equipo tenga una fecha firme, te la pasan por este mismo medio.",
-    "No te doy una fecha exacta porque no la tengo. El estado de hoy es el siguiente: {resumen}. Cuando el equipo defina la entrega, te avisan por acá.",
-    "Te soy sincero: no confirmo fechas desde el chat. Hoy está así: {resumen}. El equipo te confirma la fecha cuando esté cerrada.",
+    "Una fecha de entrega todavía no te puedo dar, prefiero no pasarte algo que no esté firme. Lo que sí te cuento es cómo viene: {resumen}. Apenas haya una fecha confirmada, te la pasamos por acá.",
+    "Fecha exacta todavía no tengo. Hoy está así: {resumen}. Cuando esté definida la entrega, te avisamos por acá.",
+    "Te soy sincero: fechas todavía no te puedo confirmar. Hoy está así: {resumen}. Apenas esté cerrada, te la pasamos.",
 ]
 _INQUIETUD = [
-    "Entiendo. Le paso tu mensaje al equipo para que lo revise y te responda. Tu número de ticket es {ticket}.",
-    "Gracias por contármelo. Ya le paso tu inquietud al equipo para que te responda. Tu número de ticket es {ticket}.",
+    "Entiendo. Le paso tu mensaje al equipo para que lo revise y te responda. Te dejo el número de consulta por si lo necesitás: {ticket}.",
+    "Gracias por contármelo. Ya le paso tu inquietud al equipo para que te responda. Te dejo el número de consulta por si lo necesitás: {ticket}.",
 ]
 _EQUIPO = [
-    "Dale, le paso tu consulta al equipo para que te responda una persona. Tu número de ticket es {ticket}.",
-    "Sin problema, esto lo sigue una persona del equipo. Tu número de ticket es {ticket}.",
+    "Dale, le paso tu consulta al equipo para que te responda una persona. Te dejo el número de consulta por si lo necesitás: {ticket}.",
+    "Sin problema, esto lo sigue una persona del equipo. Te dejo el número de consulta por si lo necesitás: {ticket}.",
 ]
 
 # Reunion con una persona: ultimo recurso. La primera vez el bot intenta
 # resolverlo por el chat; si el cliente insiste, recien ahi le pasa el turno.
 # El bot nunca ofrece una reunion por su cuenta.
 CALENDLY_URL = os.environ.get("CALENDLY_URL", "https://calendly.com/cofanopablo953/armado-agenda")
-_HUMANO_PRIMERO = ("Te ayudo yo por acá, así no tenés que esperar. Contame cuáles son tus inquietudes: el "
-                   "avance de la obra, la luz o el agua, la posesión, la escritura o los trámites. Si "
-                   "después igual necesitás hablarlo en persona, decime «quiero una reunión» y te paso "
-                   "para sacar turno.")
-_HUMANO_PRIMERO_SIN_ID = ("Contame cuáles son tus inquietudes y vemos si te lo resuelvo yo por acá. Si es "
-                          "sobre tu lote, primero verifico tus datos: pasame tu nombre y apellido y "
-                          "seguimos. Si igual necesitás hablarlo en persona, decime «quiero una reunión» "
-                          "y te paso para sacar turno.")
-_TURNO = ("Dale. Podés sacar turno para una reunión presencial con el equipo de Grupo Roma acá: {link}\n\n"
-          "Elegí el día y el horario que mejor te queden. Tu número de consulta es {ticket}, por si "
-          "lo necesitás.")
+_HUMANO_PRIMERO = ("Contame qué necesitás y lo vemos por acá, así no tenés que esperar. Si después "
+                   "igual preferís reunirte con alguien del equipo, avisame y te paso para sacar turno.")
+_HUMANO_PRIMERO_SIN_ID = ("Contame qué necesitás y lo vemos por acá. Si es sobre tu lote, primero tengo "
+                          "que confirmar tus datos: ¿me pasás tu nombre y apellido? Y si preferís "
+                          "reunirte con alguien del equipo, avisame y te paso para sacar turno.")
+_TURNO = ("Dale. Acá podés elegir el día y el horario para reunirte con el equipo de Grupo Roma: "
+          "{link}\n\n" + _NUMERO)
 
 
 def _pedido_humano(numero: str, estado: dict, cliente: dict, text_in: str, sin_id: bool = False) -> str:
@@ -762,32 +757,32 @@ def _pedido_humano(numero: str, estado: dict, cliente: dict, text_in: str, sin_i
     ticket_id = _registrar(numero, cliente, "reunion", text_in)
     return _TURNO.format(link=CALENDLY_URL, ticket=ticket_id)
 _PAGOS = [
-    "Con las cuotas y los pagos te ayuda el área de administración. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
-    "Los temas de pagos los maneja el área de administración. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
+    "Con las cuotas y los pagos te ayuda el área de administración. Ya les paso tu consulta. Te dejo el número de consulta por si lo necesitás: {ticket}.",
+    "Los temas de pagos los maneja el área de administración. Ya les paso tu consulta. Te dejo el número de consulta por si lo necesitás: {ticket}.",
 ]
 _ESCRITURA = [
-    "Los trámites de escritura los lleva el equipo de legales. {gestion}Tu número de ticket es {ticket}.",
-    "La escritura y la posesión las ve el equipo de legales. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
+    "Los trámites de escritura los lleva el equipo de legales. {gestion}Te dejo el número de consulta por si lo necesitás: {ticket}.",
+    "La escritura y la posesión las ve el equipo de legales. Ya les paso tu consulta. Te dejo el número de consulta por si lo necesitás: {ticket}.",
 ]
 _COMERCIAL = [
-    "Para comprar otro lote o hacer cambios, te va a contactar el equipo comercial. Tu número de ticket es {ticket}.",
-    "Eso lo ve el equipo comercial. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
+    "Para comprar otro lote o hacer cambios, te va a contactar el equipo comercial. Te dejo el número de consulta por si lo necesitás: {ticket}.",
+    "Eso lo ve el equipo comercial. Ya les paso tu consulta. Te dejo el número de consulta por si lo necesitás: {ticket}.",
 ]
 _GARANTIA = [
-    "Los temas de garantía los maneja el equipo. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
-    "La garantía es algo que tiene que aclararte el equipo. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
+    "Los temas de garantía los maneja el equipo. Ya les paso tu consulta. Te dejo el número de consulta por si lo necesitás: {ticket}.",
+    "La garantía es algo que tiene que aclararte el equipo. Ya les paso tu consulta. Te dejo el número de consulta por si lo necesitás: {ticket}.",
 ]
 _VISITA = [
-    "Las visitas las coordina el equipo. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
-    "Para ir a ver el lote, la visita la coordina el equipo. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
+    "Las visitas las coordina el equipo. Ya les paso tu consulta. Te dejo el número de consulta por si lo necesitás: {ticket}.",
+    "Para ir a ver el lote, la visita la coordina el equipo. Ya les paso tu consulta. Te dejo el número de consulta por si lo necesitás: {ticket}.",
 ]
 _MOTIVO = [
-    "Los motivos no los tengo desde acá, y no quiero decirte algo que no sea así. Le paso tu consulta al equipo para que te lo expliquen. Tu número de ticket es {ticket}.",
-    "Eso te lo tiene que explicar el equipo, que sabe el detalle. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
+    "Eso prefiero que te lo explique alguien del equipo, que tiene todo el detalle. Ya les paso tu consulta. Te dejo el número de consulta por si lo necesitás: {ticket}.",
+    "Eso te lo tiene que explicar el equipo, que sabe el detalle. Ya les paso tu consulta. Te dejo el número de consulta por si lo necesitás: {ticket}.",
 ]
 _NO_ENTENDI = [
-    "No te entendí bien. ¿Cuáles son tus inquietudes? Puedo contarte cómo viene la obra, el estado de algo puntual (agua, luz, calles, plazas…) o pasarle tu consulta al equipo.",
-    "No me quedó claro. ¿Cuáles son tus inquietudes? Puedo contarte cómo viene la obra, cómo está algo puntual como el agua o la luz, o pasarle tu consulta al equipo.",
+    "No te terminé de entender. ¿Me lo contás de otra forma?",
+    "Mmm, no sé si te entendí bien. ¿Me explicás un poco más qué necesitás saber?",
 ]
 _GRACIAS = [
     "¡De nada! Cualquier cosa, me escribís.",
@@ -925,7 +920,7 @@ def _gestion_reply(cliente: dict, p: dict | None = None) -> str:
     if p.get("portal"):
         po = p["portal"]
         partes = [f"La gestión y los trámites de {p['nombre']} están al {p.get('avanceGestion', '?')}% "
-                  f"(datos al {po.get('datos_al', '?')})."]
+                  f"(actualizado al {po.get('datos_al', '?')})."]
         if po.get("avance", {}).get("gestion_texto"):
             partes.append(po["avance"]["gestion_texto"])
         criticos = [t for t in po.get("tramites", []) if t.get("estado") == "critico"]
@@ -963,7 +958,7 @@ def _gestion_reply(cliente: dict, p: dict | None = None) -> str:
     if _entrega(p):
         partes.append(_entrega(p))
     if pct != 100:
-        partes.append("Si querés más detalle, pedime que le pase tu consulta al equipo.")
+        partes.append("Si querés más detalle, avisame y le paso tu consulta al equipo.")
     return " ".join(partes)
 
 
@@ -989,8 +984,8 @@ def _que_falta(cliente: dict) -> str:
     if not p.get("obra"):  # el panel no tiene rubros cargados para este barrio
         if not p.get("avanceObra"):
             return _SIN_OBRA + " " + _gestion_reply(cliente, p)
-        return ("Todavía no tengo cargado el detalle de la obra por rubro. Si querés, "
-                "le paso tu consulta al equipo.")
+        return ("Todavía no tengo cargado el detalle de la obra por rubro. Si querés, avisame "
+                "y le paso tu consulta al equipo.")
     en_curso = [r.get("r", "") for r in p.get("obra", []) if r.get("p") != 100]
     if not en_curso and p.get("avanceGestion") != 100:
         # la obra esta terminada: lo que falta es gestion
@@ -1032,8 +1027,7 @@ def _respuesta_portal(portal: dict, text_in: str, tema):
     if tema == "motivo" or re.search(r"por\s*que|demor|frena", t):
         if re.search(r"demor|tard|por\s*que", t):
             resp += " " + _DILIGENCIA
-        resp += ("\n\nSi querés que alguien del equipo te lo amplíe, decime «pasale mi "
-                 "consulta al equipo».")
+        resp += "\n\n" + _OFRECE_EQUIPO
     return resp
 
 
@@ -1133,7 +1127,7 @@ def _ubicar(filas: list, estado: dict, saludo=None, avance: bool = True) -> str:
     otros = [_proyecto_lindo(b) for b in barrios[1:]]
     if otros:
         texto += (f"\n\nTambién veo {'un lote tuyo' if len(otros) == 1 else 'lotes tuyos'} en "
-                  f"{_enumerar(otros)}. Si querés saber de {'ese' if len(otros) == 1 else 'alguno'}, "
+                  f"{_enumerar(otros)}. Si querés que te cuente de {'ese' if len(otros) == 1 else 'alguno'}, "
                   f"nombrame el barrio.")
     return texto
 
@@ -1205,34 +1199,26 @@ def _cambio_de_lote(text_in: str, estado: dict):
 # para que el equipo las revise si hace falta. Lo unico que se exige es que lleguen.
 VERIFICADO_TTL = 180 * 24 * 3600   # el numero queda verificado 6 meses
 
-PIDE_NOMBRE_INTRO = ("Para darte información de tu lote, primero tengo que verificar que seas el "
-                     "titular. Son cuatro pasos cortos: tu nombre, tu DNI, una foto del boleto y "
-                     "una selfie.\n\nEmpecemos: ¿cuál es tu nombre y apellido?")
-PIDE_NOMBRE_DE_NUEVO = "Pasame tu nombre y apellido, así seguimos con la verificación."
-PIDE_APELLIDO = "Me falta el apellido. Pasame tu nombre y apellido completos."
-PIDE_DNI_VERIF = "Gracias, {nom}. Ahora pasame el DNI del titular del lote (sin puntos está bien)."
-PIDE_BOLETO = ("Perfecto. Ahora mandame una foto del boleto de compraventa (alcanza con la "
-               "primera hoja).")
-PIDE_BOLETO_DE_NUEVO = ("Para seguir necesito la foto del boleto de compraventa. Mandámela por acá "
-                        "cuando la tengas a mano.")
-PIDE_SELFIE = ("¡Gracias! Último paso: mandame una selfie (una foto de tu cara) para completar "
-               "la verificación.")
-PIDE_SELFIE_DE_NUEVO = ("Me falta la selfie para terminar: sacate una foto de la cara y mandámela "
-                        "por acá.")
-SELFIE_COMO_FOTO = "Mandame la selfie como foto, no como archivo, así termino la verificación."
-PIDE_BOLETO_OTRO = ("Para consultar por el lote de otro titular, mandame una foto del boleto de "
-                    "ese lote.")
-PIDE_NOMBRE_COMPLETO_DNI = ("Ese DNI figura con más de un titular. Pasame tu nombre completo, tal "
-                            "como figura en el boleto.")
-PIDE_BARRIO = "No reconocí el barrio. Decime el nombre del barrio donde está tu lote."
-VERIFICADO = "¡Listo, {nom}! Ya verifiqué tus datos y te ubiqué en {barrio}."
-INQUIETUDES = ("¿Cuáles son tus inquietudes? Puedo contarte cómo viene la obra, el estado de algo "
-               "puntual (la luz, el agua, las calles), la gestión y los trámites o la escritura, o "
-               "pasarle tu consulta al equipo.")
-_INQUIETUD_SIN_ID = ("Entiendo. Ya le paso tu mensaje al equipo para que lo revise. Tu número de "
-                     "consulta es {ticket}.")
-_INQUIETUD_VERIFICAR = ("Para que te puedan responder sobre tu lote, primero tengo que verificar "
-                        "que seas el titular: ¿cuál es tu nombre y apellido?")
+PIDE_NOMBRE_INTRO = ("¡Dale! Para pasarte información de tu lote, primero necesito confirmar que "
+                     "seas el titular. Te voy a pedir tu nombre, el DNI, una foto del boleto y una "
+                     "selfie, es rapidito.\n\n¿Me pasás tu nombre y apellido?")
+PIDE_NOMBRE_DE_NUEVO = "¿Me pasás tu nombre y apellido así seguimos?"
+PIDE_APELLIDO = "¿Y tu apellido?"
+PIDE_DNI_VERIF = "Gracias, {nom}. Ahora pasame el DNI del titular del lote, sin puntos está bien."
+PIDE_BOLETO = "Perfecto. Ahora mandame una foto del boleto de compraventa, con la primera hoja alcanza."
+PIDE_BOLETO_DE_NUEVO = "Me falta la foto del boleto para seguir. Mandámela cuando la tengas a mano."
+PIDE_SELFIE = "¡Gracias! Por último, mandame una selfie así termino de confirmar tus datos."
+PIDE_SELFIE_DE_NUEVO = "Me falta la selfie nomás. Sacate una foto y mandámela por acá."
+SELFIE_COMO_FOTO = "Mandame la selfie como foto, no como archivo, porfa."
+PIDE_BOLETO_OTRO = "Dale. Como ese lote es de otro titular, mandame una foto del boleto de ese lote."
+PIDE_NOMBRE_COMPLETO_DNI = ("Ese DNI me aparece con más de un titular. ¿Me pasás tu nombre completo, "
+                            "como figura en el boleto?")
+PIDE_BARRIO = "No me sale ese barrio. ¿Cómo se llama el barrio donde está tu lote?"
+VERIFICADO = "¡Listo, {nom}! Ya está todo confirmado. Veo tu lote en {barrio}."
+INQUIETUDES = "Contame, ¿cuáles son tus inquietudes?"
+_INQUIETUD_SIN_ID = "Entiendo. Ya le paso tu mensaje al equipo para que lo revise. " + _NUMERO
+_INQUIETUD_VERIFICAR = ("Si querés que también te cuente cómo viene tu lote, primero necesito "
+                        "confirmar que seas el titular. ¿Me pasás tu nombre y apellido?")
 
 _SALUDO_RX = re.compile(r"^\W*(hola|buenas(\s+(tardes|noches))?|buen\s+d[ií]a|buenos\s+d[ií]as)\b\W*", re.I)
 _PRESENTA_RX = re.compile(r"^\W*(soy|me\s+llamo|mi\s+nombre\s+es|mi\s+nombre)\b\W*", re.I)
@@ -1524,8 +1510,7 @@ def _escritura_reply(cliente: dict) -> str:
             partes.append(nota)
     else:
         partes.append(_gestion_reply(cliente, p))
-    partes.append(_SIN_PLAZOS_ESCRITURA)
-    return " ".join(partes)
+    return " ".join(partes) + "\n\n" + _SIN_PLAZOS_ESCRITURA
 
 
 # ------------------- nada que suene a culpa de la empresa -------------------
@@ -1552,10 +1537,8 @@ def _sin_culpa(texto: str) -> str:
 MSG_SEP = "\n<<mensaje>>\n"
 # El texto de Ibarlucea (_DATOS_IBARLUCEA) no se usa hasta que la empresa lo apruebe.
 # Sin menu de opciones: el bot saluda, pregunta y entiende lo que la persona escribe.
-_SALUDO_INICIAL = "¡Hola! Gracias por escribir a Grupo Roma. ¿Cuáles son tus inquietudes?"
-_NO_ENTENDI_SIN_ID = ("No te entendí bien. Contame con tus palabras qué necesitás: por ejemplo, "
-                      "cómo viene la obra de tu barrio, algo de la escritura o la posesión, un tema "
-                      "de pagos, comprar un lote o hablar con alguien del equipo.")
+_SALUDO_INICIAL = "¡Hola! ¿Cómo estás? Gracias por escribir a Grupo Roma. Contame, ¿cuáles son tus inquietudes?"
+_NO_ENTENDI_SIN_ID = "No te terminé de entender. ¿Me contás un poco más qué necesitás?"
 # "Tengo una consulta" a secas: se le pide que la cuente, sin contarlo como fallo.
 _CONSULTA_VAGA = re.compile(r"\b(tengo|tenia|te\s+hago|hacer(te)?|queria\s+hacer(te)?)\s+(una|un|unas)\s+"
                             r"(duda|consulta|pregunta)s?\b|\bquer[ií]a\s+(consultar|preguntar)(te)?\s*\W*$")
@@ -1565,10 +1548,10 @@ _HABLA_DEL_LOTE = re.compile(r"\blotes?\b|\bmi\s+(casa|terreno)\b|\bpostventa\b|
 _DATOS_IBARLUCEA = ("Te cuento un poco de Ibarlucea: es una localidad conectada por la ruta 34 "
                     "y por circunvalación, con barrios abiertos y muy cerca de Rosario.")
 _DERIVA_SIN_ID = {
-    "escritura": "Eso lo ve el área de legales. Te asigno tu ticket de consulta: {ticket}",
-    "comercial": "Eso lo ve el equipo comercial. Te asigno tu ticket de consulta: {ticket}",
-    "pagos": "Los pagos los maneja administración. Te asigno tu ticket de consulta: {ticket}",
-    "equipo": "Le paso tu consulta al equipo para que te responda una persona. Te asigno tu ticket: {ticket}",
+    "escritura": "Eso lo ve el área de legales. Ya les paso tu consulta así te escriben. " + _NUMERO,
+    "comercial": "Eso lo ve el equipo comercial. Ya les paso tu consulta así te contactan. " + _NUMERO,
+    "pagos": "Los pagos los maneja administración. Ya les paso tu consulta así te escriben. " + _NUMERO,
+    "equipo": "Dale, le paso tu consulta al equipo así te responde una persona. " + _NUMERO,
 }
 def _sin_verificar(text_in: str, estado: dict, numero: str):
     """Quien todavia no se verifico. Sin verificacion no se da ningun dato del
@@ -1625,18 +1608,47 @@ _PREGUNTA_SI_ES_BOT = re.compile(
     r"\bhabl(o|ando|amos)\s+con\s+(un|una)\s+(bot|robot|maquina|persona|humano)\b|"
     r"\b(sos|eres|es)\s+(un\s+)?humano\b|"
     r"\b(es|son)\s+(una\s+)?respuestas?\s+automatic|\bes\s+automatico\b|\bhay\s+alguien\s+(ahi|real)\b")
-_RESPUESTA_SI_ES_BOT = ("Te responde el sistema de atención automática de Grupo Roma. Si en algún "
-                        "momento preferís hablar con una persona del equipo, decime «quiero hablar "
-                        "con alguien» y lo coordinamos.")
+_RESPUESTA_SI_ES_BOT = ("Te responde el sistema de atención automática de Grupo Roma. Igual, "
+                        "cualquier cosa que necesites, contame y lo vemos.")
+
+
+_OFRECE_EQUIPO = "Si querés que alguien del equipo te lo explique mejor, avisame y les paso tu consulta."
+# Las ofertas siempre llevan "avisame y ...": asi un "si" despues se entiende.
+_OFERTAS = {"equipo": ("avisame y le paso tu consulta", "avisame y les paso tu consulta"),
+            "turno": ("avisame y te paso para sacar turno",)}
+
+
+def _oferta_pendiente(respuesta) -> str | None:
+    """Que le ofrecimos en la ultima respuesta, para que un "si" alcance."""
+    for que, frases in _OFERTAS.items():
+        if respuesta and any(f in respuesta for f in frases):
+            return que
+    return None
+
+
+def _acepta(estado: dict, text_in: str):
+    """'equipo' o 'turno' si contesto que si a lo ultimo que le ofrecimos."""
+    oferta = estado.pop("oferta", None)
+    t = text_in.strip()
+    if oferta and _AFIRMA.search(t) and len(t) < 40 and not _clasificar(t):
+        return oferta
+    return None
 
 
 def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False):
+    acepta = _acepta(estado, text_in)
+    if acepta == "turno":
+        estado["pidio_humano"] = True
+        return _pedido_humano(numero, estado, estado.get("cliente") or {}, text_in,
+                              sin_id=not estado.get("cliente"))
+    if acepta == "equipo" and estado.get("cliente"):
+        ticket_id = _registrar(numero, estado["cliente"], "equipo", estado.get("recientes", text_in)[-200:])
+        return random.choice(_EQUIPO).format(ticket=ticket_id)
     if _PREGUNTA_SI_ES_BOT.search(_n(text_in)):
         return _RESPUESTA_SI_ES_BOT
     if _BAJA.search(_n(text_in)):
         estado["baja"] = True
-        return ("Listo, no te escribo más por acá. Si más adelante necesitás algo sobre el "
-                "avance de tu lote, mandame un «hola» y seguimos.")
+        return "Listo, no te escribo más. Si más adelante necesitás algo, escribime y seguimos."
     if estado.get("baja"):
         if not _VUELVE.search(_n(text_in)):
             return None  # pidio no ser contactado: silencio total
@@ -1775,6 +1787,9 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
         respuesta = _responder(text_in, estado, from_number, reengancha)
     if respuesta:
         respuesta = _sin_culpa(respuesta) or None
+    oferta = _oferta_pendiente(respuesta)
+    if oferta:
+        estado["oferta"] = oferta
 
     # Loguear mensaje en historial
     if "_chat_log" not in estado:
@@ -1842,11 +1857,16 @@ def respuestas_del_lote(numero: str, msgs: list) -> list:
     validas = [r for r in respuestas if r]
     if not validas:
         return []
-    elegidas = [r for r in validas[:-1] if "ticket" in r.lower()] + [validas[-1]]
+    elegidas = [r for r in validas[:-1] if _CODIGO_CONSULTA.search(r)] + [validas[-1]]
     partes = []
     for r in dict.fromkeys(elegidas):  # sin repetidos, en orden
-        partes.extend(p for p in r.split(MSG_SEP) if p.strip())
+        # cada parrafo sale como un mensaje aparte, como escribe una persona
+        for m in r.split(MSG_SEP):
+            partes.extend(x.strip() for x in m.split("\n\n") if x.strip())
     return partes
+
+
+_CODIGO_CONSULTA = re.compile(r"\b[A-Z]{3}\d{6}\b")
 
 
 def atender(numero: str, msgs: list):
@@ -2063,7 +2083,7 @@ def selftest():
         n = "5493410000001"
         historial.pop(n, None)
         r = build_reply("hola", n)
-        assert r == "¡Hola! Gracias por escribir a Grupo Roma. ¿Cuáles son tus inquietudes?"   # sin menu
+        assert r == _SALUDO_INICIAL and "¿cuáles son tus inquietudes?" in r   # sin menu
         assert "asistente" not in r
         for frase in ("sos un bot?", "estoy hablando con una persona real?", "hablo con un robot?",
                       "es una respuesta automatica?", "sos una IA?"):
@@ -2071,7 +2091,7 @@ def selftest():
         assert not _PREGUNTA_SI_ES_BOT.search(_n("es una verguenza")) and             not _PREGUNTA_SI_ES_BOT.search(_n("hay alguna novedad?"))
         assert build_reply("tengo una consulta", n) == _CONTAME
         r = build_reply("tengo una consulta sobre mi lote", n)
-        assert "verificar" in r and "nombre y apellido" in r          # su lote: verificacion
+        assert "confirmar" in r and "nombre y apellido" in r          # su lote: verificacion
         assert build_reply("juan", n) == PIDE_APELLIDO
         assert "DNI" in build_reply("perez", n)
         assert historial[n]["verif"]["nombre"] == "Juan Perez"
@@ -2082,8 +2102,8 @@ def selftest():
         assert "selfie" in build_reply("[[image|B1]]", n)
         assert build_reply("[[document|D1]]", n) == SELFIE_COMO_FOTO
         r = build_reply("[[image|S1]]", n)
-        assert r.startswith("¡Listo, Juan! Ya verifiqué tus datos y te ubiqué en Campo Madero."), r
-        assert "También veo un lote tuyo en CEPE" in r and "¿Cuáles son tus inquietudes?" in r
+        assert r.startswith("¡Listo, Juan! Ya está todo confirmado. Veo tu lote en Campo Madero."), r
+        assert "También veo un lote tuyo en CEPE" in r and INQUIETUDES in r
         assert "manzana" not in r.lower() and "45" not in r             # nunca lote ni manzana
         assert historial[n]["_chat_log"][-2]["texto"] == "(selfie)"
         assert "verif" not in historial[n]
@@ -2099,7 +2119,7 @@ def selftest():
         # lo que pregunto al principio se contesta apenas termina la verificacion
         n2 = "5493410000002"
         r = verificar(n2, "33333333", "Sol Ruiz", "hola, como viene lo de vitta urbano?")
-        assert "Ya verifiqué tus datos" in r and "todavía no tengo" in r.lower()
+        assert "Ya está todo confirmado" in r and "todavía no tengo" in r.lower()
 
         # nombre y barrio no alcanzan: nombre, DNI, boleto y selfie
         n5 = "5493410000005"
@@ -2135,14 +2155,14 @@ def selftest():
             r = build_reply("hola, como viene todo?", n7)
         finally:
             globals()["cargar_verificado"] = orig_cv
-        assert r.startswith(("¡Hola", "¡Buenas")) and "Campo Madero" in r and "verificar" not in r
+        assert r.startswith(("¡Hola", "¡Buenas")) and "Campo Madero" in r and "confirmar" not in r
 
         # DNI que no esta: la segunda vez pasa a nombre + barrio (titular sin DNI cargado)
         n6 = "5493410000006"
         historial.pop(n6, None)
         build_reply("hola quiero saber de mi lote", n6)
         build_reply("Raul Lopez", n6)
-        assert "No encuentro ese DNI" in build_reply("99999999", n6)
+        assert "no me aparece" in build_reply("99999999", n6)
         assert "barrio" in build_reply("99.999.999", n6)
         assert "barrio" in build_reply("no se", n6)
         assert "boleto" in build_reply("campo madero 1", n6)
@@ -2253,7 +2273,7 @@ def selftest():
         assert _fecha_rubro_reply([("Red de Agua", 100)]).startswith("¡Buena noticia! Red de Agua ya se terminó")
         # una queja que nombra un rubro: se deriva con ticket, no se contesta el %
         r_rec = build_reply("hace un año que espero el pavimento", nc)
-        assert "ticket" in r_rec and "40%" not in r_rec
+        assert "número de consulta" in r_rec and "40%" not in r_rec
         assert "lament" not in r_rec.lower() and "razón" not in r_rec and "reclamo" not in r_rec
 
         grabado = []
@@ -2283,7 +2303,7 @@ def selftest():
         assert "nombre y apellido" in build_reply("campo madero 1 lote 45", nm2)   # no es un nombre
         assert "administración" in build_reply("como pago la cuota?", nm2)  # sin verificar: derivaciones
         r = build_reply("es una verguenza, nadie responde", nm2)
-        assert "ticket" not in r and "consulta" in r and "nombre y apellido" in r
+        assert _CODIGO_CONSULTA.search(r) and "nombre y apellido" in r
 
         # --- opt-out ---
         nb = "5493410000010"
@@ -2298,10 +2318,10 @@ def selftest():
         # --- conversacion real reportada: otro barrio, otro lote, "por que", etc. ---
         nm = "5493410000011"
         verificar(nm, "22222222", primero="hola, campo madero 1")
-        assert "ticket" in build_reply("por qué no hay obras?", nm)            # motivo -> equipo
+        assert "número de consulta" in build_reply("por qué no hay obras?", nm)            # motivo -> equipo
         assert build_reply("es la primera vez que hablo", nm) in _NO_ENTENDI   # no "sigue igual"
         r = build_reply("tengo otro lote", nm)
-        assert "DNI" in r and "ticket" not in r                                # no es comercial
+        assert "DNI" in r and "número de consulta" not in r                                # no es comercial
         r = build_reply("cepe", nm)                                            # es suyo (mismo DNI)
         assert r.startswith("¡Listo, Juan! Ahora te ubiqué en CEPE.") and "todavía no arrancaron" in r
         assert historial[nm]["cliente"]["Proyecto"] == "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER"
@@ -2339,7 +2359,7 @@ def selftest():
         r = build_reply("esta al 99, algo debe faltar", ng)
         assert r.startswith("La obra ya está terminada.") and "99%" in r
         assert "99%" in build_reply("la gestion y tramites quiero saber", ng)
-        assert "ticket" in build_reply("pasale mi consulta al equipo", ng)
+        assert "número de consulta" in build_reply("pasale mi consulta al equipo", ng)
 
         verificar(ng, "44444444", "Mariano Martinez", "cepe")
         r = build_reply("como vienen los tramites?", ng)
@@ -2384,13 +2404,14 @@ def selftest():
             {"texto": "[[image|B]]", "id": "d", "ts": t0 + 30},
             {"texto": "[[image|S]]", "id": "e", "ts": t0 + 40},
         ])
-        assert len(partes) == 1 and partes[0].startswith("¡Listo, Juan!")  # no manda el menu
-        assert "97" in partes[0]                         # y contesta lo que pregunto al principio
+        assert partes[0].startswith("¡Listo, Juan!")       # cada parrafo, un mensaje
+        assert any("97" in x for x in partes)              # y contesta lo que pregunto al principio
+        assert not any("\n\n" in x for x in partes)
         partes = respuestas_del_lote(nl, [
             {"texto": "tiene garantia?", "id": "c", "ts": t0 + 3000},
             {"texto": "gracias", "id": "d", "ts": t0 + 3010},
         ])
-        assert len(partes) == 2 and "ticket" in partes[0]               # el ticket no se pierde
+        assert len(partes) == 2 and "número de consulta" in partes[0]               # el ticket no se pierde
         # el bot tardo 40 min en contestar y el cliente responde 2 min despues:
         # sigue la charla, no lo trata como que "vuelve" tras una pausa
         historial[nl]["respondido"] = t0 + 3010 + 40 * 60
@@ -2439,15 +2460,20 @@ def selftest():
         nh = "5493410000040"
         verificar(nh, "22222222")
         r = build_reply("quiero hablar con una persona", nh)
-        assert "Te ayudo yo por acá" in r and "calendly" not in r          # primero intenta
+        assert "lo vemos por acá" in r and "calendly" not in r          # primero intenta
         r = build_reply("quiero una reunion", nh)
         assert CALENDLY_URL in r and "número de consulta" in r            # insiste: turno
-        assert "ticket" in build_reply("pasale mi consulta al equipo", nh)  # por escrito: ticket
+        assert "número de consulta" in build_reply("pasale mi consulta al equipo", nh)  # por escrito: ticket
         nh2 = "5493410000041"
         historial.pop(nh2, None)
         build_reply("hola", nh2)
-        assert "verifico tus datos" in build_reply("quiero hablar con alguien", nh2)   # primero intenta
+        assert "confirmar tus datos" in build_reply("quiero hablar con alguien", nh2)   # primero intenta
         assert CALENDLY_URL in build_reply("necesito una reunion con una persona", nh2)
+        nh3 = "5493410000042"
+        verificar(nh3, "22222222")
+        assert "avisame y te paso para sacar turno" in build_reply("quiero hablar con alguien", nh3)
+        assert CALENDLY_URL in build_reply("si, dale", nh3)              # un "si" alcanza
+        assert build_reply("si", nh3) in _NO_ENTENDI                      # ya no hay nada ofrecido
         for frase in ("necesito un turno", "quiero agendar una cita", "que me llamen por favor"):
             assert _clasificar(frase) == "humano", frase
         assert _clasificar("pasale mi consulta al equipo") == "equipo"
@@ -2456,13 +2482,15 @@ def selftest():
         portales.portal_de = orig_portal
         npo = "5493410000030"
         r = verificar(npo, "22222222", primero="hola, como viene campo madero?")
-        assert "90%" in r and "datos al" in r and "97" not in r            # numeros del portal
+        assert "90%" in r and "actualizado al" in r and "97" not in r            # numeros del portal
         assert "etapa de aprobación del proyecto eléctrico" in r
         r = build_reply("cuando voy a tener luz?", npo)
         assert r.startswith("No vamos a darte una fecha")                  # pregunta frecuente
         r = build_reply("por que no hay luz si esta todo terminado?", npo)
-        assert "EPE" in r and "pasale mi consulta" in r and "ticket" not in r
+        assert "EPE" in r and _OFRECE_EQUIPO in r and "número de consulta" not in r
         assert "disculpas" not in r and "diligencia de un buen hombre de negocios" in r
+        r = build_reply("si porfa", npo)
+        assert _CODIGO_CONSULTA.search(r) and "equipo" in r              # acepto: va al equipo
         r = build_reply("cuanto tarda la escritura en darte santa fe?", npo)
         assert r.startswith("Sobre la escritura de Campo Madero: hoy el barrio está en la etapa de")
         assert "no damos tiempos estimados" in r and "Catastro" in r
@@ -2471,9 +2499,9 @@ def selftest():
         r = build_reply("como viene la red electrica externa?", npo)
         assert "acopiados" in r                                            # nota del portal
         assert "Para llegar a la escritura" in build_reply("que falta?", npo)
-        assert "ticket" in build_reply("quiero hacer una cesion de derechos", npo)  # legales sigue
+        assert "número de consulta" in build_reply("quiero hacer una cesion de derechos", npo)  # legales sigue
         r = build_reply("es una verguenza, hace un año que espero la luz", npo)
-        assert "ticket" in r and "lament" not in r.lower()                  # la queja va al equipo
+        assert "número de consulta" in r and "lament" not in r.lower()                  # la queja va al equipo
         # Origenes: el portal trae plazos para la escritura; el bot no los dice
         no = "5493410000031"
         verificar(no, "66666666", "Eva Diaz", "hola, origenes")
