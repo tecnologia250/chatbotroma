@@ -64,7 +64,12 @@ def main() -> int:
             warnings.simplefilter("error")
             try:
                 with open(os.path.join(AQUI, f), encoding="utf-8") as fh:
-                    compile(fh.read(), f, "exec")
+                    fuente = fh.read()
+                compile(fuente, f, "exec")
+                # caracteres de control invisibles (un "\b" mal escrito queda como uno)
+                raro = next((i for i, c in enumerate(fuente) if ord(c) < 32 and c not in "\n\r\t"), None)
+                if raro is not None:
+                    errores.append(f"{f}: caracter invisible en la linea {fuente.count(chr(10), 0, raro) + 1}")
             except (SyntaxError, SyntaxWarning, ValueError) as e:
                 errores.append(f"{f}: {e}")
     todo_ok &= paso(f"sintaxis ({len(archivos)} archivos)", not errores, "\n".join(errores))

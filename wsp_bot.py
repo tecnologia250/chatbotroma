@@ -1497,6 +1497,12 @@ def _pide_info_escritura(text_in: str) -> bool:
     return "escritur" in t and not _ESCRITURA_LEGAL.search(t)
 
 
+def _pide_info_lote_legal(text_in: str) -> bool:
+    """Pregunta por la escritura o la posesion de SU lote (no un tramite legal)."""
+    t = _n(text_in)
+    return ("escritur" in t or "posesi" in t) and not _ESCRITURA_LEGAL.search(t)
+
+
 def _escritura_reply(cliente: dict) -> str:
     p, err = _panel_de(cliente)
     if err:
@@ -1545,16 +1551,19 @@ def _sin_culpa(texto: str) -> str:
 # Separador de mensajes: una respuesta puede salir en varios mensajes de WhatsApp.
 MSG_SEP = "\n<<mensaje>>\n"
 # El texto de Ibarlucea (_DATOS_IBARLUCEA) no se usa hasta que la empresa lo apruebe.
-_SALUDO_INICIAL = "¡Hola! Soy el asistente de Grupo Roma."
+# Sin menu de opciones: el bot saluda, pregunta y entiende lo que la persona escribe.
+_SALUDO_INICIAL = "¡Hola! Soy el asistente de Grupo Roma. ¿Cuáles son tus inquietudes?"
+_NO_ENTENDI_SIN_ID = ("No te entendí bien. Contame con tus palabras qué necesitás: por ejemplo, "
+                      "cómo viene la obra de tu barrio, algo de la escritura o la posesión, un tema "
+                      "de pagos, comprar un lote o hablar con alguien del equipo.")
+# "Tengo una consulta" a secas: se le pide que la cuente, sin contarlo como fallo.
+_CONSULTA_VAGA = re.compile(r"\b(tengo|tenia|te\s+hago|hacer(te)?|queria\s+hacer(te)?)\s+(una|un|unas)\s+"
+                            r"(duda|consulta|pregunta)s?\b|\bquer[ií]a\s+(consultar|preguntar)(te)?\s*\W*$")
+_CONTAME = "¡Dale! Contame cuál es tu consulta."
+# Pregunta por su lote con otras palabras ("tengo una consulta sobre mi lote").
+_HABLA_DEL_LOTE = re.compile(r"\blotes?\b|\bmi\s+(casa|terreno)\b|\bpostventa\b|\bbarrio\b")
 _DATOS_IBARLUCEA = ("Te cuento un poco de Ibarlucea: es una localidad conectada por la ruta 34 "
                     "y por circunvalación, con barrios abiertos y muy cerca de Rosario.")
-_MENU = ("¿Cuáles son tus inquietudes? Respondé con una letra:\n"
-         "A) Postventa: avance de la obra y consultas sobre mi lote\n"
-         "B) Legales: escritura, posesión, cesión o boleto\n"
-         "C) Comercial: comprar un lote u otro proyecto\n"
-         "D) Pagos y administración\n"
-         "E) Hablar con una persona")
-_OPCION_A_TEMA = {"B": "escritura", "C": "comercial", "D": "pagos", "E": "humano"}
 _DERIVA_SIN_ID = {
     "escritura": "Eso lo ve el área de legales. Te asigno tu ticket de consulta: {ticket}",
     "comercial": "Eso lo ve el equipo comercial. Te asigno tu ticket de consulta: {ticket}",
@@ -1563,23 +1572,16 @@ _DERIVA_SIN_ID = {
 }
 def _sin_verificar(text_in: str, estado: dict, numero: str):
     """Quien todavia no se verifico. Sin verificacion no se da ningun dato del
-    lote; lo unico que se atiende son las derivaciones del menu (legales,
-    comercial, pagos, hablar con una persona), que no dan informacion."""
+    lote; lo unico que se atiende son las derivaciones que no dan informacion
+    (legales, comercial, pagos, hablar con una persona)."""
     v = estado.get("verif")
     tema = _clasificar(text_in)
-    letra = text_in.strip().upper()
-    if letra in ("A", "B", "C", "D", "E") and (estado.get("menu_visto") or v):
-        if letra == "A":
-            if v is None:
-                _iniciar_verificacion(estado)
-            return _siguiente_paso(estado)
-        tema = _OPCION_A_TEMA[letra]
     if tema == "humano":
         if v is None:
             _iniciar_verificacion(estado)["intro"] = True
         return _pedido_humano(numero, estado, {}, text_in, sin_id=True)
-    if tema == "escritura" and _pide_info_escritura(text_in):
-        tema = "fecha"   # pregunta por la escritura de su lote: primero se verifica
+    if tema == "escritura" and _pide_info_lote_legal(text_in):
+        tema = "fecha"   # pregunta por la escritura o la posesion de su lote: primero se verifica
     if tema in _DERIVA_SIN_ID:
         ticket_id = _registrar(numero, {}, tema, text_in)
         return _DERIVA_SIN_ID[tema].format(ticket=ticket_id)
@@ -1597,16 +1599,22 @@ def _sin_verificar(text_in: str, estado: dict, numero: str):
     # el DNI o pregunta algo de la obra), arranca la verificacion sin menu.
     dni = clientes.extraer_dni(text_in)
     pide_lote = (dni or clientes.match_proyectos(text_in) or _PIDE_AVANCE.search(_n(text_in))
-                 or _grupos_rubro(text_in) or tema in ("fecha", "que_falta", "gestion", "motivo"))
+                 or _grupos_rubro(text_in) or _HABLA_DEL_LOTE.search(_n(text_in))
+                 or tema in ("fecha", "que_falta", "gestion", "motivo"))
     if pide_lote:
         pendiente = text_in if (not dni and _entendible(text_in)) else None
         _iniciar_verificacion(estado, pendiente)
         return _paso_dni(dni, estado) if dni else _siguiente_paso(estado)
-    if not estado.get("menu_visto"):
-        estado["menu_visto"] = True
-        return MSG_SEP.join([_SALUDO_INICIAL, _MENU])
+    if tema == "gracias":
+        return random.choice(_GRACIAS)
+    if _CONSULTA_VAGA.search(_n(text_in)):
+        estado["saludo_visto"] = True
+        return _CONTAME
+    if not estado.get("saludo_visto"):
+        estado["saludo_visto"] = True
+        return _SALUDO_INICIAL
     estado["fallos"] = estado.get("fallos", 0) + 1
-    return None if estado["fallos"] > 3 else _MENU
+    return None if estado["fallos"] > 3 else _NO_ENTENDI_SIN_ID
 
 
 def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False):
@@ -2040,9 +2048,10 @@ def selftest():
         n = "5493410000001"
         historial.pop(n, None)
         r = build_reply("hola", n)
-        assert "E)" in r and "¿Cuáles son tus inquietudes?" in r and "reclamo" not in r   # menu
-        r = build_reply("A", n)
-        assert "verificar" in r and "nombre y apellido" in r          # postventa: verificacion
+        assert r == "¡Hola! Soy el asistente de Grupo Roma. ¿Cuáles son tus inquietudes?"   # sin menu
+        assert build_reply("tengo una consulta", n) == _CONTAME
+        r = build_reply("tengo una consulta sobre mi lote", n)
+        assert "verificar" in r and "nombre y apellido" in r          # su lote: verificacion
         assert build_reply("juan", n) == PIDE_APELLIDO
         assert "DNI" in build_reply("perez", n)
         assert historial[n]["verif"]["nombre"] == "Juan Perez"
@@ -2244,15 +2253,15 @@ def selftest():
         nm = "5493410000011"
         historial.pop(nm, None)
         bienvenida = build_reply("hola", nm)
-        assert MSG_SEP in bienvenida and "E)" in bienvenida and "Ibarlucea" not in bienvenida
+        assert "A)" not in bienvenida and "letra" not in bienvenida and "Ibarlucea" not in bienvenida
         assert "legales" in build_reply("quiero hacer una cesion de derechos", nm).lower()
-        assert "comercial" in build_reply("C", nm).lower()
+        assert "comercial" in build_reply("quiero comprar otro lote", nm).lower()
+        assert build_reply("C", nm) == _NO_ENTENDI_SIN_ID                # las letras ya no son opciones
         nm2 = "5493410000012"
         historial.pop(nm2, None)
-        build_reply("hola", nm2)
-        assert "nombre y apellido" in build_reply("A", nm2)    # postventa: verificacion
+        assert "nombre y apellido" in build_reply("cuando me dan la posesion?", nm2)   # su lote: verificar
         assert "nombre y apellido" in build_reply("campo madero 1 lote 45", nm2)   # no es un nombre
-        assert "comercial" in build_reply("C", nm2).lower()     # sin verificar: solo derivaciones
+        assert "administración" in build_reply("como pago la cuota?", nm2)  # sin verificar: derivaciones
         r = build_reply("es una verguenza, nadie responde", nm2)
         assert "ticket" not in r and "consulta" in r and "nombre y apellido" in r
 
@@ -2400,7 +2409,7 @@ def selftest():
         assert historial[na]["_chat_log"][-2]["texto"] == "(audio)"
         assert historial[na]["fallos"] == 0                      # no cuenta como intento fallido
         bienvenida = build_reply("hola", na)
-        assert "Ibarlucea" not in bienvenida and "E)" in bienvenida
+        assert bienvenida == _SALUDO_INICIAL
         # firma de Meta
         assert firma_valida(b"x", "", secreto="")                 # sin secreto: se acepta
         f = "sha256=" + hmac.new(b"s", b"{}", hashlib.sha256).hexdigest()
@@ -2417,8 +2426,8 @@ def selftest():
         nh2 = "5493410000041"
         historial.pop(nh2, None)
         build_reply("hola", nh2)
-        assert "verifico tus datos" in build_reply("E", nh2)               # menu E: primero intenta
-        assert CALENDLY_URL in build_reply("E", nh2)
+        assert "verifico tus datos" in build_reply("quiero hablar con alguien", nh2)   # primero intenta
+        assert CALENDLY_URL in build_reply("necesito una reunion con una persona", nh2)
         for frase in ("necesito un turno", "quiero agendar una cita", "que me llamen por favor"):
             assert _clasificar(frase) == "humano", frase
         assert _clasificar("pasale mi consulta al equipo") == "equipo"
