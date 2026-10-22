@@ -12,8 +12,11 @@ Uso:
 import json
 import logging
 import re
+import html as htmlmod
 import subprocess
 import sys
+import threading
+import time
 import unicodedata
 import urllib.request
 
@@ -28,12 +31,14 @@ def fetch_html(url: str = PANEL_URL) -> str:
         return r.read().decode("utf-8")
 
 
-def extract_array_literal(js_src: str, var_name: str) -> str:
-    """Aisla el literal `var_name = [...]` contando brackets, respetando strings."""
-    m = re.search(rf"\b{var_name}\s*=\s*\[", js_src)
+def extract_array_literal(js_src: str, var_name: str, abre: str = "[") -> str:
+    """Aisla el literal `var_name = [...]` (o `{...}` con abre="{") contando
+    brackets, respetando strings."""
+    cierra = {"[": "]", "{": "}"}[abre]
+    m = re.search(rf"\b{var_name}\s*=\s*" + re.escape(abre), js_src)
     if not m:
         raise ValueError(f"No se encontro '{var_name}' en el script")
-    start = m.end() - 1  # posicion del '['
+    start = m.end() - 1  # posicion del bracket de apertura
     depth = 0
     in_str = None
     i = start
@@ -47,9 +52,9 @@ def extract_array_literal(js_src: str, var_name: str) -> str:
                 in_str = None
         elif c in "\"'":
             in_str = c
-        elif c == "[":
+        elif c == abre:
             depth += 1
-        elif c == "]":
+        elif c == cierra:
             depth -= 1
             if depth == 0:
                 return js_src[start:i + 1]
@@ -57,8 +62,23 @@ def extract_array_literal(js_src: str, var_name: str) -> str:
     raise ValueError(f"No se encontro el cierre de '{var_name}'")
 
 
-def js_literal_to_json(js_array_literal: str) -> list:
-    """Usa Node (ya instalado) como parser real de JS en vez de reinventar uno en Python."""
+def js_literal_to_json(js_array_literal: str):
+    """Literal de JS (claves sin comillas, comas finales) -> datos de Python.
+    Primero con json5 (Python puro, no depende de nada instalado en el servidor);
+    si no puede, con Node como parser real de JS."""
+    try:
+        import json5
+        txt = js_array_literal.strip()
+        if txt.startswith("(") and txt.endswith(")"):
+            txt = txt[1:-1]
+        return json5.loads(txt)
+    except Exception as e:
+        logger.warning(f"json5 no pudo leer el panel ({e}); pruebo con Node")
+    return _js_literal_con_node(js_array_literal)
+
+
+def _js_literal_con_node(js_array_literal: str):
+    """Usa Node como parser real de JS."""
     proc = subprocess.run(
         ["node", "-e", "process.stdout.write(JSON.stringify(eval(require('fs').readFileSync(0,'utf8'))))"],
         input=js_array_literal,
@@ -72,13 +92,59 @@ def js_literal_to_json(js_array_literal: str) -> list:
     return json.loads(proc.stdout)
 
 
+CACHE_TTL = 5 * 60  # el panel se actualiza a mano: no hace falta bajarlo en cada mensaje
+_cache = {"t": 0.0, "html": None}
+_cache_lock = threading.Lock()
+
+
+def _html_cacheado() -> str:
+    with _cache_lock:
+        if _cache["html"] is None or time.time() - _cache["t"] > CACHE_TTL:
+            _cache["html"] = fetch_html()
+            _cache["t"] = time.time()
+        return _cache["html"]
+
+
 def get_projects(html: str | None = None) -> list:
-    html = html or fetch_html()
+    """Proyectos del panel. A cada uno le suma lo de PROJECT_META (ej. el
+    resumen de gestion) y la ultima novedad publicada, si la hay."""
+    html = html or _html_cacheado()
     script_match = re.search(r"<script>(.*)</script>", html, re.DOTALL)
     if not script_match:
         raise ValueError("No se encontro el <script> del panel")
-    literal = extract_array_literal(script_match.group(1), "PROJS")
-    return js_literal_to_json(literal)
+    js = script_match.group(1)
+    proyectos = js_literal_to_json(extract_array_literal(js, "PROJS"))
+    try:
+        meta = js_literal_to_json("(" + extract_array_literal(js, "PROJECT_META", "{") + ")")
+    except Exception:
+        meta = {}
+    novedades = get_novedades(html)
+    for p in proyectos:
+        for k, v in (meta.get(p.get("id")) or {}).items():
+            p.setdefault(k, v)
+        if p.get("nombre") in novedades:
+            p["novedad"] = novedades[p["nombre"]]
+    return proyectos
+
+
+def _texto(fragmento: str) -> str:
+    return re.sub(r"\s+", " ", htmlmod.unescape(re.sub(r"<[^>]+>", " ", fragmento))).strip()
+
+
+def get_novedades(html: str) -> dict:
+    """{nombre del proyecto: {"fecha": "22/07/2026", "texto": ...}} de la seccion
+    "Novedades" del panel."""
+    seccion = re.search(r'class="home-news"(.*?)class="home-news-grid"', html, re.DOTALL)
+    if not seccion:
+        return {}
+    f = re.search(r"(\d{2})\D(\d{2})\D(\d{4})", _texto(seccion.group(1)))
+    fecha = f"{f.group(1)}/{f.group(2)}/{f.group(3)}" if f else ""
+    out = {}
+    for nombre, cuerpo in re.findall(
+            r'class="home-news-copy"[^>]*>\s*<strong>(.*?)</strong>(.*?)</div>', html, re.DOTALL):
+        # la seccion aparece mas de una vez en la pagina (inicio e informe): vale la primera
+        out.setdefault(_texto(nombre), {"fecha": fecha, "texto": _texto(cuerpo)})
+    return out
 
 
 # ponytail: apodos a mano que usan los clientes y no coinciden con nombre/localidad
@@ -159,8 +225,22 @@ def selftest():
     ];
     OTHER = [1,2,3];
     '''
-    fake_html = f"<html><script>{fake_script}</script></html>"
+    fake_script += '''
+    PROJECT_META = {
+      X2: {gestionResumen:"Cierre de convenios {y} [cosas]", pii:["1"]},
+    };
+    '''
+    noticias = ('<div class="home-news"><div class="section-hdr home-news-head">Novedades'
+                '<span>22·07·2026</span></div><div class="home-news-grid">'
+                '<div class="home-news-card"><span class="badge">CEPE</span><div class="home-news-copy">'
+                '<strong>CEPE</strong>La EPE aprob&oacute; el proyecto.</div></div></div></div>'
+                '<div class="otra">x</div>')
+    fake_html = f"<html>{noticias}<script>{fake_script}</script></html>"
     projects = get_projects(fake_html)
+    cepe = projects[1]
+    assert cepe["gestionResumen"] == "Cierre de convenios {y} [cosas]"
+    assert cepe["novedad"] == {"fecha": "22/07/2026", "texto": "La EPE aprobó el proyecto."}
+    assert "novedad" not in projects[0]
     assert len(projects) == 5
     assert projects[0]["nombre"] == "Proyecto Test"
     assert projects[0]["urgente"] is True

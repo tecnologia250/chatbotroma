@@ -1,0 +1,11 @@
+# Controles automaticos de codigo (python verificar.py los corre).
+target-version = "py311"
+line-length = 120
+extend-exclude = ["analizar_excel.py", "arreglar_excel.py", "debug_test.py", "test_ticket_format.py"]
+
+[lint]
+# E9/F: errores de sintaxis, nombres inexistentes, imports sin usar, variables
+#       no definidas. B: errores comunes (mutables por defecto, etc.).
+# E722: "except:" pelado, que esconde errores. RUF013: Optional implicito.
+select = ["E9", "F", "B", "E722", "PLE", "RUF013"]
+ignore = ["B023"]

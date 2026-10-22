@@ -1,3 +1,5 @@
 requests
 openpyxl
 Flask
+tzdata
+json5==0.9.25

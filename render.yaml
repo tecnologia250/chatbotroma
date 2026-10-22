@@ -2,7 +2,8 @@ services:
   - type: web
     name: chatbotroma-bot
     env: python
-    buildCommand: pip install -r requirements.txt
+    # Si la verificacion falla, Render no publica y el bot sigue con la version anterior.
+    buildCommand: pip install -r requirements.txt && python verificar.py --rapido
     startCommand: python wsp_bot.py
     envVars:
       - key: PORT
@@ -17,6 +18,15 @@ services:
         sync: false
       - key: UPSTASH_REDIS_REST_TOKEN
         sync: false
+      # Demora de respuestas (demora.py): QStash despierta al bot a la hora de enviar
+      - key: QSTASH_TOKEN
+        sync: false
+      - key: BOT_URL           # URL publica del bot, ej. https://chatbotroma.onrender.com
+        sync: false
+      - key: CALENDLY_URL      # turno para reunion con una persona (ultimo recurso)
+        value: https://calendly.com/cofanopablo953/armado-agenda
+      - key: FERIADOS          # AAAA-MM-DD separadas por coma; sin atencion esos dias
+        value: 2026-12-08,2026-12-25,2027-01-01
 
   - type: web
     name: chatbotroma-dashboard
@@ -29,4 +39,8 @@ services:
       - key: UPSTASH_REDIS_REST_URL
         sync: false
       - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      - key: DASHBOARD_USER
+        sync: false
+      - key: DASHBOARD_PASSWORD
         sync: false

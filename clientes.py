@@ -34,7 +34,7 @@ PROYECTO_PANEL = {
     "TIERRA DE AUTORES - PUEBLO ESTHER": "Tierra de Autores",
     "COMUNIDAD EVOLUTIVA - ZAVALLA": "CEZA",
     "Clos del Este 1 / Ciudades del Vino": "Clos del Este",
-    "EL NARANJO - IBARLUCEA": "El Naranjo",
+    "EL NARANJO - IBARLUCEA": "El Naranjo 1",       # en el panel se llama asi
     "ORIGENES - SOLDINI": "Orígenes",
     "CAMPO MADERO 2 - IBARLUCEA": "Campo Madero 2",
     "CAMPO MADERO 2 - ROMA": "Campo Madero 2",       # (?)
@@ -176,7 +176,7 @@ def _k(v: str) -> str:
     return (v or "").strip().upper()
 
 
-def buscar(proyectos, lote: str, manzana: str = None) -> list:
+def buscar(proyectos, lote: str, manzana: str | None = None) -> list:
     lote = _k(lote)
     proyectos = set(proyectos)
     resultados = [r for r in _padron()
@@ -216,12 +216,65 @@ def buscar_por_nombre(proyectos, text: str) -> list:
     return [r for p, r in puntuados if p == top]
 
 
+# ------------------------------ DNI ------------------------------
+# El padron trae el DNI con errores de carga: a veces con el digito verificador
+# del CUIT pegado (9 digitos), a veces "0". Por eso cada titular se indexa por
+# todos los DNI posibles: la columna DNI y el que sale del CUIT (XX-DNI-X).
+_DNI_EN_TEXTO = re.compile(
+    r"(?<![\d.])(\d{2}-?\d{8}-?\d|\d{1,2}[.\s]?\d{3}[.\s]?\d{3})(?![\d.])")
+
+
+def extraer_dni(text: str):
+    """DNI que aparece en el mensaje ('28.565.515', '28565515', o un CUIT), o None."""
+    for m in _DNI_EN_TEXTO.finditer(text or ""):
+        d = re.sub(r"\D", "", m.group(1))
+        if len(d) == 11:
+            d = d[2:10]
+        d = d.lstrip("0")
+        if 6 <= len(d) <= 8:
+            return d
+    return None
+
+
+def _dnis(fila: dict) -> set:
+    d = re.sub(r"\D", "", fila.get("DNI") or "")
+    c = re.sub(r"\D", "", fila.get("Cuit") or "")
+    out = set()
+    if 7 <= len(d) <= 8:
+        out.add(d)
+    elif len(d) == 9:
+        out.add(d[:8])
+    elif len(d) == 11:
+        out.add(d[2:10])
+    # El CUIT solo si la columna DNI no sirve: en los lotes compartidos el CUIT
+    # suele ser el del otro titular (pasa en ~190 filas del padron).
+    if not {x for x in out if x.strip("0")} and len(c) == 11:
+        out.add(c[2:10])
+    return {x.lstrip("0") for x in out if x.strip("0")}
+
+
+def buscar_por_dni(dni: str) -> list:
+    """Filas del padron (todos sus lotes, en todos los barrios) de ese DNI."""
+    dni = (dni or "").lstrip("0")
+    if not dni:
+        return []
+    return [r for r in _padron() if dni in _dnis(r)]
+
+
+def enmascarar_dni(text: str) -> str:
+    """Para logs e historial: 'DNI ****5515' en vez del numero completo."""
+    return _DNI_EN_TEXTO.sub(lambda m: "DNI ****" + re.sub(r"\D", "", m.group(1))[-4:], text or "")
+
+
 def misma_persona(filas) -> bool:
     """True si todas las filas son del mismo titular (ej. una persona con dos
     lotes en el mismo barrio), aunque el DNI este vacio en alguna."""
-    dnis = {re.sub(r"\D", "", r.get("DNI") or "") for r in filas} - {""}
+    # DNI normalizado (sin digito pegado, o sacado del CUIT): todos tienen que
+    # compartir al menos uno. Las filas sin DNI no cuentan.
+    conjuntos = [_dnis(r) for r in filas if _dnis(r)]
+    mismo_dni = all(c & conjuntos[0] for c in conjuntos) if conjuntos else True
     nombres = {(_norm(r.get("Nombre", "")), _norm(r.get("Apellido", ""))) for r in filas}
-    return len(dnis) <= 1 and len(nombres) == 1
+    return mismo_dni and len(nombres) == 1
 
 
 def panel_nombre(proyecto_excel: str):
@@ -292,6 +345,16 @@ def selftest():
         assert [r["DNI"] for r in buscar_por_nombre(["P"], "juan pablo perez")] == ["2"]
         assert misma_persona([homonimos[0], dict(homonimos[0], Lote="9")])
 
+        assert extraer_dni("mi dni es 28.565.515") == "28565515"
+        assert extraer_dni("27-24146810-6") == "24146810"
+        assert extraer_dni("dni 7 123 456") == "7123456"
+        assert extraer_dni("lote 45 manzana 3") is None
+        assert extraer_dni("llamame al 3417121804") is None       # telefono, no DNI
+        assert _dnis({"DNI": "241468106", "Cuit": "27-24146810-6"}) == {"24146810"}
+        assert _dnis({"DNI": "28565515", "Cuit": "27-11222333-4"}) == {"28565515"}  # CUIT de otro
+        assert _dnis({"DNI": "0", "Cuit": "20-30111222-3"}) == {"30111222"}
+        assert _dnis({"DNI": "0", "Cuit": ""}) == set()
+        assert enmascarar_dni("soy 28.565.515 gracias") == "soy DNI ****5515 gracias"
         assert panel_nombre("CAMPO MADERO - IBARLUCEA") == "Campo Madero"
         assert panel_nombre("ECO PUEBLO") is None
     finally:

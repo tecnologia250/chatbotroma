@@ -3,11 +3,15 @@
 Dashboard Web: Historial de chats por número/proyecto (tiempo real)
 """
 import hmac
-import os
 import json
+import logging
+import os
+
 import requests
 from flask import Flask, Response, render_template_string, request
-from functools import lru_cache
+
+logger = logging.getLogger("dashboard")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-8s | %(message)s")
 
 app = Flask(__name__)
 
@@ -42,23 +46,23 @@ def obtener_chats():
     if not (UPSTASH_URL and UPSTASH_TOKEN):
         return {}
 
-    # Obtener todos los historials (keys: hist:numero)
+    # Todos los historiales (keys: hist:numero), leidos de una sola vez con MGET.
     try:
-        keys = _redis("KEYS", "hist:*")
-        if not keys:
-            return {}
-    except:
+        keys = _redis("KEYS", "hist:*") or []
+        valores = _redis("MGET", *keys) if keys else []
+    except Exception as e:
+        logger.error(f"No se pudo leer Redis: {e}")
         return {}
 
     chats = {}
-    for key in keys:
+    for key, estado_json in zip(keys, valores or [], strict=False):
         numero = key.replace("hist:", "")
         try:
-            estado_json = _redis("GET", key)
             if estado_json:
                 estado = json.loads(estado_json)
-                cliente = estado.get("cliente", {})
-                proyecto = cliente.get("Proyecto", "Sin proyecto")
+                # quien todavia no se identifico tiene "cliente": None
+                cliente = estado.get("cliente") or {}
+                proyecto = cliente.get("Proyecto") or "Sin identificar"
 
                 if proyecto not in chats:
                     chats[proyecto] = {}
@@ -71,8 +75,8 @@ def obtener_chats():
                     "fallos": estado.get("fallos", 0),
                     "baja": estado.get("baja", False),
                 }
-        except:
-            pass
+        except Exception as e:
+            logger.error(f"Historial ilegible para {numero}: {e}")
 
     return chats
 
@@ -214,6 +218,18 @@ HTML_TEMPLATE = '''<!DOCTYPE html>
         const abiertos = new Set();
         let ultimoJson = '';
 
+        // Todo lo que escribe un cliente se muestra como texto, nunca como HTML.
+        function esc(v) {
+            return String(v ?? '').replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[c]));
+        }
+
+        document.addEventListener('click', ev => {
+            const fila = ev.target.closest('.cliente');
+            if (fila) toggleChat(fila.dataset.numero, fila);
+        });
+
         function toggleChat(numero, el) {
             const box = el.nextElementSibling;
             box.classList.toggle('show');
@@ -236,29 +252,29 @@ HTML_TEMPLATE = '''<!DOCTYPE html>
             let html = '';
             for (const [proyecto, clientes] of Object.entries(chats)) {
                 html += `<div class="proyecto">
-                    <div class="proyecto-title">🏗️ ${proyecto} (${Object.keys(clientes).length} clientes)</div>
+                    <div class="proyecto-title">🏗️ ${esc(proyecto)} (${Object.keys(clientes).length} clientes)</div>
                     <div class="clientes">`;
 
                 for (const [numero, info] of Object.entries(clientes)) {
                     const badge_baja = info.baja ? '<span class="badge badge-baja">BAJA</span>' : '';
                     html += `
-                        <div class="cliente" onclick="toggleChat('${numero}', this)">
+                        <div class="cliente" data-numero="${esc(numero)}">
                             <div class="cliente-header">
-                                <span>${info.cliente}</span>
+                                <span>${esc(info.cliente)}</span>
                                 <div>
-                                    <span class="badge badge-lote">Lote ${info.lote} mz ${info.manzana}</span>
+                                    <span class="badge badge-lote">Lote ${esc(info.lote)} mz ${esc(info.manzana)}</span>
                                     ${badge_baja}
                                 </div>
                             </div>
-                            <div class="cliente-info">${numero} • ${info.mensajes.length} mensajes</div>
+                            <div class="cliente-info">${esc(numero)} • ${info.mensajes.length} mensajes</div>
                         </div>
-                        <div class="mensajes${abiertos.has(numero) ? ' show' : ''}" data-numero="${numero}">`;
+                        <div class="mensajes${abiertos.has(numero) ? ' show' : ''}" data-numero="${esc(numero)}">`;
 
                     if (info.mensajes.length > 0) {
                         for (const msg of info.mensajes) {
                             const tipo = msg.tipo === 'cliente' ? 'cliente' : 'bot';
                             const label = msg.tipo === 'cliente' ? 'Cliente:' : 'Bot:';
-                            html += `<div class="mensaje ${tipo}"><strong>${label}</strong> ${msg.texto}</div>`;
+                            html += `<div class="mensaje ${tipo}"><strong>${label}</strong> ${esc(msg.texto)}</div>`;
                         }
                     } else {
                         html += '<div style="padding: 10px; color: #999;">Sin mensajes registrados</div>';
@@ -307,5 +323,5 @@ def api_chats():
 
 
 if __name__ == '__main__':
-    port = int(os.environ.get('PORT', 5000))
+    port = int(os.environ.get('PORT', '5000'))
     app.run(host='0.0.0.0', port=port, debug=False)
