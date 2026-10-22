@@ -209,8 +209,8 @@ _NO_TEXTO_RX = re.compile(r"^\[\[(\w+)(?:\|([\w.-]*))?\]\]$")
 _NOMBRE_TIPO = {"audio": "audios", "voice": "audios", "image": "fotos", "video": "videos",
                 "sticker": "stickers", "document": "archivos", "location": "ubicaciones",
                 "contacts": "contactos"}
-_SIN_TEXTO = ("Por ahora no puedo escuchar ni ver {tipo}, solo leer mensajes de texto. "
-              "¿Me lo escribís? Así te ayudo enseguida.")
+_SIN_TEXTO = ("Por acá no me llegan bien los {tipo}. ¿Me lo escribís? Así te respondo "
+              "enseguida.")
 
 
 def _enumerar(xs: list) -> str:
@@ -1552,7 +1552,7 @@ def _sin_culpa(texto: str) -> str:
 MSG_SEP = "\n<<mensaje>>\n"
 # El texto de Ibarlucea (_DATOS_IBARLUCEA) no se usa hasta que la empresa lo apruebe.
 # Sin menu de opciones: el bot saluda, pregunta y entiende lo que la persona escribe.
-_SALUDO_INICIAL = "¡Hola! Soy el asistente de Grupo Roma. ¿Cuáles son tus inquietudes?"
+_SALUDO_INICIAL = "¡Hola! Gracias por escribir a Grupo Roma. ¿Cuáles son tus inquietudes?"
 _NO_ENTENDI_SIN_ID = ("No te entendí bien. Contame con tus palabras qué necesitás: por ejemplo, "
                       "cómo viene la obra de tu barrio, algo de la escritura o la posesión, un tema "
                       "de pagos, comprar un lote o hablar con alguien del equipo.")
@@ -1617,7 +1617,22 @@ def _sin_verificar(text_in: str, estado: dict, numero: str):
     return None if estado["fallos"] > 3 else _NO_ENTENDI_SIN_ID
 
 
+# El bot no se presenta como asistente ni como IA, pero si la persona pregunta
+# directamente si habla con una persona o con un sistema, se le dice la verdad.
+_PREGUNTA_SI_ES_BOT = re.compile(
+    r"\b(sos|eres|es|son)\s+(un|una)?\s*(bot|robot|chatbot|ia|inteligencia\s+artificial|maquina|"
+    r"contestador|programa)\b|\b(sos|eres)\s+(una\s+)?persona(\s+real)?\b|"
+    r"\bhabl(o|ando|amos)\s+con\s+(un|una)\s+(bot|robot|maquina|persona|humano)\b|"
+    r"\b(sos|eres|es)\s+(un\s+)?humano\b|"
+    r"\b(es|son)\s+(una\s+)?respuestas?\s+automatic|\bes\s+automatico\b|\bhay\s+alguien\s+(ahi|real)\b")
+_RESPUESTA_SI_ES_BOT = ("Te responde el sistema de atención automática de Grupo Roma. Si en algún "
+                        "momento preferís hablar con una persona del equipo, decime «quiero hablar "
+                        "con alguien» y lo coordinamos.")
+
+
 def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False):
+    if _PREGUNTA_SI_ES_BOT.search(_n(text_in)):
+        return _RESPUESTA_SI_ES_BOT
     if _BAJA.search(_n(text_in)):
         estado["baja"] = True
         return ("Listo, no te escribo más por acá. Si más adelante necesitás algo sobre el "
@@ -2048,7 +2063,12 @@ def selftest():
         n = "5493410000001"
         historial.pop(n, None)
         r = build_reply("hola", n)
-        assert r == "¡Hola! Soy el asistente de Grupo Roma. ¿Cuáles son tus inquietudes?"   # sin menu
+        assert r == "¡Hola! Gracias por escribir a Grupo Roma. ¿Cuáles son tus inquietudes?"   # sin menu
+        assert "asistente" not in r
+        for frase in ("sos un bot?", "estoy hablando con una persona real?", "hablo con un robot?",
+                      "es una respuesta automatica?", "sos una IA?"):
+            assert build_reply(frase, n) == _RESPUESTA_SI_ES_BOT, frase    # nunca miente
+        assert not _PREGUNTA_SI_ES_BOT.search(_n("es una verguenza")) and             not _PREGUNTA_SI_ES_BOT.search(_n("hay alguna novedad?"))
         assert build_reply("tengo una consulta", n) == _CONTAME
         r = build_reply("tengo una consulta sobre mi lote", n)
         assert "verificar" in r and "nombre y apellido" in r          # su lote: verificacion
@@ -2405,7 +2425,7 @@ def selftest():
         na = "5493410000050"
         historial.pop(na, None)
         r = build_reply("[[audio]]", na)
-        assert "audios" in r and "escribís" in r
+        assert "audios" in r and "escribís" in r and "no puedo" not in r
         assert historial[na]["_chat_log"][-2]["texto"] == "(audio)"
         assert historial[na]["fallos"] == 0                      # no cuenta como intento fallido
         bienvenida = build_reply("hola", na)
