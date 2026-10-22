@@ -1,0 +1,102 @@
+{
+  "barrio": "Campo Madero",
+  "nombre_portal": "Campo Madero 1",
+  "localidad": "Ibarlucea",
+  "datos_al": "01/10/2026",
+  "avance": {
+    "gestion": 90,
+    "obra": 90,
+    "gestion_texto": "Todas las aprobaciones de la Comuna y de la Provincia están obtenidas, incluido el Estudio de Impacto Ambiental. El paso pendiente es la aprobación del proyecto eléctrico en la EPE, que habilita la conexión definitiva. Después siguen la recepción de las obras por la Comuna, el visado final de mensura y la inscripción en Catastro para escriturar.",
+    "obra_texto": "Calzadas, red de agua, planta de agua, pluviales, alumbrado, plazas y señalización terminados. La red eléctrica interna está ejecutada; falta el tramo externo de conexión, que depende de la aprobación de la EPE."
+  },
+  "bitacora": [
+    {"fecha": "17/09/2026", "critico": true, "titulo": "Proyecto eléctrico: la EPE exige una obra que no estaba en el convenio",
+     "texto": "Grupo Roma cumplió cada paso que pidió la EPE: el 22/07/2025 aceptamos sus condiciones y pagamos en tiempo y forma el cargo de obra exigido, el 31/10/2025 presentamos el proyecto de baja y media tensión y el 06/11/2025 firmamos el convenio y obtuvimos la factibilidad definitiva. Ninguno de esos documentos incluye obras sobre la línea de alta tensión. En marzo de 2026 la EPE respondió que el proyecto no tiene observaciones, pero condicionó su aprobación a elevar los cables de la línea de alta tensión que pasa junto al barrio. No se trata de mover torres ni líneas: es una exigencia nueva, fuera de lo acordado y pagado. Respondimos formalmente en abril de 2026 y seguimos exigiendo que la EPE cumpla lo pactado y apruebe el proyecto, mientras trabajamos en paralelo en una estrategia para llegar a un acuerdo."},
+    {"fecha": "12/08/2026", "titulo": "El expediente eléctrico pasó a la EPE en Santa Fe",
+     "texto": "La EPE informó que el expediente del proyecto de baja y media tensión se trasladó a Santa Fe. No implica todavía su aprobación, pero muestra que el expediente sigue en movimiento."},
+    {"fecha": "26/06/2026", "titulo": "Avanzan tres nuevas plazas para Ibarlucea",
+     "texto": "Junto con la Comuna estamos ejecutando tres nuevas plazas para la localidad: Pellegrini y San Martín, Urquiza y Calle 2, y Manuel Curto y Los Plátanos. Los juegos y el mobiliario ya están acopiados."}
+  ],
+  "obra": [
+    {"r": "Calzadas", "p": 100, "nota": "Ejecutadas."},
+    {"r": "Pavimentación de Av. de los Incas", "p": 100, "nota": "Ejecutada, con cordón cuneta."},
+    {"r": "Red de agua", "p": 100, "nota": "Ejecutada."},
+    {"r": "Planta de agua", "p": 100, "nota": "Ejecutada. Dimensionada para abastecer también a barrios cercanos."},
+    {"r": "Obras pluviales", "p": 100, "nota": "Ejecutadas."},
+    {"r": "Alumbrado público", "p": 100, "nota": "Ejecutado."},
+    {"r": "Plazas", "p": 100, "nota": "Ejecutadas."},
+    {"r": "Forestación", "p": 100, "nota": "Ejecutada."},
+    {"r": "Señalización", "p": 100, "nota": "Ejecutada."},
+    {"r": "Red eléctrica interna", "p": 100, "nota": "Ejecutada con materiales homologados. Falta la inspección de la EPE, que se hace después de aprobar el proyecto."},
+    {"r": "Red eléctrica externa (conexión)", "p": 0, "nota": "Cables, columnas y transformadores ya acopiados. Se ejecuta cuando la EPE apruebe el proyecto e inspeccione la obra."}
+  ],
+  "aportes": [
+    "Pavimentación de Av. de los Incas: 900 m con cordón cuneta que, junto con los 900 m de Campo Madero 2, suman 1.800 m. Mejora el acceso a un club y a un establecimiento educativo de la localidad.",
+    "Planta de agua potable dimensionada para abastecer a barrios cercanos, no solo a Campo Madero.",
+    "4 plazas para la localidad: una ejecutada en María Arduzzi entre Schilla y Emilio Battilana, y tres nuevas en ejecución junto con la Comuna.",
+    "38 columnas metálicas de alumbrado público donadas para la calle Schilla.",
+    "Un tractor para el mantenimiento de la localidad y una máquina electrofusora para las redes de agua, donados a la Comuna."
+  ],
+  "tramites": [
+    {"nombre": "Uso conforme de suelo", "estado": "aprobado", "fecha": "10/09/2019"},
+    {"nombre": "Certificado Hídrico 1 (zonificación)", "estado": "aprobado", "fecha": "21/10/2020"},
+    {"nombre": "Convenio urbanístico", "estado": "aprobado", "nota": "Firmado con la Comuna de Ibarlucea."},
+    {"nombre": "Factibilidad de agua y de recolección de residuos", "estado": "aprobado", "fecha": "13/09/2021"},
+    {"nombre": "Anuencia comunal del proyecto pluvial", "estado": "aprobado", "fecha": "15/02/2022"},
+    {"nombre": "Homologación de la perforación de agua", "estado": "aprobado", "fecha": "23/06/2022"},
+    {"nombre": "Certificado Hídrico 2 (drenajes urbanos)", "estado": "aprobado", "fecha": "04/04/2023"},
+    {"nombre": "Categorización ambiental", "estado": "aprobado", "fecha": "08/06/2023"},
+    {"nombre": "Mensura visada por la Comuna", "estado": "aprobado", "fecha": "10/09/2023"},
+    {"nombre": "Estudio de Impacto Ambiental", "estado": "aprobado", "fecha": "07/04/2025", "nota": "Otorga la factibilidad ambiental del proyecto."},
+    {"nombre": "Habilitación para construir viviendas", "estado": "aprobado", "nota": "Ordenanza comunal 894/2017: permite construir, sin habitar todavía."},
+    {"nombre": "Factibilidad eléctrica definitiva y convenio con la EPE", "estado": "aprobado", "fecha": "06/11/2025"},
+    {"nombre": "Aprobación del proyecto eléctrico (EPE)", "estado": "critico", "nota": "Presentado el 31/10/2025. Sin observaciones al proyecto, pero la EPE exige elevar cables de la línea de alta tensión, una obra que no figura en la factibilidad ni en el convenio. Respondimos en abril de 2026 y seguimos sin respuesta."},
+    {"nombre": "Inspección y conexión eléctrica externa", "estado": "proxima", "nota": "La EPE inspecciona la obra interna y se ejecuta el tramo de conexión, con los materiales ya acopiados."},
+    {"nombre": "Donación y recepción de obras por la Comuna", "estado": "proxima", "nota": "La Comuna recibe las obras terminadas del barrio."},
+    {"nombre": "Visado de mensura en Medio Ambiente", "estado": "proxima"},
+    {"nombre": "Inscripción en Catastro", "estado": "proxima", "nota": "Incluye el cambio de zona y la donación de calles y espacios verdes. Es el último paso para poder escriturar."},
+    {"nombre": "Final del convenio urbanístico", "estado": "proxima"}
+  ],
+  "escritura": {
+    "pasos": [
+      {"nombre": "Aprobación comunal", "estado": "hecho"},
+      {"nombre": "Aprobación provincial", "estado": "hecho"},
+      {"nombre": "Obras internas", "estado": "hecho"},
+      {"nombre": "Posesión para construir", "estado": "hecho", "detalle": "Con el acta de posesión podés construir tu casa, sin habitarla todavía."},
+      {"nombre": "Aprobación del proyecto eléctrico", "estado": "actual", "detalle": "En revisión en la EPE de Santa Fe."},
+      {"nombre": "Inspección y conexión eléctrica", "estado": "pendiente"},
+      {"nombre": "Recepción de obras por la Comuna", "estado": "pendiente"},
+      {"nombre": "Visado de mensura e inscripción en Catastro", "estado": "pendiente"},
+      {"nombre": "Escritura", "estado": "pendiente"}
+    ],
+    "nota": "Con el acta de posesión ya podés construir tu casa, mientras se completan la conexión eléctrica y los trámites para la escritura."
+  },
+  "temas": [
+    {"titulo": "Aprobación del proyecto eléctrico en la EPE", "estado": "En curso", "impacto": "Define cuándo se conecta la energía definitiva al barrio."},
+    {"titulo": "Conexión eléctrica externa", "estado": "Planificado", "texto": "Cables, columnas y transformadores están acopiados. Apenas la EPE apruebe el proyecto e inspeccione la obra interna, se ejecuta el tramo de conexión.", "impacto": "Habilita la conexión de cada lote a la red."},
+    {"titulo": "Tres nuevas plazas para Ibarlucea", "estado": "En curso", "impacto": "Aporte del barrio a la localidad."},
+    {"titulo": "Recepción de obras y camino a la escritura", "estado": "Planificado", "texto": "Después de la conexión eléctrica, la Comuna recibe las obras, Medio Ambiente visa la mensura y se inicia la inscripción en Catastro.", "impacto": "Últimos pasos para escriturar."}
+  ],
+  "faq": [
+    {"pregunta": "¿Por qué el barrio está terminado y todavía no tiene luz?", "claves": ["luz", "electric", "energia", "no tiene luz", "sin luz"],
+     "respuesta": "Sabemos que es lo que más molesta y te pedimos disculpas. Las obras internas están terminadas, incluida la red eléctrica interna. Lo que falta es que la EPE apruebe el proyecto eléctrico, que presentamos el 31/10/2025, para ejecutar la obra externa y energizar el barrio. Para llegar a ese punto la EPE exigió tener aprobados los certificados hídricos y el Estudio de Impacto Ambiental antes de firmar el convenio; eso se completó en 2025 y en noviembre de 2025 firmamos el convenio y obtuvimos la factibilidad definitiva."},
+    {"pregunta": "¿Qué pidió la EPE y por qué no es correcto?", "claves": ["epe", "alta tension", "que pidio"],
+     "respuesta": "Grupo Roma cumplió todo lo acordado: pagó en tiempo y forma el cargo de obra exigido por la EPE, firmó el convenio y obtuvo la factibilidad definitiva, donde figuran todas las obras necesarias. En marzo de 2026 la EPE respondió que el proyecto no tiene observaciones, pero pidió elevar los cables de la línea de alta tensión que pasa junto al barrio (no se trata de mover torres ni líneas). Esa obra no figura en la factibilidad ni en el convenio, y el proyecto respeta todas las distancias de seguridad. Lo planteamos formalmente en abril de 2026 y seguimos exigiendo que la EPE cumpla lo pactado, mientras buscamos por todos los medios institucionales llegar a un acuerdo."},
+    {"pregunta": "¿Cuándo voy a tener luz?", "claves": ["cuando luz", "cuando electric", "cuando energia", "cuando conect"],
+     "respuesta": "No vamos a darte una fecha que no podamos cumplir. Cuando la EPE apruebe el proyecto, inspecciona la obra y se ejecuta el tramo de conexión, con los materiales que ya están acopiados. Apenas tengamos una fecha, te la avisamos."},
+    {"pregunta": "¿Puedo construir ahora?", "claves": ["construir", "edificar", "obra de mi casa", "empezar a construir"],
+     "respuesta": "Sí. Con el acta de posesión firmada podés construir: la Comuna habilita la construcción de viviendas, sin habitarlas todavía."},
+    {"pregunta": "¿Puedo vivir en mi casa?", "claves": ["vivir", "habitar", "mudar", "mudarme"],
+     "respuesta": "Todavía no. Para habitar hace falta la conexión eléctrica definitiva y la recepción de las obras por la Comuna. Mientras tanto, podés avanzar con la construcción."},
+    {"pregunta": "¿Qué falta para la escritura?", "claves": ["escritura", "escriturar"],
+     "respuesta": "La aprobación e inspección de la EPE, la conexión eléctrica, la recepción de las obras por la Comuna, el visado de mensura en Medio Ambiente y la inscripción en Catastro."}
+  ],
+  "demora": {
+    "texto": "Además de los plazos de los organismos, se sumaron factores externos: la pandemia (2020), con atención restringida en organismos públicos y demoras en materiales; la inflación, con el costo de construcción pasando de USD 600 a USD 1.400 por m², que la empresa absorbió sin trasladarlo al precio de los lotes; el cambio de gestión provincial (fines de 2023), con nuevos criterios técnicos y reorganización de áreas; el requisito de la EPE de tener aprobados los certificados hídricos y el Estudio de Impacto Ambiental para firmar el convenio eléctrico, que recién se completó en 2025; y la nueva exigencia de la EPE en 2026, una obra sobre la línea de alta tensión que no figura en la factibilidad ni en el convenio. Hoy todas las aprobaciones de la Comuna y de la Provincia están obtenidas: lo pendiente es que la EPE cumpla lo pactado y apruebe el proyecto eléctrico.",
+    "plazos": "La factibilidad y el convenio eléctrico llevaron 64 meses; la categorización ambiental, 19 meses (el plazo habitual es 2)."
+  },
+  "que_hacer": {
+    "texto": "Mientras tanto podés adelantar el proyecto de tu casa: 1) mandá un email a gestion@somosgruporoma.com con el asunto \"Campo Madero - Lote Nº XXX - Visado de planos\", con el acta de posesión firmada, los planos tipo presentación comunal en .dwg (con instalaciones eléctricas, pluviales y cloacales) y los datos de tu profesional, para el visado previo de Grupo Roma; 2) trabajá con un arquitecto o maestro mayor de obras matriculado, que sigue el trámite en la Comuna una vez aprobado el visado; 3) si solo vas a hacer el cerco, enviá el acta de posesión y el detalle del cerco (altura, materiales, modelo): no hace falta profesional ni trámite comunal; 4) leé los requisitos de construcción de Ibarlucea (retiros, FOS, altura máxima, ochavas, veredas y medianeras). Después del permiso, el amojonamiento del lote demora unas dos semanas."
+  },
+  "contacto": "Postventa Grupo Roma: 341 712-1804"
+}

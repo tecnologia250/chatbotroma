@@ -1,0 +1,95 @@
+{
+  "barrio": "El Naranjo 1",
+  "nombre_portal": "El Naranjo 1",
+  "localidad": "Ibarlucea",
+  "datos_al": "16/10/2026",
+  "avance": {
+    "gestion": 91,
+    "obra": 95,
+    "gestion_texto": "Uso conforme, convenio urbanístico, factibilidades, Certificado Hídrico 1, mensuras visadas por la Comuna y por Vialidad Provincial y convenio con la Cooperativa eléctrica: obtenidos. El 16/10/2026 Vialidad Provincial dio su visto bueno al Certificado Hídrico 2: con el acto administrativo se completa la categorización ambiental y, en paralelo, se avanza con la Comuna en visados y permisos para construir.",
+    "obra_texto": "Obra interna terminada: calzadas, cordones cuneta, pluviales internos, red eléctrica, pórtico de ingreso, juegos y planta provisoria de agua. Avanzan las obras pluviales externas que el barrio aporta a la Comuna y la señalización."
+  },
+  "bitacora": [
+    {"fecha": "16/10/2026", "titulo": "Vialidad Provincial dio el visto bueno al Certificado Hídrico 2",
+     "texto": "Vialidad Provincial informó que dio su visto bueno al Certificado Hídrico 2 de El Naranjo 1, emitido por la Secretaría de Recursos Hídricos de Santa Fe. Una vez completado el acto administrativo, el Certificado Hídrico 2 permite completar la información que faltaba para la categorización ambiental en el Ministerio de Ambiente y continuar con los trámites provinciales; la empresa aguarda la comunicación oficial sobre este acto. En paralelo, avanzamos con la Comuna, en conjunto y de mutuo acuerdo, buscando habilitar los visados y los permisos para construir."},
+    {"fecha": "01/10/2026", "titulo": "Certificado Hídrico 2: estudios y vuelco aprobados",
+     "texto": "La Secretaría de Recursos Hídricos aprobó los estudios hidráulicos del barrio y Vialidad Provincial aprobó el punto de vuelco pluvial. Ahora se completa un visto bueno administrativo entre ministerios, necesario porque la Ruta 34S pertenece a Vialidad, para emitir el Certificado Hídrico 2 definitivo. Con ese certificado se habilitan los pasos que siguen: la categorización ambiental y el acuerdo con la Comuna para los permisos de obra y la posesión."},
+    {"fecha": "19/08/2026", "titulo": "Recorrida de obra con Vialidad Provincial y la Comuna",
+     "texto": "Vialidad Provincial, la Comuna de Ibarlucea y nuestro equipo técnico recorrieron las obras del barrio. Se acordó que Vialidad emita la aprobación del punto de vuelco, con la condición de que las alcantarillas estén ejecutadas al momento del vuelco. La Comuna colabora con las máquinas."},
+    {"fecha": "24/07/2026", "titulo": "Mantenimiento del tablero del transformador",
+     "texto": "Se repararon el contactor y los cables del tablero del transformador y se instaló un temporizador para que la iluminación funcione 4 horas por noche, para bajar el consumo eléctrico."},
+    {"fecha": "07/2026", "titulo": "Caños para la descarga hídrica Salvat",
+     "texto": "Se descargaron en el barrio los caños para la obra de descarga hídrica Salvat, que se ejecuta junto con la Comuna. Es la salida del agua pluvial acordada entre los ministerios."}
+  ],
+  "obra": [
+    {"r": "Nivelación de terreno", "p": 100, "nota": "Ejecutada."},
+    {"r": "Calzadas", "p": 100, "nota": "Ejecutadas."},
+    {"r": "Cordones cuneta", "p": 100, "nota": "Ejecutados."},
+    {"r": "Pluviales internos", "p": 100, "nota": "Ejecutados."},
+    {"r": "Red eléctrica", "p": 100, "nota": "Ejecutada, con convenio firmado con la Cooperativa."},
+    {"r": "Planta provisoria de agua", "p": 100, "nota": "Ejecutada."},
+    {"r": "Pórtico de ingreso", "p": 100, "nota": "Ejecutado."},
+    {"r": "Juegos", "p": 100, "nota": "Colocados."},
+    {"r": "Obras pluviales externas (aporte a la Comuna)", "p": 80, "nota": "En ejecución avanzada. Incluye las alcantarillas vinculadas al punto de vuelco."},
+    {"r": "Señalización", "p": 50, "nota": "En proceso."},
+    {"r": "Iluminación del pórtico", "p": 0, "nota": "Pendiente."},
+    {"r": "Conexión externa de agua", "p": 0, "nota": "Según el convenio con la Comuna."}
+  ],
+  "tramites": [
+    {"nombre": "Autorización comunal de relleno", "estado": "aprobado", "fecha": "17/09/2020"},
+    {"nombre": "Factibilidades de agua y residuos", "estado": "aprobado", "fecha": "06/09/2021"},
+    {"nombre": "Uso conforme de suelo", "estado": "aprobado", "fecha": "30/11/2021"},
+    {"nombre": "Convenio con la Cooperativa eléctrica", "estado": "aprobado", "fecha": "28/09/2022"},
+    {"nombre": "Mensura visada por la Comuna", "estado": "aprobado", "fecha": "30/07/2024"},
+    {"nombre": "Certificado Hídrico 1 (zonificación)", "estado": "aprobado", "fecha": "14/08/2024"},
+    {"nombre": "Anuencia comunal de los puntos de descarga pluvial", "estado": "aprobado", "fecha": "30/01/2025"},
+    {"nombre": "Convenio urbanístico", "estado": "aprobado", "fecha": "12/05/2025"},
+    {"nombre": "Aprobación de Bomberos Voluntarios", "estado": "aprobado", "fecha": "10/07/2025"},
+    {"nombre": "Mensura visada por Vialidad Provincial", "estado": "aprobado", "fecha": "05/02/2026"},
+    {"nombre": "Estudios hidráulicos del Certificado Hídrico 2", "estado": "aprobado", "fecha": "17/06/2026"},
+    {"nombre": "Punto de vuelco pluvial (Vialidad Provincial)", "estado": "aprobado", "nota": "Aprobado con la condición de tener las alcantarillas ejecutadas al momento del vuelco."},
+    {"nombre": "Certificado Hídrico 2 definitivo", "estado": "en_tramite", "nota": "El 16/10/2026 Vialidad Provincial dio su visto bueno. Resta completar el acto administrativo para su emisión definitiva."},
+    {"nombre": "Categorización ambiental", "estado": "en_tramite", "nota": "Iniciada en abril de 2025. Se completa con el Certificado Hídrico 2 emitido y la mensura con la donación del espacio verde."},
+    {"nombre": "Acuerdo con la Comuna para permisos de obra y posesión", "estado": "en_tramite", "nota": "En marcha, en conjunto y de mutuo acuerdo con la Comuna: visados y habilitación para construir."},
+    {"nombre": "Bajadas domiciliarias con la Cooperativa eléctrica", "estado": "proxima"},
+    {"nombre": "Final de obra comunal", "estado": "proxima", "nota": "La Comuna recibe las obras terminadas."},
+    {"nombre": "Certificado Hídrico 3", "estado": "proxima", "nota": "Lo emite Recursos Hídricos al verificar las obras pluviales."},
+    {"nombre": "Inscripción en Catastro", "estado": "proxima", "nota": "Incluye el visado de mensura en Medio Ambiente, el cambio de zona y la donación de calles y espacios verdes. Es el último paso para escriturar."},
+    {"nombre": "Final del convenio urbanístico", "estado": "proxima"}
+  ],
+  "escritura": {
+    "pasos": [
+      {"nombre": "Aprobación comunal", "estado": "hecho"},
+      {"nombre": "Servicios", "estado": "hecho", "detalle": "Convenio con la Cooperativa eléctrica y aprobación de Bomberos."},
+      {"nombre": "Obras internas", "estado": "hecho"},
+      {"nombre": "Certificado Hídrico 2", "estado": "actual", "detalle": "Vialidad dio su visto bueno el 16/10/2026. Resta el acto administrativo para la emisión definitiva."},
+      {"nombre": "Categorización ambiental", "estado": "pendiente", "detalle": "Ya iniciada: se completa con el Certificado Hídrico 2."},
+      {"nombre": "Posesión para construir", "estado": "pendiente", "detalle": "Acuerdo con la Comuna para los permisos de obra."},
+      {"nombre": "Finales de obra y Certificado Hídrico 3", "estado": "pendiente"},
+      {"nombre": "Inscripción en Catastro", "estado": "pendiente"},
+      {"nombre": "Escritura", "estado": "pendiente"}
+    ],
+    "nota": "Con el Certificado Hídrico 2 emitido se avanza en el acuerdo con la Comuna para habilitar los permisos de obra y la posesión."
+  },
+  "temas": [
+    {"titulo": "Emisión del Certificado Hídrico 2 definitivo", "estado": "En curso", "texto": "Los estudios hidráulicos y el punto de vuelco ya están aprobados. Falta el visto bueno administrativo entre ministerios, porque la Ruta 34S pertenece a Vialidad Provincial.", "impacto": "Destraba la categorización ambiental y la posesión."},
+    {"titulo": "Permisos de obra y posesión", "estado": "En curso", "texto": "Con el visto bueno de Vialidad al Certificado Hídrico 2, avanzamos con la Comuna, en conjunto y de mutuo acuerdo, para habilitar los visados y los permisos para construir las viviendas.", "impacto": "Define cuándo se entrega la posesión para construir."},
+    {"titulo": "Categorización ambiental y espacio verde", "estado": "En curso", "texto": "El expediente ambiental está iniciado. Se completa con el Certificado Hídrico 2, la ordenanza comunal que acepta el espacio verde donado y el visado de la mensura correspondiente.", "impacto": "Paso necesario para los cierres del barrio."},
+    {"titulo": "Obras pluviales externas", "estado": "En curso", "texto": "Obra que el barrio aporta a la Comuna, al 80%. Incluye las alcantarillas vinculadas al punto de vuelco aprobado por Vialidad.", "impacto": "Condición para el vuelco pluvial."}
+  ],
+  "faq": [
+    {"pregunta": "¿Por qué se demoró tanto el barrio?", "claves": ["demor", "tard", "por que"],
+     "respuesta": "Sabemos que los plazos no se cumplieron y te pedimos disculpas. Hubo cuatro causas principales. Pandemia e inflación: el costo de construcción pasó de USD 600 a USD 1.400 por m²; la empresa absorbió ese aumento sin trasladarlo al precio de tu lote y terminó las obras básicas, pero la pandemia alargó la revisión de expedientes en las oficinas públicas. La aprobación hídrica original fue dada de baja: el terreno se compró con una factibilidad hidrológico-hidráulica aprobada, la Secretaría de Recursos Hídricos desconoció su propio documento y eso significó unos 2 años de reproceso. Paralización provincial y cambio en la forma de producir un barrio: en 2024 la Provincia frenó y revisó todos los desarrollos de la región y aplicó nuevas normas también a expedientes en curso; ahora, sin las aprobaciones provinciales, no se puede ejecutar ningún rubro. La salida del agua pluvial: la descarga aprobada previamente por Vialidad no tenía las condiciones hídricas verificadas por la Provincia y la Comuna, lo que llevó a un acuerdo interministerial que la definió hacia la descarga Salvat. Hoy los estudios hidráulicos y el punto de vuelco están aprobados."},
+    {"pregunta": "¿El barrio está aprobado?", "claves": ["aprobado", "habilitad", "seguro", "legal"],
+     "respuesta": "Sí. El Naranjo 1 tiene uso conforme, convenio urbanístico, factibilidades, Certificado Hídrico 1, mensuras visadas por la Comuna y por Vialidad, convenio eléctrico y aprobación de Bomberos. En junio de 2026 Recursos Hídricos aprobó los estudios hidráulicos del Certificado Hídrico 2."},
+    {"pregunta": "¿Qué falta para el Certificado Hídrico 2?", "claves": ["certificado hidrico 2", "hidrico"],
+     "respuesta": "Los estudios hidráulicos y el punto de vuelco ya están aprobados. Falta un visto bueno administrativo entre ministerios para emitir el certificado definitivo: es un paso formal, lo técnico ya está resuelto."},
+    {"pregunta": "¿Cuándo me entregan la posesión?", "claves": ["posesion"],
+     "respuesta": "Con el Certificado Hídrico 2 emitido avanzamos en el acuerdo con la Comuna para habilitar los permisos de obra. No vamos a darte una fecha que no podamos cumplir: apenas la tengamos, te avisamos."},
+    {"pregunta": "¿Voy a tener luz y agua?", "claves": ["luz", "agua", "electric"],
+     "respuesta": "Luz: la red eléctrica interna está terminada y el convenio con la Cooperativa está firmado; las bajadas a cada lote se gestionan en la etapa de posesión. Agua: la planta provisoria está ejecutada y la conexión externa se hace según el convenio con la Comuna."},
+    {"pregunta": "¿Qué falta para la escritura?", "claves": ["escritura", "escriturar"],
+     "respuesta": "El Certificado Hídrico 2, la categorización ambiental, los finales de obra comunales, el Certificado Hídrico 3 y la inscripción en Catastro."}
+  ],
+  "contacto": "Postventa Grupo Roma: 341 712-1804"
+}

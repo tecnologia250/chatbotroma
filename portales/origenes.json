@@ -1,0 +1,83 @@
+{
+  "barrio": "Orígenes",
+  "nombre_portal": "Orígenes",
+  "localidad": "Soldini",
+  "datos_al": "02/10/2026",
+  "avance": {
+    "gestion": 90,
+    "obra": 85,
+    "gestion_texto": "Todas las aprobaciones de la Comuna y de la Provincia están obtenidas: uso conforme, convenio urbanístico, factibilidades, Certificados Hídricos 1 y 2 y categorización ambiental. Las instancias técnicas con la Cooperativa eléctrica ya fueron superadas: el convenio está en escribanía y su firma está prevista en los próximos 10 días. Con esa firma comienza la obra eléctrica.",
+    "obra_texto": "Red de agua, red cloacal, impulsión cloacal, calzadas internas y alumbrado terminados. El proveedor de la obra eléctrica ya está contratado y los materiales están acopiados: la obra arranca con la firma del convenio con la Cooperativa."
+  },
+  "bitacora": [
+    {"fecha": "02/10/2026", "critico": true, "titulo": "Convenio eléctrico: en escribanía para su firma",
+     "texto": "Las instancias técnicas con la Cooperativa de Soldini ya fueron superadas. El convenio eléctrico está en escribanía y su firma está prevista en los próximos 10 días. Con esa firma comienza la obra eléctrica del barrio, con un plazo estimado de 4 a 6 meses. Vamos a informar la fecha de inicio apenas esté confirmada."},
+    {"fecha": "02/10/2026", "titulo": "Proveedor contratado para la obra eléctrica",
+     "texto": "Ya está contratado el proveedor que va a ejecutar la obra eléctrica de Orígenes, y los materiales están acopiados. Todo está listo para arrancar apenas se firme el convenio con la Cooperativa."},
+    {"fecha": "01/10/2026", "titulo": "Lanzamos el panel de propietarios",
+     "texto": "Desde ahora, en el panel de propietarios vas a encontrar el avance de obra y de gestión de Orígenes, los documentos de aprobación y las novedades del barrio, en un solo lugar."}
+  ],
+  "obra": [
+    {"r": "Red de agua", "p": 100, "nota": "Ejecutada."},
+    {"r": "Red cloacal", "p": 100, "nota": "Ejecutada."},
+    {"r": "Conexión y ampliación de red cloacal", "p": 100, "nota": "Obra complementaria ejecutada para la comunidad."},
+    {"r": "Calzadas internas", "p": 100, "nota": "Ejecutadas."},
+    {"r": "Alumbrado público", "p": 100, "nota": "Ejecutado."},
+    {"r": "Obras pluviales", "p": 80, "nota": "Resta la cámara de regulación y la alcantarilla. Mientras tanto funciona un canal provisorio."},
+    {"r": "Red eléctrica interna", "p": 0, "nota": "Proveedor contratado y materiales acopiados. Comienza con la firma del convenio con la Cooperativa."},
+    {"r": "Red eléctrica externa", "p": 0, "nota": "Conexión a la red y reconectador. Se ejecuta junto con la obra interna."},
+    {"r": "Asfalto de la calle principal", "p": 0, "nota": "Pendiente."},
+    {"r": "Paquete estructural de calle Islas Malvinas (150 m)", "p": 0, "nota": "Obra complementaria, no condiciona la posesión. Depende de una adenda con la Comuna."},
+    {"r": "Asfalto de calle Islas Malvinas", "p": 0, "nota": "Obra complementaria, no condiciona la posesión. Depende de una adenda con la Comuna."},
+    {"r": "Asfalto de calle Venezuela", "p": 0, "nota": "Obra complementaria, no condiciona la posesión. Depende de una adenda con la Comuna."},
+    {"r": "Señalización", "p": 0, "nota": "Pendiente. Se acuerda la tipología con la Comuna."},
+    {"r": "Plazas", "p": 0, "nota": "Pendiente."}
+  ],
+  "tramites": [
+    {"nombre": "Uso conforme de suelo", "estado": "aprobado", "fecha": "19/03/2021"},
+    {"nombre": "Convenio urbanístico", "estado": "aprobado", "fecha": "22/06/2021"},
+    {"nombre": "Factibilidades de agua, cloaca y residuos", "estado": "aprobado"},
+    {"nombre": "Factibilidad de gas", "estado": "aprobado", "nota": "Otorgada por Litoral Gas."},
+    {"nombre": "Mensura visada", "estado": "aprobado"},
+    {"nombre": "Certificados Hídricos 1 y 2", "estado": "aprobado", "fecha": "08/08/2024", "nota": "Zonificación y drenajes urbanos, aprobados en el mismo expediente."},
+    {"nombre": "Categorización ambiental", "estado": "aprobado", "fecha": "03/10/2024"},
+    {"nombre": "Convenio eléctrico con la Cooperativa", "estado": "en_tramite", "nota": "Instancias técnicas superadas. El convenio está en escribanía y su firma está prevista en los próximos 10 días. Habilita el inicio de la obra eléctrica."},
+    {"nombre": "Adenda con la Comuna por obras complementarias", "estado": "en_tramite", "nota": "Define las obras de asfalto y paquete estructural en calles Islas Malvinas y Venezuela."},
+    {"nombre": "Inspección y habilitación de la red eléctrica", "estado": "proxima", "nota": "La Cooperativa inspecciona la obra terminada y habilita las conexiones."},
+    {"nombre": "Final de obra comunal", "estado": "proxima", "nota": "La Comuna recibe las obras terminadas."},
+    {"nombre": "Certificado Hídrico 3", "estado": "proxima", "nota": "Lo emite la Secretaría de Recursos Hídricos al verificar las obras pluviales."},
+    {"nombre": "Inscripción en Catastro", "estado": "proxima", "nota": "Incluye el visado de mensura en Medio Ambiente, el cambio de zona y la donación de calles y espacios verdes. Es el último paso para poder escriturar."},
+    {"nombre": "Final del convenio urbanístico", "estado": "proxima"}
+  ],
+  "escritura": {
+    "pasos": [
+      {"nombre": "Aprobación comunal", "estado": "hecho"},
+      {"nombre": "Aprobación provincial", "estado": "hecho"},
+      {"nombre": "Obras de agua, cloaca y calzadas", "estado": "hecho"},
+      {"nombre": "Convenio eléctrico", "estado": "actual", "detalle": "Instancias técnicas superadas. Convenio en escribanía: firma prevista en los próximos 10 días."},
+      {"nombre": "Obra eléctrica y pluviales", "estado": "pendiente", "detalle": "Proveedor contratado y materiales acopiados. Plazo estimado de 4 a 6 meses desde la firma del convenio."},
+      {"nombre": "Finales de obra y Certificado Hídrico 3", "estado": "pendiente"},
+      {"nombre": "Inscripción en Catastro", "estado": "pendiente"},
+      {"nombre": "Escritura", "estado": "pendiente"}
+    ],
+    "nota": "Con el convenio eléctrico firmado, en los próximos 10 días, comienza la obra eléctrica: plazo estimado de 4 a 6 meses."
+  },
+  "temas": [
+    {"titulo": "Convenio eléctrico con la Cooperativa", "estado": "En curso", "texto": "Las instancias técnicas con la Cooperativa de Soldini ya fueron superadas. El convenio está en escribanía y su firma está prevista en los próximos 10 días. El proveedor de la obra ya está contratado y los materiales están acopiados.", "impacto": "Define cuándo empieza la obra eléctrica."},
+    {"titulo": "Obras pluviales", "estado": "Planificado", "texto": "Resta construir la cámara de regulación y la alcantarilla. Mientras tanto funciona un canal provisorio.", "impacto": "Necesario para el Certificado Hídrico 3."},
+    {"titulo": "Obras complementarias en calles vecinas", "estado": "En curso", "texto": "Asfalto y paquete estructural en calles Islas Malvinas y Venezuela, a definir en una adenda con la Comuna.", "impacto": "Mejora los accesos al barrio y a la localidad."}
+  ],
+  "faq": [
+    {"pregunta": "¿Por qué el barrio todavía no tiene luz?", "claves": ["luz", "electric", "energia"],
+     "respuesta": "Sabemos que los plazos no se cumplieron y te pedimos disculpas. Todas las aprobaciones de la Comuna y de la Provincia están obtenidas, y las redes de agua, cloaca, calzadas y alumbrado están terminadas. La obra eléctrica requiere un convenio con la Cooperativa de Soldini: las instancias técnicas ya fueron superadas y el convenio está en escribanía, con su firma prevista en los próximos 10 días."},
+    {"pregunta": "¿Cuándo empieza la obra eléctrica?", "claves": ["cuando luz", "cuando electric", "obra electrica", "cuando empieza"],
+     "respuesta": "Apenas se firme el convenio con la Cooperativa, previsto en los próximos 10 días. El proveedor ya está contratado y los materiales están acopiados. Desde la firma, el plazo estimado de la obra es de 4 a 6 meses. Cuando la fecha de inicio esté confirmada, te la avisamos."},
+    {"pregunta": "¿Por qué se demoró el barrio?", "claves": ["demor", "tard", "por que"],
+     "respuesta": "Además de la pandemia y la inflación, los Certificados Hídricos llevaron casi tres años de gestión ante la Provincia (de octubre de 2021 a agosto de 2024). Después de varias licitaciones de proveedores para ejecutar la obra eléctrica, se avanzó con la negociación del convenio eléctrico con la Cooperativa hasta llegar a la instancia definitiva de las firmas."},
+    {"pregunta": "¿El barrio está aprobado?", "claves": ["aprobado", "habilitad", "seguro", "legal"],
+     "respuesta": "Sí. Orígenes tiene aprobados el uso conforme, el convenio urbanístico, las factibilidades de servicios, los Certificados Hídricos 1 y 2 y la categorización ambiental."},
+    {"pregunta": "¿Qué falta para la escritura?", "claves": ["escritura", "escriturar", "posesion"],
+     "respuesta": "La obra eléctrica y las pluviales, los finales de obra comunales, el Certificado Hídrico 3 y la inscripción en Catastro. Antes de la escritura viene la posesión para construir, que como condición base requiere los servicios básicos y el acuerdo con la Comuna; en paralelo se gestionan administrativamente las escrituras."}
+  ],
+  "contacto": "Postventa Grupo Roma: 341 712-1804"
+}
