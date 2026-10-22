@@ -15,10 +15,10 @@ Pasos:
   5. Datos: que los JSON de los portales esten bien formados.
 """
 import os
-import py_compile
 import shutil
 import subprocess
 import sys
+import warnings
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 MODULOS = ["clientes.py", "demora.py", "panel_sync.py", "portales.py", "wsp_bot.py"]
@@ -59,10 +59,14 @@ def main() -> int:
     archivos = sorted(f for f in os.listdir(AQUI) if f.endswith(".py") and f not in SUELTOS)
     errores = []
     for f in archivos:
-        try:
-            py_compile.compile(os.path.join(AQUI, f), doraise=True)
-        except py_compile.PyCompileError as e:
-            errores.append(str(e))
+        # los avisos (por ejemplo "\w" mal escapado en un texto) cuentan como error
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            try:
+                with open(os.path.join(AQUI, f), encoding="utf-8") as fh:
+                    compile(fh.read(), f, "exec")
+            except (SyntaxError, SyntaxWarning, ValueError) as e:
+                errores.append(f"{f}: {e}")
     todo_ok &= paso(f"sintaxis ({len(archivos)} archivos)", not errores, "\n".join(errores))
 
     ruff = shutil.which("ruff")

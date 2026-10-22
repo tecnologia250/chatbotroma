@@ -55,7 +55,13 @@ MENSAJES = [
     "مرحبا", "你好", "😀 cepe 22222222", "hace 3 años que espero las cloacas", "que pasa con la tgi",
     "me conviene tomar la posesion?", "cuando empieza la obra electrica", "el barrio esta aprobado?",
     "[[audio]]", "[[image]]", "[[sticker]]", "[[algo_nuevo]]", "quiero una reunion", "necesito un turno",
+    "[[image|111]]", "[[image|222]]", "[[document|333]]", "[[image|]]", "Juan Perez", "juan", "perez",
+    "Eva Diaz", "Sol Ruiz", "mi nombre es Raul Lopez", "cuanto tarda la escritura?", "escritura en santa fe",
+    "no tengo el boleto", "para que la selfie?", "Luz Gomez", "hola soy", "D", "A",
 ]
+# Verificacion completa (nombre, DNI, boleto, selfie): asi la mitad de las charlas
+# llega a la parte en que el bot ya da informacion del lote.
+VERIFICADO = ["hola, como viene la obra?", "Juan Perez", "22222222", "[[image|b1]]", "[[image|s1]]"]
 
 WEBHOOKS = [
     b"", b"no es json", b"[]", b"{}", b"null",
@@ -82,7 +88,8 @@ def charlas(n_charlas: int) -> list:
         for i in range(n_charlas):
             num = f"{modo}-{i}"
             w.historial.pop(num, None)
-            for m in random.sample(MENSAJES, k=random.randint(3, 15)):
+            inicio = VERIFICADO if i % 2 else []
+            for m in inicio + random.sample(MENSAJES, k=random.randint(3, 15)):
                 try:
                     r = w.build_reply(m, num)
                     if r is not None and not isinstance(r, str):

@@ -6,6 +6,7 @@ import hmac
 import json
 import logging
 import os
+import re
 
 import requests
 from flask import Flask, Response, render_template_string, request
@@ -19,6 +20,9 @@ UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").rstrip("/")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
 ADMIN_USER = os.environ.get("DASHBOARD_USER", "")
 ADMIN_PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "")
+# Para ver las fotos de la verificacion (boleto y selfie) el dashboard las pide a
+# WhatsApp con el mismo token del bot. WhatsApp las guarda unos 30 dias.
+WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 
 
 @app.before_request
@@ -79,6 +83,17 @@ def obtener_chats():
             logger.error(f"Historial ilegible para {numero}: {e}")
 
     return chats
+
+
+def obtener_verificaciones() -> list:
+    """Ultimas verificaciones de identidad (las mas nuevas primero)."""
+    if not (UPSTASH_URL and UPSTASH_TOKEN):
+        return []
+    try:
+        return list(reversed(_redis("LRANGE", "verificaciones", "-100", "-1") or []))
+    except Exception as e:
+        logger.error(f"No se pudieron leer las verificaciones: {e}")
+        return []
 
 
 HTML_TEMPLATE = '''<!DOCTYPE html>
@@ -195,6 +210,12 @@ HTML_TEMPLATE = '''<!DOCTYPE html>
             color: #999;
         }
         #contenedor { min-height: 400px; }
+        .verif { background: white; border-radius: 5px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+                 padding: 15px; margin-top: 20px; font-size: 12px; }
+        .verif h2 { font-size: 16px; margin-bottom: 10px; }
+        .verif div { padding: 6px 0; border-bottom: 1px solid #eee; word-break: break-word; }
+        .verif .no { color: #c62828; font-weight: bold; }
+        .verif a { color: #667eea; margin-left: 6px; }
     </style>
 </head>
 <body>
@@ -205,6 +226,7 @@ HTML_TEMPLATE = '''<!DOCTYPE html>
     </header>
 
     <div class="container">
+        <div class="verif" id="verificaciones"><h2>🪪 Verificaciones de identidad</h2><p>Cargando...</p></div>
         <div id="contenedor">
             <div class="empty">
                 <p>Cargando...</p>
@@ -302,7 +324,23 @@ HTML_TEMPLATE = '''<!DOCTYPE html>
                 .catch(e => console.error('Error:', e));
         }
 
+        function cargarVerificaciones() {
+            fetch('/api/verificaciones').then(r => r.json()).then(lista => {
+                let html = '<h2>🪪 Verificaciones de identidad</h2>';
+                if (!lista.length) html += '<p>Todavía no hay verificaciones.</p>';
+                for (const linea of lista) {
+                    let t = esc(linea).replace('nombre NO coincide', '<span class="no">nombre NO coincide</span>');
+                    t = t.replace(/(boleto|selfie): ([\\w.-]+)/g,
+                        (m, que, id) => id === 'sin-id' ? m : `${que}: <a href="/foto/${id}" target="_blank">ver foto</a>`);
+                    html += `<div>${t}</div>`;
+                }
+                document.getElementById('verificaciones').innerHTML = html;
+            }).catch(e => console.error('Error:', e));
+        }
+
         // Cargar al inicio
+        cargarVerificaciones();
+        setInterval(cargarVerificaciones, 30000);
         cargarChats();
 
         // Actualizar cada 5 segundos
@@ -320,6 +358,32 @@ def index():
 def api_chats():
     """Retorna JSON de todos los chats"""
     return obtener_chats()
+
+
+@app.route('/api/verificaciones')
+def api_verificaciones():
+    return obtener_verificaciones()
+
+
+@app.route('/foto/<media_id>')
+def foto(media_id):
+    """Foto del boleto o selfie, pedida a WhatsApp en el momento (no se guarda)."""
+    if not re.fullmatch(r"[\w.-]{1,80}", media_id):
+        return Response("Id inválido", 400)
+    if not WHATSAPP_TOKEN:
+        return Response("Para ver las fotos, cargá WHATSAPP_TOKEN en el servicio del dashboard.", 503)
+    auth = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
+    try:
+        info = requests.get(f"https://graph.facebook.com/v20.0/{media_id}", headers=auth, timeout=10)
+        if info.status_code != 200:
+            return Response("WhatsApp ya no tiene esta foto (las guarda unos 30 días).", 404)
+        archivo = requests.get(info.json()["url"], headers=auth, timeout=20)
+        archivo.raise_for_status()
+    except Exception as e:
+        logger.error(f"No se pudo traer la foto {media_id}: {e}")
+        return Response("No se pudo traer la foto. Probá de nuevo en un rato.", 502)
+    tipo = archivo.headers.get("Content-Type", "application/octet-stream")
+    return Response(archivo.content, 200, {"Content-Type": tipo, "Cache-Control": "private, no-store"})
 
 
 if __name__ == '__main__':

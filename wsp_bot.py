@@ -161,16 +161,12 @@ PREGUNTA_NOMBRE = [
     "Bien. Me falta tu nombre y apellido, tal como figuran en el boleto.",
     "Dale. Decime tu nombre y apellido para que te pueda ubicar.",
 ]
-PREGUNTA_DNI = [
-    "Para darte la información de tu lote, primero necesito el DNI del titular, tal como figura en el boleto.",
-    "Antes de seguir, pasame el DNI del titular del lote (sin puntos está bien).",
-]
-PREGUNTA_DNI_OTRA_VEZ = ("Para avanzar necesito el DNI del titular del lote. Pasámelo y te cuento "
-                         "cómo viene todo.")
+PREGUNTA_DNI_OTRA_VEZ = ("Para avanzar necesito el DNI del titular del lote. Pasámelo y seguimos "
+                         "con la verificación.")
 DNI_NO_ENCONTRADO = ("No encuentro ese DNI entre los titulares. Revisalo y mandámelo de nuevo: "
                      "tiene que ser el del titular que figura en el boleto.")
-DNI_NO_ENCONTRADO_2 = ("Sigo sin encontrar ese DNI. Probemos de otra forma: pasame el nombre y "
-                       "apellido del titular, y el barrio, tal como figuran en el boleto.")
+DNI_NO_ENCONTRADO_2 = ("Sigo sin encontrar ese DNI. Probemos de otra forma: decime en qué barrio "
+                       "está tu lote.")
 PREGUNTA_NOMBRE_COMPLETO = ("En ese barrio hay más de una persona con ese nombre. Pasame tu "
                             "nombre completo, con segundo nombre o segundo apellido.")
 NO_ENCONTRADO = ("No te encuentro como titular en {proyecto}. Pasame tu nombre y apellido "
@@ -198,14 +194,18 @@ def parse_incoming(body: dict):
             return None  # un emoji sobre un mensaje: no se contesta
         texto = (message.get("text") or {}).get("body", "")
         if tipo != "text" and not texto:
-            texto = f"[[{tipo}]]"  # audio, foto, sticker, ubicacion...: ver _SIN_TEXTO
+            # audio, foto, sticker, ubicacion...: ver _SIN_TEXTO. Las fotos y archivos
+            # llevan su id de WhatsApp (para la verificacion: boleto y selfie).
+            media = message.get(tipo)
+            mid = re.sub(r"[^\w.-]", "", str(media.get("id") or "")) if isinstance(media, dict) else ""
+            texto = f"[[{tipo}|{mid}]]" if mid else f"[[{tipo}]]"
         return str(message["from"]), str(texto or ""), str(message.get("id") or "")
     except (KeyError, IndexError, TypeError, AttributeError):
         return None  # no es un mensaje (estado de entrega, JSON raro, etc.)
 
 
 # Mensajes que no son texto (parse_incoming los marca como "[[audio]]", etc.).
-_NO_TEXTO_RX = re.compile(r"^\[\[(\w+)\]\]$")
+_NO_TEXTO_RX = re.compile(r"^\[\[(\w+)(?:\|([\w.-]*))?\]\]$")
 _NOMBRE_TIPO = {"audio": "audios", "voice": "audios", "image": "fotos", "video": "videos",
                 "sticker": "stickers", "document": "archivos", "location": "ubicaciones",
                 "contacts": "contactos"}
@@ -342,7 +342,8 @@ def _reply_portal(p: dict) -> str:
         partes.append(a["obra_texto"])
     et = portales.etapa_actual(po)
     if et:
-        det = f" ({_minuscula(et['detalle']).rstrip('.')})" if et.get("detalle") else ""
+        det = _sin_plazos(et.get("detalle", ""))
+        det = f" ({_minuscula(det).rstrip('.')})" if det else ""
         partes.append(f"Hoy estamos en la etapa de {_minuscula(et['nombre'])}{det}.")
     nv = portales.ultima_novedad(po)
     if nv:
@@ -623,7 +624,9 @@ def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
 # Router por palabras clave. No "entiende", matchea; cubre el grueso de lo que
 # le llega a un bot de postventa de una desarrolladora. Orden = prioridad.
 _TEMAS = [
-    ("reclamo", re.compile(
+    # Quejas: se derivan al equipo como "inquietud". El bot nunca dice que la
+    # empresa hizo algo mal (ver _sin_culpa).
+    ("inquietud", re.compile(
         r"verguenza|cansad[oa]|hart[oa]|podrid[oa]|reclam|abogad|denunci|estafa|"
         r"tomada?\s+de\s+pelo|tomadura|falta\s+de\s+respeto|defensa\s+del\s+consumidor|"
         r"carta\s+documento|un\s+desastre|siempre\s+lo\s+mismo|una\s+falta\s+de|"
@@ -726,10 +729,9 @@ _SIN_FECHA = [
     "No te doy una fecha exacta porque no la tengo. El estado de hoy es el siguiente: {resumen}. Cuando el equipo defina la entrega, te avisan por acá.",
     "Te soy sincero: no confirmo fechas desde el chat. Hoy está así: {resumen}. El equipo te confirma la fecha cuando esté cerrada.",
 ]
-_RECLAMO = [
-    "Te entiendo, y lamento la demora. Le paso tu mensaje al equipo ahora mismo. Tu número de ticket es {ticket}.",
-    "Entiendo tu reclamo y tenés razón. Ya lo derivo al equipo. Tu número de ticket es {ticket}.",
-    "Lamento que estés pasando por esto. Le paso tu mensaje al equipo. Tu número de ticket es {ticket}.",
+_INQUIETUD = [
+    "Entiendo. Le paso tu mensaje al equipo para que lo revise y te responda. Tu número de ticket es {ticket}.",
+    "Gracias por contármelo. Ya le paso tu inquietud al equipo para que te responda. Tu número de ticket es {ticket}.",
 ]
 _EQUIPO = [
     "Dale, le paso tu consulta al equipo para que te responda una persona. Tu número de ticket es {ticket}.",
@@ -740,13 +742,14 @@ _EQUIPO = [
 # resolverlo por el chat; si el cliente insiste, recien ahi le pasa el turno.
 # El bot nunca ofrece una reunion por su cuenta.
 CALENDLY_URL = os.environ.get("CALENDLY_URL", "https://calendly.com/cofanopablo953/armado-agenda")
-_HUMANO_PRIMERO = ("Te ayudo yo por acá, así no tenés que esperar. Contame qué necesitás saber: el "
+_HUMANO_PRIMERO = ("Te ayudo yo por acá, así no tenés que esperar. Contame cuáles son tus inquietudes: el "
                    "avance de la obra, la luz o el agua, la posesión, la escritura o los trámites. Si "
                    "después igual necesitás hablarlo en persona, decime «quiero una reunión» y te paso "
                    "para sacar turno.")
-_HUMANO_PRIMERO_SIN_ID = ("Contame qué necesitás y vemos si te lo resuelvo yo por acá. Si es sobre tu lote, "
-                          "pasame el DNI del titular y te cuento cómo viene todo. Si igual necesitás "
-                          "hablarlo en persona, decime «quiero una reunión» y te paso para sacar turno.")
+_HUMANO_PRIMERO_SIN_ID = ("Contame cuáles son tus inquietudes y vemos si te lo resuelvo yo por acá. Si es "
+                          "sobre tu lote, primero verifico tus datos: pasame tu nombre y apellido y "
+                          "seguimos. Si igual necesitás hablarlo en persona, decime «quiero una reunión» "
+                          "y te paso para sacar turno.")
 _TURNO = ("Dale. Podés sacar turno para una reunión presencial con el equipo de Grupo Roma acá: {link}\n\n"
           "Elegí el día y el horario que mejor te queden. Tu número de consulta es {ticket}, por si "
           "lo necesitás.")
@@ -783,8 +786,8 @@ _MOTIVO = [
     "Eso te lo tiene que explicar el equipo, que sabe el detalle. Ya les paso tu consulta. Tu número de ticket es {ticket}.",
 ]
 _NO_ENTENDI = [
-    "No te entendí bien. Puedo contarte cómo viene la obra, el estado de algo puntual (agua, luz, calles, plazas…) o pasarle tu consulta al equipo. ¿Qué necesitás?",
-    "Perdón, no me quedó claro. ¿Querés saber cómo viene la obra, cómo está algo puntual como el agua o la luz, o que le pase tu consulta al equipo?",
+    "No te entendí bien. ¿Cuáles son tus inquietudes? Puedo contarte cómo viene la obra, el estado de algo puntual (agua, luz, calles, plazas…) o pasarle tu consulta al equipo.",
+    "No me quedó claro. ¿Cuáles son tus inquietudes? Puedo contarte cómo viene la obra, cómo está algo puntual como el agua o la luz, o pasarle tu consulta al equipo.",
 ]
 _GRACIAS = [
     "¡De nada! Cualquier cosa, me escribís.",
@@ -1015,6 +1018,8 @@ def _respuesta_portal(portal: dict, text_in: str, tema):
     faq = portales.buscar_faq(portal, text_in)
     if faq:
         resp = faq["respuesta"]
+        if "escritur" in _n(faq["pregunta"]):
+            resp = _sin_plazos(resp)
         if "constru" in _n(faq["pregunta"]) and portal.get("que_hacer"):
             resp += "\n\n" + portal["que_hacer"]["texto"]
     elif tema == "motivo" or re.search(r"demor|tard", t):
@@ -1025,6 +1030,8 @@ def _respuesta_portal(portal: dict, text_in: str, tema):
     else:
         return None
     if tema == "motivo" or re.search(r"por\s*que|demor|frena", t):
+        if re.search(r"demor|tard|por\s*que", t):
+            resp += " " + _DILIGENCIA
         resp += ("\n\nSi querés que alguien del equipo te lo amplíe, decime «pasale mi "
                  "consulta al equipo».")
     return resp
@@ -1073,7 +1080,7 @@ def _registrar(numero: str, cliente: dict, categoria: str, texto: str) -> str:
 
 
 _DERIVA = {
-    "reclamo": _RECLAMO, "equipo": _EQUIPO, "pagos": _PAGOS,
+    "inquietud": _INQUIETUD, "equipo": _EQUIPO, "pagos": _PAGOS,
     "escritura": _ESCRITURA, "comercial": _COMERCIAL, "visita": _VISITA, "garantia": _GARANTIA,
     "motivo": _MOTIVO,
 }
@@ -1107,7 +1114,7 @@ def _entendible(text_in: str) -> bool:
                 or _PIDE_DETALLE.search(text_in))
 
 
-def _ubicar(filas: list, estado: dict, saludo: str | None = None) -> str:
+def _ubicar(filas: list, estado: dict, saludo=None, avance: bool = True) -> str:
     """Deja identificado al titular de esas filas (todos sus lotes). Si tiene
     lotes en varios barrios, arranca por el de mas lotes y le avisa del resto."""
     por_barrio = {}
@@ -1120,78 +1127,15 @@ def _ubicar(filas: list, estado: dict, saludo: str | None = None) -> str:
     mis = [_recortar(r) for r in filas]
     previos = [x for x in estado.get("mis_lotes", []) if x not in mis]
     estado["mis_lotes"] = previos + mis
-    texto = (saludo or _saludo(cliente)) + "\n\n" + _avance_para(cliente, estado, forzar=True)
+    texto = saludo(cliente) if callable(saludo) else (saludo or _saludo(cliente))
+    if avance:
+        texto += "\n\n" + _avance_para(cliente, estado, forzar=True)
     otros = [_proyecto_lindo(b) for b in barrios[1:]]
     if otros:
         texto += (f"\n\nTambién veo {'un lote tuyo' if len(otros) == 1 else 'lotes tuyos'} en "
                   f"{_enumerar(otros)}. Si querés saber de {'ese' if len(otros) == 1 else 'alguno'}, "
                   f"nombrame el barrio.")
     return texto
-
-
-def _identificar_dni(dni: str, estado: dict) -> str:
-    """Respuesta a un DNI de alguien todavia no identificado."""
-    filas = clientes.buscar_por_dni(dni)
-    if not filas:
-        estado["dni_fallos"] = estado.get("dni_fallos", 0) + 1
-        if estado["dni_fallos"] >= 2:
-            # Puede ser un error de carga del padron: pasamos a nombre + barrio.
-            estado["ident_iniciada"] = True
-            return DNI_NO_ENCONTRADO_2
-        return DNI_NO_ENCONTRADO
-    if not clientes.misma_persona(filas):
-        # Mismo DNI con nombres distintos (error de carga): que diga quien es.
-        estado["ident_iniciada"] = True
-        estado["ident"]["proyectos"] = sorted({r.get("Proyecto") for r in filas})
-        estado["ident"]["pedi_nombre"] = True
-        return "Pasame también el nombre y apellido del titular, tal como figuran en el boleto."
-    estado["fallos"] = 0
-    return _ubicar(filas, estado)
-
-
-def _sin_identificar_dni(text_in: str, estado: dict, numero: str):
-    """Quien no se identifico todavia. El DNI va antes que todo; lo unico que se
-    atiende sin DNI son las derivaciones del menu (legales, comercial, pagos,
-    hablar con una persona), que no dan informacion del lote."""
-    dni = clientes.extraer_dni(text_in)
-    if dni:
-        return _identificar_dni(dni, estado)
-
-    tema = _clasificar(text_in)
-    if estado.get("pide_dni"):
-        letra = text_in.strip().upper()
-        if letra in _OPCION_A_TEMA:
-            tema = _OPCION_A_TEMA[letra]
-        if tema == "humano":
-            return _pedido_humano(numero, estado, {}, text_in, sin_id=True)
-        if tema in _DERIVA_SIN_ID:
-            ticket_id = _registrar(numero, {}, tema, text_in)
-            return _DERIVA_SIN_ID[tema].format(ticket=ticket_id)
-        if tema == "reclamo" and not estado.get("reclamo_sin_id"):
-            estado["reclamo_sin_id"] = True
-            _registrar(numero, {}, "reclamo", text_in)
-            return ("Te entiendo, y lamento la situación. Para derivarlo bien necesito ubicarte: "
-                    "pasame el DNI del titular del lote.")
-        return _preguntar(estado, PREGUNTA_DNI_OTRA_VEZ, False)[1]
-
-    # Primer contacto. Si ya viene a consultar por su lote (nombra el barrio, pide
-    # avance o reclama), se le pide el DNI directo, sin menu.
-    pide_lote = (clientes.match_proyectos(text_in) or _PIDE_AVANCE.search(_n(text_in))
-                 or _grupos_rubro(text_in) or tema in ("fecha", "que_falta", "gestion"))
-    if tema == "reclamo":
-        estado["pide_dni"] = True
-        estado["reclamo_sin_id"] = True
-        _registrar(numero, {}, "reclamo", text_in)
-        return ("Te entiendo, y lamento la situación. Para derivarlo bien necesito ubicarte: "
-                "pasame el DNI del titular del lote.")
-    if pide_lote:
-        estado["pide_dni"] = True
-        return random.choice(PREGUNTA_DNI)
-    resp = _sin_identificar(text_in, estado, numero)
-    if resp is _PASAR:  # eligio A (postventa)
-        estado["pide_dni"] = True
-        return random.choice(PREGUNTA_DNI)
-    return resp
 
 
 def _cambio_de_lote(text_in: str, estado: dict):
@@ -1213,6 +1157,13 @@ def _cambio_de_lote(text_in: str, estado: dict):
             estado["cambio"] = None
             return (f"No encuentro ese DNI entre los titulares. Seguimos con lo de "
                     f"{_barrio(cliente)}; si querés, revisalo y mandámelo de nuevo.")
+        mios = estado.get("mis_lotes", [])
+        if not all(_recortar(r) in mios for r in filas):
+            # Lote de otro titular: ademas del DNI, la foto del boleto de ese lote.
+            estado["cambio"] = None
+            estado["verif"] = {"paso": "boleto", "extra": True, "filas": [_recortar(r) for r in filas],
+                               "nombre": estado.get("nombre_dado", ""), "coincide": False}
+            return PIDE_BOLETO_OTRO
         nuevo = _cliente_de([r for r in filas if r.get("Proyecto") == filas[0].get("Proyecto")])
         nom = _nombre(nuevo)
         return _ubicar(filas, estado, saludo=(f"¡Listo, {nom}!" if nom else "¡Listo!")
@@ -1246,14 +1197,359 @@ def _cambio_de_lote(text_in: str, estado: dict):
     return None
 
 
+# ------------------- verificacion de identidad -------------------
+# Antes de dar cualquier dato del lote se verifica a la persona, en este orden:
+# nombre y apellido, DNI del titular, foto del boleto y una selfie. Las fotos no
+# se validan (no hay reconocimiento facial ni lectura del boleto): quedan
+# registradas en Redis ("verificaciones") con el id de WhatsApp de cada imagen,
+# para que el equipo las revise si hace falta. Lo unico que se exige es que lleguen.
+VERIFICADO_TTL = 180 * 24 * 3600   # el numero queda verificado 6 meses
+
+PIDE_NOMBRE_INTRO = ("Para darte información de tu lote, primero tengo que verificar que seas el "
+                     "titular. Son cuatro pasos cortos: tu nombre, tu DNI, una foto del boleto y "
+                     "una selfie.\n\nEmpecemos: ¿cuál es tu nombre y apellido?")
+PIDE_NOMBRE_DE_NUEVO = "Pasame tu nombre y apellido, así seguimos con la verificación."
+PIDE_APELLIDO = "Me falta el apellido. Pasame tu nombre y apellido completos."
+PIDE_DNI_VERIF = "Gracias, {nom}. Ahora pasame el DNI del titular del lote (sin puntos está bien)."
+PIDE_BOLETO = ("Perfecto. Ahora mandame una foto del boleto de compraventa (alcanza con la "
+               "primera hoja).")
+PIDE_BOLETO_DE_NUEVO = ("Para seguir necesito la foto del boleto de compraventa. Mandámela por acá "
+                        "cuando la tengas a mano.")
+PIDE_SELFIE = ("¡Gracias! Último paso: mandame una selfie (una foto de tu cara) para completar "
+               "la verificación.")
+PIDE_SELFIE_DE_NUEVO = ("Me falta la selfie para terminar: sacate una foto de la cara y mandámela "
+                        "por acá.")
+SELFIE_COMO_FOTO = "Mandame la selfie como foto, no como archivo, así termino la verificación."
+PIDE_BOLETO_OTRO = ("Para consultar por el lote de otro titular, mandame una foto del boleto de "
+                    "ese lote.")
+PIDE_NOMBRE_COMPLETO_DNI = ("Ese DNI figura con más de un titular. Pasame tu nombre completo, tal "
+                            "como figura en el boleto.")
+PIDE_BARRIO = "No reconocí el barrio. Decime el nombre del barrio donde está tu lote."
+VERIFICADO = "¡Listo, {nom}! Ya verifiqué tus datos y te ubiqué en {barrio}."
+INQUIETUDES = ("¿Cuáles son tus inquietudes? Puedo contarte cómo viene la obra, el estado de algo "
+               "puntual (la luz, el agua, las calles), la gestión y los trámites o la escritura, o "
+               "pasarle tu consulta al equipo.")
+_INQUIETUD_SIN_ID = ("Entiendo. Ya le paso tu mensaje al equipo para que lo revise. Tu número de "
+                     "consulta es {ticket}.")
+_INQUIETUD_VERIFICAR = ("Para que te puedan responder sobre tu lote, primero tengo que verificar "
+                        "que seas el titular: ¿cuál es tu nombre y apellido?")
+
+_SALUDO_RX = re.compile(r"^\W*(hola|buenas(\s+(tardes|noches))?|buen\s+d[ií]a|buenos\s+d[ií]as)\b\W*", re.I)
+_PRESENTA_RX = re.compile(r"^\W*(soy|me\s+llamo|mi\s+nombre\s+es|mi\s+nombre)\b\W*", re.I)
+
+
+_NO_ES_NOMBRE = {"none", "null", "hola", "si", "no", "dale", "ok", "okey", "gracias", "bueno", "buenas",
+                 "lote", "barrio", "dni", "boleto", "selfie", "foto", "quiero", "tengo", "que", "como"}
+
+
+def _nombre_dado(text_in: str):
+    """'Juan Perez' de 'hola, soy juan perez'. None si el mensaje no parece un nombre."""
+    if "?" in text_in or re.search(r"\d", text_in) or len(text_in) > 80:
+        return None
+    if clientes.match_proyectos(text_in) or _PIDE_AVANCE.search(_n(text_in)) or _PIDE_DETALLE.search(text_in):
+        return None   # es un barrio o un pedido, no un nombre
+    t = _PRESENTA_RX.sub("", _SALUDO_RX.sub("", text_in.strip()))
+    palabras = re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ'’]+", t)
+    if not palabras or len(palabras) > 6 or any(len(p) == 1 for p in palabras):
+        return None
+    if any(_n(p) in _NO_ES_NOMBRE for p in palabras):
+        return None
+    return " ".join(p.capitalize() for p in palabras)
+
+
+def _palabras(s: str) -> set:
+    return {w for w in _n(s).split() if len(w) > 2}
+
+
+def _coincide(nombre: str, fila: dict) -> bool:
+    """El nombre que dio la persona tiene el apellido del titular."""
+    return bool(_palabras(nombre) & _palabras(fila.get("Apellido", "")))
+
+
+def _coincide_completo(nombre: str, fila: dict) -> bool:
+    """Nombre Y apellido del titular en lo que escribio."""
+    return _coincide(nombre, fila) and bool(_palabras(nombre) & _palabras(fila.get("Nombre", "")))
+
+
+def _una_persona(filas: list) -> bool:
+    return len({(_n(r.get("Nombre", "")), _n(r.get("Apellido", ""))) for r in filas}) == 1
+
+
+def _iniciar_verificacion(estado: dict, pendiente=None) -> dict:
+    estado["verif"] = {"paso": "nombre", "nombre": "", "pendiente": pendiente}
+    return estado["verif"]
+
+
+def _siguiente_paso(estado: dict) -> str:
+    """Lo proximo que hay que pedir. Si ya esta todo, cierra la verificacion."""
+    v = estado["verif"]
+    if not v.get("nombre"):
+        v["paso"] = "nombre"
+        if not v.get("intro"):
+            v["intro"] = True
+            return PIDE_NOMBRE_INTRO
+        return PIDE_NOMBRE_DE_NUEVO
+    if not v.get("filas"):
+        cand = v.get("candidatas")
+        if not cand:
+            v["paso"] = "dni"
+            return PIDE_DNI_VERIF.format(nom=v["nombre"].split()[0])
+        if not _una_persona(cand):
+            m = [r for r in cand if _coincide_completo(v["nombre"], r)]
+            if not (m and _una_persona(m)):
+                v["paso"] = "nombre_completo"
+                return PIDE_NOMBRE_COMPLETO_DNI
+            cand = m
+        v["filas"] = cand
+        v["coincide"] = any(_coincide(v["nombre"], r) for r in cand)
+    if not v.get("boleto"):
+        v["paso"] = "boleto"
+        return PIDE_BOLETO
+    v["paso"] = "selfie"
+    return PIDE_SELFIE
+
+
+def _paso_dni(dni: str, estado: dict) -> str:
+    v = estado["verif"]
+    filas = clientes.buscar_por_dni(dni)
+    if not filas:
+        v["dni_fallos"] = v.get("dni_fallos", 0) + 1
+        if v["dni_fallos"] >= 2 and v.get("nombre"):
+            # Puede ser un error de carga del padron: probamos con nombre + barrio.
+            v["paso"] = "barrio"
+            estado["ident"] = {"proyectos": [], "texto": v["nombre"], "pedi_nombre": True}
+            return DNI_NO_ENCONTRADO_2
+        return DNI_NO_ENCONTRADO
+    recortadas = [_recortar(r) for r in filas]   # el DNI no se guarda
+    if clientes.misma_persona(filas):
+        v["filas"] = recortadas
+        v["coincide"] = any(_coincide(v.get("nombre", ""), r) for r in recortadas)
+    else:
+        v["candidatas"] = recortadas
+    estado["fallos"] = 0
+    return _siguiente_paso(estado)
+
+
+def _paso_texto(text_in: str, estado: dict) -> str | None:
+    """Un mensaje de texto en medio de la verificacion."""
+    v = estado["verif"]
+    paso = v.get("paso")
+    dni = clientes.extraer_dni(text_in)
+    if dni and not v.get("filas") and paso in ("nombre", "dni", "barrio", "nombre_completo"):
+        return _paso_dni(dni, estado)
+    es_nombre = paso in ("nombre", "nombre_completo") and _nombre_dado(text_in) and not _clasificar(text_in)
+    if not (v.get("pendiente") or es_nombre) and _entendible(text_in) and _clasificar(text_in) != "gracias":
+        v["pendiente"] = text_in   # se contesta apenas termine la verificacion
+
+    def otra_vez(texto):
+        return _preguntar(estado, texto, False)[1]
+
+    if paso == "nombre":
+        nombre = None if _clasificar(text_in) else _nombre_dado(text_in)
+        if not nombre:
+            return otra_vez(PIDE_NOMBRE_DE_NUEVO)
+        if len(nombre.split()) == 1:
+            if not v.get("parcial"):
+                v["parcial"] = nombre
+                return PIDE_APELLIDO
+            nombre = v.pop("parcial") + " " + nombre
+        v["nombre"] = nombre
+        estado["fallos"] = 0
+        return _siguiente_paso(estado)
+    if paso == "nombre_completo":
+        m = [r for r in v.get("candidatas", []) if _coincide_completo(text_in, r)]
+        if not (m and _una_persona(m)):
+            return otra_vez(PIDE_NOMBRE_COMPLETO_DNI)
+        v["filas"], v["coincide"] = m, True
+        return _siguiente_paso(estado)
+    if paso == "dni":
+        return otra_vez(PREGUNTA_DNI_OTRA_VEZ)
+    if paso == "barrio":
+        if not (clientes.match_proyectos(text_in) or estado["ident"].get("proyectos")):
+            return otra_vez(PIDE_BARRIO)
+        cliente, pregunta = _identificar(text_in, estado)
+        if cliente is None:
+            return pregunta
+        v["filas"], v["coincide"] = [cliente], True
+        return _siguiente_paso(estado)
+    if paso == "boleto":
+        return otra_vez(PIDE_BOLETO_DE_NUEVO if not v.get("extra") else PIDE_BOLETO_OTRO)
+    return otra_vez(PIDE_SELFIE_DE_NUEVO)
+
+
+def _registrar_verificacion(numero: str, v: dict):
+    """Deja constancia para el equipo: quien dijo ser, que titular encontro el bot
+    y los ids de WhatsApp de las fotos (el bot no las mira)."""
+    f = (v.get("filas") or [{}])[0]
+    titular = f"{f.get('Apellido', '')} {f.get('Nombre', '')}".strip()
+    linea = (f"[{time.strftime('%d/%m/%Y %H:%M')}] {numero} | dijo ser: {v.get('nombre') or '-'} | "
+             f"titular: {titular} ({f.get('Proyecto', '?')}, lote {f.get('Lote', '?')}, mz "
+             f"{f.get('Manzana', '?')}) | nombre {'coincide' if v.get('coincide') else 'NO coincide'} | "
+             f"boleto: {v.get('boleto') or '-'} | selfie: {v.get('selfie') or '-'}"
+             + (" | lote de otro titular" if v.get("extra") else ""))
+    logger.info(f"VERIFICACION {linea}")
+    if UPSTASH_URL and UPSTASH_TOKEN:
+        try:
+            _redis("RPUSH", "verificaciones", linea)
+        except Exception as e:
+            logger.error(f"Redis RPUSH verificaciones fallo: {e}")
+
+
+def _guardar_verificado(numero: str, estado: dict):
+    if not (UPSTASH_URL and UPSTASH_TOKEN):
+        return
+    datos = {"cliente": estado["cliente"], "mis_lotes": estado.get("mis_lotes", []),
+             "nombre": estado.get("nombre_dado", "")}
+    try:
+        _redis("SET", f"verificado:{numero}", json.dumps(datos), "EX", str(VERIFICADO_TTL))
+    except Exception as e:
+        logger.error(f"Redis SET verificado fallo: {e}")
+
+
+def cargar_verificado(numero: str):
+    if not (UPSTASH_URL and UPSTASH_TOKEN):
+        return None
+    try:
+        raw = _redis("GET", f"verificado:{numero}")
+        return json.loads(raw) if raw else None
+    except Exception as e:
+        logger.error(f"Redis GET verificado fallo: {e}")
+        return None
+
+
+def _completar_verificacion(estado: dict, numero: str) -> str:
+    v = estado.pop("verif")
+    _registrar_verificacion(numero, v)
+    if v.get("extra"):   # lote de otro titular, de alguien ya verificado
+        def saludo_extra(c):
+            de = f", en el lote de {_nombre(c)}" if _nombre(c) else ""
+            return f"¡Listo! Ahora te ubiqué en {_barrio(c)}{de}."
+        texto = _ubicar(v["filas"], estado, saludo=saludo_extra)
+        _guardar_verificado(numero, estado)
+        return texto
+    estado["nombre_dado"] = v.get("nombre", "")
+    nom = (v.get("nombre") or "").split()[:1]
+
+    def saludo(c):
+        return VERIFICADO.format(nom=nom[0] if nom else _nombre(c), barrio=_barrio(c))
+
+    texto = _ubicar(v["filas"], estado, saludo=saludo, avance=False)
+    _guardar_verificado(numero, estado)
+    pendiente = v.get("pendiente")
+    respuesta = _responder(pendiente, estado, numero) if pendiente else None
+    return texto + "\n\n" + (respuesta or INQUIETUDES)
+
+
+_ETIQUETA_FOTO = {"boleto": "(foto del boleto)", "selfie": "(selfie)"}
+
+
+def _foto(tipo: str, media_id: str, estado: dict, numero: str):
+    """(respuesta, etiqueta para el historial) para una foto o archivo recibido en
+    medio de la verificacion, o (None, None) si no corresponde."""
+    v = estado.get("verif")
+    if not v or tipo not in ("image", "document"):
+        return None, None
+    media_id = media_id or "sin-id"
+    if not v.get("boleto") and v.get("paso") != "selfie":
+        # el boleto puede llegar antes de que se lo pidamos: lo guardamos igual
+        v["boleto"] = media_id
+        if v.get("extra"):
+            return _completar_verificacion(estado, numero), _ETIQUETA_FOTO["boleto"]
+        if v.get("paso") == "boleto":
+            return _siguiente_paso(estado), _ETIQUETA_FOTO["boleto"]
+        return "Recibí la foto del boleto. " + _siguiente_paso(estado), _ETIQUETA_FOTO["boleto"]
+    if v.get("paso") == "selfie":
+        if tipo != "image":
+            return SELFIE_COMO_FOTO, "(archivo)"
+        v["selfie"] = media_id
+        return _completar_verificacion(estado, numero), _ETIQUETA_FOTO["selfie"]
+    return "Ya tengo la foto del boleto. " + _siguiente_paso(estado), "(foto)"
+
+
+# ------------------- escritura: estado sin plazos -------------------
+# La escritura depende de organismos (Provincia de Santa Fe, comuna, Catastro):
+# el bot cuenta en que etapa esta, pero nunca cuanto tarda ni fechas estimadas.
+_ESCRITURA_LEGAL = re.compile(
+    r"\b[cs]?esi[o]n\b|\bboleto\b|\bfirm|escriban|\bturno|\bdominio|\btitulo\b|documentaci|papele")
+_PLAZO_RX = re.compile(
+    r"\bplazo|estimad|aproximad|previst[oa]s?\s+(para|en)|pr[oó]xim[oa]s?\s+\d+\s+(d[ií]as|meses|semanas)|"
+    r"\d+\s*(a|-|y)\s*\d+\s*(d[ií]as|meses|semanas|a[nñ]os)|\ben\s+\d+\s+(d[ií]as|meses|semanas|a[nñ]os)|"
+    r"\btarda|\bdemora(r[aá]|n)?\b", re.I)
+_SIN_PLAZOS_ESCRITURA = (
+    "Sobre los tiempos: la escritura depende de aprobaciones de organismos de la Provincia de Santa "
+    "Fe, de la comuna y de Catastro, y cada uno maneja sus propios plazos, así que no damos tiempos "
+    "estimados. Grupo Roma sigue cada trámite con la diligencia de un buen hombre de negocios, y te "
+    "vamos a avisar por este medio cada avance.")
+_DILIGENCIA = "Grupo Roma actuó en todo momento con la diligencia de un buen hombre de negocios."
+
+
+def _oraciones_de(texto: str) -> list:
+    return [o for o in re.split(r"(?<=[.!?])\s+", texto or "") if o.strip()]
+
+
+def _sin_plazos(texto: str) -> str:
+    """El texto sin las oraciones que dan plazos o fechas estimadas."""
+    return " ".join(o for o in _oraciones_de(texto) if not _PLAZO_RX.search(o))
+
+
+def _pide_info_escritura(text_in: str) -> bool:
+    t = _n(text_in)
+    return "escritur" in t and not _ESCRITURA_LEGAL.search(t)
+
+
+def _escritura_reply(cliente: dict) -> str:
+    p, err = _panel_de(cliente)
+    if err:
+        return err
+    partes = []
+    if p.get("portal"):
+        po = p["portal"]
+        et = portales.etapa_actual(po)
+        if et:
+            det = _sin_plazos(et.get("detalle", ""))
+            partes.append(f"Sobre la escritura de {p['nombre']}: hoy el barrio está en la etapa de "
+                          f"{_minuscula(et['nombre'])}" + (f" ({_minuscula(det).rstrip('.')})" if det else "") + ".")
+        pend = [x for x in portales.pendientes_escritura(po) if not et or x != et["nombre"]]
+        if pend:
+            partes.append("Después siguen estos pasos hasta la escritura: "
+                          + _enumerar([_minuscula(x) for x in pend]) + ".")
+        nota = _sin_plazos((po.get("escritura") or {}).get("nota", ""))
+        if nota:
+            partes.append(nota)
+    else:
+        partes.append(_gestion_reply(cliente, p))
+    partes.append(_SIN_PLAZOS_ESCRITURA)
+    return " ".join(partes)
+
+
+# ------------------- nada que suene a culpa de la empresa -------------------
+# Los textos de los portales traen disculpas ("te pedimos disculpas", "los plazos
+# no se cumplieron"). La empresa decidio que el bot no diga que se hizo algo mal:
+# esas oraciones se sacan de cualquier respuesta antes de enviarla.
+_CULPA_RX = re.compile(
+    r"disculp|\bperdon\b|lament|no se (cumpli|respet)|incumpl|nos equivoc|error (nuestro|de la empresa)|"
+    r"culpa (nuestra|de la empresa)|responsabilidad nuestra|lo que mas molesta|tenes (toda la )?razon")
+
+
+def _sin_culpa(texto: str) -> str:
+    lineas = []
+    for linea in texto.split("\n"):
+        ors = _oraciones_de(linea)
+        limpias = [o for o in ors if not _CULPA_RX.search(_n(o))]
+        if ors and not limpias:
+            continue   # la linea entera era una disculpa
+        lineas.append(" ".join(limpias) if len(limpias) != len(ors) else linea)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lineas)).strip()
+
+
 # Separador de mensajes: una respuesta puede salir en varios mensajes de WhatsApp.
 MSG_SEP = "\n<<mensaje>>\n"
-# BORRADOR: el texto de Ibarlucea tiene que validarlo la empresa antes de publicar.
+# El texto de Ibarlucea (_DATOS_IBARLUCEA) no se usa hasta que la empresa lo apruebe.
 _SALUDO_INICIAL = "¡Hola! Soy el asistente de Grupo Roma."
 _DATOS_IBARLUCEA = ("Te cuento un poco de Ibarlucea: es una localidad conectada por la ruta 34 "
                     "y por circunvalación, con barrios abiertos y muy cerca de Rosario.")
-_MENU = ("Contame en qué te puedo ayudar, respondiendo con una letra:\n"
-         "A) Postventa: avance de mi obra o un reclamo\n"
+_MENU = ("¿Cuáles son tus inquietudes? Respondé con una letra:\n"
+         "A) Postventa: avance de la obra y consultas sobre mi lote\n"
          "B) Legales: escritura, posesión, cesión o boleto\n"
          "C) Comercial: comprar un lote u otro proyecto\n"
          "D) Pagos y administración\n"
@@ -1265,30 +1561,49 @@ _DERIVA_SIN_ID = {
     "pagos": "Los pagos los maneja administración. Te asigno tu ticket de consulta: {ticket}",
     "equipo": "Le paso tu consulta al equipo para que te responda una persona. Te asigno tu ticket: {ticket}",
 }
-_PASAR = object()  # sin_identificar no contesta: sigue el flujo de identificación
-
-
-def _sin_identificar(text_in: str, estado: dict, numero: str):
-    """Respuesta para quien todavia no se identifico. Devuelve texto, None (no
-    responder) o _PASAR (seguir con la identificacion por barrio y nombre)."""
+def _sin_verificar(text_in: str, estado: dict, numero: str):
+    """Quien todavia no se verifico. Sin verificacion no se da ningun dato del
+    lote; lo unico que se atiende son las derivaciones del menu (legales,
+    comercial, pagos, hablar con una persona), que no dan informacion."""
+    v = estado.get("verif")
     tema = _clasificar(text_in)
-    if tema == "reclamo":
-        return _PASAR
     letra = text_in.strip().upper()
-    if estado.get("menu_visto") and letra in ("A", "B", "C", "D", "E"):
+    if letra in ("A", "B", "C", "D", "E") and (estado.get("menu_visto") or v):
         if letra == "A":
-            return _PASAR
+            if v is None:
+                _iniciar_verificacion(estado)
+            return _siguiente_paso(estado)
         tema = _OPCION_A_TEMA[letra]
     if tema == "humano":
-        estado["pide_dni"] = True  # si despues manda el DNI, lo atendemos normal
+        if v is None:
+            _iniciar_verificacion(estado)["intro"] = True
         return _pedido_humano(numero, estado, {}, text_in, sin_id=True)
+    if tema == "escritura" and _pide_info_escritura(text_in):
+        tema = "fecha"   # pregunta por la escritura de su lote: primero se verifica
     if tema in _DERIVA_SIN_ID:
         ticket_id = _registrar(numero, {}, tema, text_in)
         return _DERIVA_SIN_ID[tema].format(ticket=ticket_id)
+    if tema == "inquietud":
+        ticket_id = _registrar(numero, {}, "inquietud", text_in)
+        pre = _INQUIETUD_SIN_ID.format(ticket=ticket_id)
+        if v is None:
+            _iniciar_verificacion(estado)["intro"] = True
+            return pre + "\n\n" + _INQUIETUD_VERIFICAR
+        return pre + "\n\n" + _siguiente_paso(estado)
+    if v is not None:
+        return _paso_texto(text_in, estado)
+
+    # Primer contacto. Si ya viene a consultar por su lote (nombra el barrio, da
+    # el DNI o pregunta algo de la obra), arranca la verificacion sin menu.
+    dni = clientes.extraer_dni(text_in)
+    pide_lote = (dni or clientes.match_proyectos(text_in) or _PIDE_AVANCE.search(_n(text_in))
+                 or _grupos_rubro(text_in) or tema in ("fecha", "que_falta", "gestion", "motivo"))
+    if pide_lote:
+        pendiente = text_in if (not dni and _entendible(text_in)) else None
+        _iniciar_verificacion(estado, pendiente)
+        return _paso_dni(dni, estado) if dni else _siguiente_paso(estado)
     if not estado.get("menu_visto"):
         estado["menu_visto"] = True
-        # El parrafo de Ibarlucea (_DATOS_IBARLUCEA) queda fuera hasta que la empresa
-        # lo apruebe: tiene datos sin confirmar y lo verian clientes de todos los barrios.
         return MSG_SEP.join([_SALUDO_INICIAL, _MENU])
     estado["fallos"] = estado.get("fallos", 0) + 1
     return None if estado["fallos"] > 3 else _MENU
@@ -1305,20 +1620,14 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
         estado["baja"] = False
         reengancha = bool(estado.get("cliente"))  # lo tratamos como que vuelve
 
-    if estado["cliente"] is None:
-        if not estado.get("ident_iniciada"):  # primero el DNI
-            return _sin_identificar_dni(text_in, estado, numero)
-        # El DNI no aparecio en el padron: identificacion por nombre + barrio.
-        cliente, pregunta = _identificar(text_in, estado)
-        if cliente is None:
-            if pregunta and _clasificar(text_in) == "reclamo":
-                _registrar(numero, {}, "reclamo", text_in)
-                return ("Te entiendo, y lamento la situación. Para derivarlo bien, necesito "
-                        "ubicarte: pasame tu nombre, apellido y el barrio.")
-            return pregunta  # texto a preguntar, o None para no responder
-        estado["recientes"] = estado["ident"].get("texto", "")
-        estado["mis_lotes"] = [_recortar(cliente)]
-        return _ubicar([cliente], estado)
+    if estado["cliente"] is None:   # nombre, DNI, foto del boleto y selfie
+        return _sin_verificar(text_in, estado, numero)
+
+    if (estado.get("verif") or {}).get("extra"):
+        # le pedimos la foto del boleto de otro lote y escribio otra cosa
+        if not _entendible(text_in):
+            return PIDE_BOLETO_OTRO
+        estado.pop("verif")
 
     # Ultimos mensajes juntos: el nombre del titular de otro lote puede venir en un
     # mensaje y el barrio en otro.
@@ -1343,15 +1652,19 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
     if ofrecido and _AFIRMA.search(text_in) and not _PIDE_DETALLE.search(text_in):
         return _avance_para(cliente, estado, forzar=True)
 
-    # Primero lo que se deriva al equipo (reclamo, pagos, etc.): "hace un año que
-    # espero el agua" es un reclamo aunque nombre un rubro.
+    # Primero lo que se deriva al equipo (inquietudes, pagos, etc.): "hace un año
+    # que espero el agua" va al equipo aunque nombre un rubro.
     tema = _clasificar(text_in)
+
+    # La escritura: en que etapa esta, nunca plazos.
+    if tema == "escritura" and _pide_info_escritura(text_in):
+        return _escritura_reply(cliente)
 
     # Barrios con portal: las preguntas frecuentes ya tienen respuesta aprobada
     # por la empresa (por que se demoro, cuando hay luz, posesion, escritura,
     # puedo construir...). Van antes de derivar escritura y "por que" al equipo.
     portal = _portal_cliente(cliente)
-    if portal and tema not in ("reclamo", "humano", "equipo", "pagos", "comercial", "visita", "garantia", "gracias"):
+    if portal and tema not in ("inquietud", "humano", "equipo", "pagos", "comercial", "visita", "garantia", "gracias"):
         resp = _respuesta_portal(portal, text_in, tema)
         if resp:
             return resp
@@ -1400,7 +1713,15 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
     """None significa que el bot no contesta nada esta vez. `ahora` es la hora
     en que el cliente mando el mensaje (la respuesta sale mas tarde)."""
     ahora = time.time() if ahora is None else ahora
-    estado = historial.get(from_number) or cargar_estado(from_number) or _estado_nuevo()
+    estado = historial.get(from_number) or cargar_estado(from_number)
+    if estado is None:
+        estado = _estado_nuevo()
+        # Ya se verifico antes (la charla vence a los 3 dias, la verificacion no).
+        ver = cargar_verificado(from_number)
+        if ver and ver.get("cliente"):
+            estado["cliente"] = ver["cliente"]
+            estado["mis_lotes"] = ver.get("mis_lotes", [])
+            estado["nombre_dado"] = ver.get("nombre", "")
     if estado.get("cliente"):  # estados viejos en Redis guardaban la fila entera
         estado["cliente"] = _recortar(estado["cliente"])
     # Reenganche: cliente ya identificado que vuelve a escribir despues de un rato.
@@ -1418,18 +1739,24 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
     historial[from_number] = estado
 
     no_texto = _NO_TEXTO_RX.match(text_in.strip())
+    etiqueta = None
     if no_texto and estado.get("baja"):
         respuesta = None
     elif no_texto:
-        tipo = _NOMBRE_TIPO.get(no_texto.group(1), "ese tipo de mensajes")
-        respuesta = _SIN_TEXTO.format(tipo=tipo)
+        # una foto o un archivo en medio de la verificacion: boleto o selfie
+        respuesta, etiqueta = _foto(no_texto.group(1), no_texto.group(2), estado, from_number)
+        if respuesta is None:
+            tipo = _NOMBRE_TIPO.get(no_texto.group(1), "ese tipo de mensajes")
+            respuesta = _SIN_TEXTO.format(tipo=tipo)
     else:
         respuesta = _responder(text_in, estado, from_number, reengancha)
+    if respuesta:
+        respuesta = _sin_culpa(respuesta) or None
 
     # Loguear mensaje en historial
     if "_chat_log" not in estado:
         estado["_chat_log"] = []
-    texto_log = f"({no_texto.group(1)})" if no_texto else clientes.enmascarar_dni(text_in)
+    texto_log = etiqueta or (f"({no_texto.group(1)})" if no_texto else clientes.enmascarar_dni(text_in))
     estado["_chat_log"].append({"tipo": "cliente", "texto": texto_log,
                                 "ts": int(ahora)})
     if respuesta:
@@ -1671,6 +1998,8 @@ def selftest():
          "Lote": "5", "Manzana": "A", "DNI": "55555555"},
         {"Apellido": "Lopez", "Nombre": "Raul", "Proyecto": "CAMPO MADERO - IBARLUCEA", "Lote": "50",
          "Manzana": "H", "DNI": "0"},                                     # sin DNI cargado
+        {"Apellido": "Diaz", "Nombre": "Eva", "Proyecto": "ORIGENES - SOLDINI", "Lote": "2",
+         "Manzana": "A", "DNI": "66666666"},
     ]
     orig_padron = clientes._padron
     orig_projs = panel_sync.get_projects
@@ -1699,44 +2028,95 @@ def selftest():
                   {"etapa": "Cierre", "nombre": "Inscripción Catastro", "est": "done"}],
     }]
     try:
+        def verificar(num, dni, nombre="Juan Perez", primero="hola, como viene la obra?"):
+            """Recorre la verificacion completa y devuelve la ultima respuesta."""
+            historial.pop(num, None)
+            assert "nombre y apellido" in build_reply(primero, num)
+            assert "DNI" in build_reply(nombre, num)
+            assert "boleto" in build_reply(dni, num)
+            assert "selfie" in build_reply("[[image|BOLETO1]]", num)
+            return build_reply("[[image|SELFIE1]]", num)
+
         n = "5493410000001"
         historial.pop(n, None)
-        assert "E)" in build_reply("hola", n)                          # menu
-        assert "DNI" in build_reply("A", n)                             # postventa: pide DNI
+        r = build_reply("hola", n)
+        assert "E)" in r and "¿Cuáles son tus inquietudes?" in r and "reclamo" not in r   # menu
+        r = build_reply("A", n)
+        assert "verificar" in r and "nombre y apellido" in r          # postventa: verificacion
+        assert build_reply("juan", n) == PIDE_APELLIDO
+        assert "DNI" in build_reply("perez", n)
+        assert historial[n]["verif"]["nombre"] == "Juan Perez"
         r = build_reply("22.222.222", n)
-        assert "Juan" in r and "97" in r
-        assert "También veo un lote tuyo en CEPE" in r
-        assert "Cloacas" not in r                     # rubro marcado "no comunicar"
-        assert r.startswith("¡Hola, Juan! Ya te ubiqué en Campo Madero.")
+        assert "foto del boleto" in r and "97" not in r                # nada del lote todavia
+        assert historial[n]["cliente"] is None
+        assert "foto del boleto" in build_reply("ya te la mando", n)   # sin la foto no sigue
+        assert "selfie" in build_reply("[[image|B1]]", n)
+        assert build_reply("[[document|D1]]", n) == SELFIE_COMO_FOTO
+        r = build_reply("[[image|S1]]", n)
+        assert r.startswith("¡Listo, Juan! Ya verifiqué tus datos y te ubiqué en Campo Madero."), r
+        assert "También veo un lote tuyo en CEPE" in r and "¿Cuáles son tus inquietudes?" in r
         assert "manzana" not in r.lower() and "45" not in r             # nunca lote ni manzana
+        assert historial[n]["_chat_log"][-2]["texto"] == "(selfie)"
+        assert "verif" not in historial[n]
+        assert "22222222" not in json.dumps(historial[n])               # el DNI no se guarda
+        r = build_reply("como viene la obra?", n)
+        assert "97" in r and "Cloacas" not in r                         # rubro marcado "no comunicar"
         assert build_reply("hay alguna novedad?", n) in _SIN_NOVEDAD
         # tras el "te paso el detalle?", un "dale" solo alcanza para forzarlo
         assert "97" in build_reply("dale porfa", n)
         assert build_reply("y, como viene?", n) in _SIN_NOVEDAD
         assert "97" in build_reply("me pasas el detalle completo?", n)  # palabra clave
 
+        # lo que pregunto al principio se contesta apenas termina la verificacion
         n2 = "5493410000002"
-        historial.pop(n2, None)
-        assert "DNI" in build_reply("hola, como viene lo de vitta urbano?", n2)   # sin menu
-        assert "todavía no tengo" in build_reply("33333333", n2).lower()
+        r = verificar(n2, "33333333", "Sol Ruiz", "hola, como viene lo de vitta urbano?")
+        assert "Ya verifiqué tus datos" in r and "todavía no tengo" in r.lower()
 
-        # nombre y barrio ya no alcanzan: primero el DNI
+        # nombre y barrio no alcanzan: nombre, DNI, boleto y selfie
         n5 = "5493410000005"
         historial.pop(n5, None)
-        assert "DNI" in build_reply("hola, soy Ana Gómez de campo madero 1", n5)
-        assert historial[n5]["cliente"] is None
+        assert "nombre y apellido" in build_reply("hola, soy Ana Gómez de campo madero 1", n5)
         assert "DNI" in build_reply("ana gomez", n5)
+        assert "boleto" in build_reply("mi dni es 11.111.111", n5)
         assert historial[n5]["cliente"] is None
-        assert "Ana" in build_reply("mi dni es 11.111.111", n5)
+        # el boleto puede llegar antes de que se lo pidamos; el DNI antes que el nombre
+        n7 = "5493410000007"
+        historial.pop(n7, None)
+        assert "nombre y apellido" in build_reply("hola, mi dni es 11111111", n7)
+        assert build_reply("[[image|B7]]", n7).startswith("Recibí la foto del boleto.")
+        assert "selfie" in build_reply("Pedro Lopez", n7)                # nombre distinto: igual sigue
+        grabado = []
+        orig_url, orig_tok, orig_redis = UPSTASH_URL, UPSTASH_TOKEN, _redis
+        globals().update(UPSTASH_URL="http://x", UPSTASH_TOKEN="x",
+                         _redis=lambda *c: grabado.append(c))
+        try:
+            r = build_reply("[[image|S7]]", n7)
+        finally:
+            globals().update(UPSTASH_URL=orig_url, UPSTASH_TOKEN=orig_tok, _redis=orig_redis)
+        assert r.startswith("¡Listo, Pedro!")
+        linea = next(c[2] for c in grabado if c[:2] == ("RPUSH", "verificaciones"))
+        assert "NO coincide" in linea and "B7" in linea and "S7" in linea and "Gomez Ana" in linea
+        assert "11111111" not in linea
+        guardado_v = next(c for c in grabado if c[0] == "SET" and c[1] == f"verificado:{n7}")
+        # vuelve a escribir dias despues (la charla vencio): no se verifica de nuevo
+        historial.pop(n7, None)
+        orig_cv = cargar_verificado
+        globals()["cargar_verificado"] = lambda num, _g=guardado_v[2]: json.loads(_g) if num == n7 else None
+        try:
+            r = build_reply("hola, como viene todo?", n7)
+        finally:
+            globals()["cargar_verificado"] = orig_cv
+        assert r.startswith(("¡Hola", "¡Buenas")) and "Campo Madero" in r and "verificar" not in r
 
-        # DNI que no esta: segunda vez pasa a nombre + barrio (titular sin DNI cargado)
+        # DNI que no esta: la segunda vez pasa a nombre + barrio (titular sin DNI cargado)
         n6 = "5493410000006"
         historial.pop(n6, None)
         build_reply("hola quiero saber de mi lote", n6)
+        build_reply("Raul Lopez", n6)
         assert "No encuentro ese DNI" in build_reply("99999999", n6)
-        assert "nombre y apellido" in build_reply("99.999.999", n6)
-        assert "apellido" in build_reply("campo madero 1", n6).lower()
-        assert "Raul" in build_reply("raul lopez", n6)
+        assert "barrio" in build_reply("99.999.999", n6)
+        assert "barrio" in build_reply("no se", n6)
+        assert "boleto" in build_reply("campo madero 1", n6)
 
         n3 = "5493410000003"
         historial.pop(n3, None)
@@ -1746,17 +2126,26 @@ def selftest():
         n4 = "5493410000004"
         historial.pop(n4, None)
         build_reply("campo madero 1", n4)
+        assert "DNI" in build_reply("Pedro Gonzalez", n4)
         build_reply("1234567", n4)
-        build_reply("1234567", n4)                                      # -> nombre y barrio
-        build_reply("campo madero 1", n4)
-        assert "no te encuentro" in build_reply("pedro gonzalez", n4).lower()
+        build_reply("1234567", n4)                                      # -> barrio
+        assert "no te encuentro" in build_reply("campo madero 1", n4).lower()
+
+        # nunca se dice que la empresa hizo algo mal
+        assert _sin_culpa("Sabemos que los plazos no se cumplieron y te pedimos disculpas. "
+                          "Hubo tres causas.") == "Hubo tres causas."
+        assert _sin_culpa("Te entiendo.\n<<mensaje>>\nLamento la demora.") == "Te entiendo.\n<<mensaje>>"
+        # la escritura: etapas si, plazos no
+        assert _sin_plazos("Instancias técnicas superadas. Convenio en escribanía: firma prevista "
+                           "en los próximos 10 días.") == "Instancias técnicas superadas."
+        assert _sin_plazos("Plazo estimado de 4 a 6 meses desde la firma.") == ""
+        assert _pide_info_escritura("cuanto tarda la escritura en darte santa fe?")
+        assert not _pide_info_escritura("quiero firmar la escritura con mi escribano")
 
         # el estado tiene que sobrevivir un round-trip por JSON (asi se persiste en
         # Redis). Si el snapshot volviera como tupla vs lista, "sigue igual" se
         # rompe y siempre repetiria el detalle completo.
-        historial.pop(n, None)
-        for m in ["campo madero 1", "22222222"]:
-            build_reply(m, n)
+        verificar(n, "22222222")
         revivido = json.loads(json.dumps(historial[n]))
         historial[n] = revivido
         assert build_reply("novedades?", n) in _SIN_NOVEDAD
@@ -1796,10 +2185,10 @@ def selftest():
 
         # --- temas de atencion al cliente ---
         assert _clasificar("para cuando estaria todo?") == "fecha"
-        assert _clasificar("hace 2 años que vienen pedaleando la entrega") == "reclamo"
-        assert _clasificar("esto es una verguenza") == "reclamo"
-        assert _clasificar("hace meses que espero las plazas") == "reclamo"
-        assert _clasificar("hace tiempo que nadie hace nada") == "reclamo"
+        assert _clasificar("hace 2 años que vienen pedaleando la entrega") == "inquietud"
+        assert _clasificar("esto es una verguenza") == "inquietud"
+        assert _clasificar("hace meses que espero las plazas") == "inquietud"
+        assert _clasificar("hace tiempo que nadie hace nada") == "inquietud"
         assert _clasificar("quiero hablar con una persona") == "humano"
         assert _clasificar("cuando puedo escriturar?") == "escritura"
         assert _clasificar("cuanto debo de cuotas?") == "pagos"
@@ -1813,9 +2202,7 @@ def selftest():
         assert _clasificar("como viene la obra?") is None
 
         nc = "5493410000009"
-        historial.pop(nc, None)
-        build_reply("campo madero 1", nc)
-        build_reply("22222222", nc)  # identificado (arranca por Campo Madero)
+        verificar(nc, "22222222", primero="campo madero 1")  # arranca por Campo Madero
         assert "fecha" in build_reply("para cuando entregan?", nc).lower()
         assert "97" in build_reply("para cuando entregan?", nc)  # da el avance, nunca la fecha
         assert "40%" in build_reply("como viene el pavimento?", nc)  # rubro puntual
@@ -1835,9 +2222,10 @@ def selftest():
         assert _grupos_rubro("y la cañería?") == [["conexion", "caneria", "tuber", "instalacion"]]
         assert _grupos_rubro("los cercos perimetrales")
         assert _fecha_rubro_reply([("Red de Agua", 100)]).startswith("¡Buena noticia! Red de Agua ya se terminó")
-        # reclamo que nombra un rubro: se deriva con ticket, no se contesta el %
+        # una queja que nombra un rubro: se deriva con ticket, no se contesta el %
         r_rec = build_reply("hace un año que espero el pavimento", nc)
         assert "ticket" in r_rec and "40%" not in r_rec
+        assert "lament" not in r_rec.lower() and "razón" not in r_rec and "reclamo" not in r_rec
 
         grabado = []
         orig_url, orig_tok, orig_redis = UPSTASH_URL, UPSTASH_TOKEN, _redis
@@ -1862,15 +2250,15 @@ def selftest():
         nm2 = "5493410000012"
         historial.pop(nm2, None)
         build_reply("hola", nm2)
-        assert "DNI" in build_reply("A", nm2)                 # postventa: pide DNI
-        assert "DNI" in build_reply("campo madero 1 lote 45", nm2)
-        assert "comercial" in build_reply("C", nm2).lower()     # sin DNI: solo derivaciones
+        assert "nombre y apellido" in build_reply("A", nm2)    # postventa: verificacion
+        assert "nombre y apellido" in build_reply("campo madero 1 lote 45", nm2)   # no es un nombre
+        assert "comercial" in build_reply("C", nm2).lower()     # sin verificar: solo derivaciones
+        r = build_reply("es una verguenza, nadie responde", nm2)
+        assert "ticket" not in r and "consulta" in r and "nombre y apellido" in r
 
         # --- opt-out ---
         nb = "5493410000010"
-        historial.pop(nb, None)
-        build_reply("hola, novedades de campo madero?", nb)
-        build_reply("22222222", nb)  # identificado
+        assert "Campo Madero" in verificar(nb, "22222222", primero="hola, novedades de campo madero?")
         assert "no te escribo más" in build_reply("no me contacten mas por favor", nb).lower()
         assert build_reply("hay novedades?", nb) is None       # silencio
         assert build_reply("gracias igual", nb) is None
@@ -1880,9 +2268,7 @@ def selftest():
 
         # --- conversacion real reportada: otro barrio, otro lote, "por que", etc. ---
         nm = "5493410000011"
-        historial.pop(nm, None)
-        build_reply("hola, campo madero 1", nm)
-        build_reply("22222222", nm)
+        verificar(nm, "22222222", primero="hola, campo madero 1")
         assert "ticket" in build_reply("por qué no hay obras?", nm)            # motivo -> equipo
         assert build_reply("es la primera vez que hablo", nm) in _NO_ENTENDI   # no "sigue igual"
         r = build_reply("tengo otro lote", nm)
@@ -1896,11 +2282,11 @@ def selftest():
 
         # otro titular en otro barrio: nombre y barrio en mensajes separados
         nx = "5493410000012"
-        historial.pop(nx, None)
-        build_reply("campo madero 1", nx)
-        build_reply("11111111", nx)                    # Ana no tiene lote en CEPE
+        verificar(nx, "11111111", "Ana Gomez", "campo madero 1")   # Ana no tiene lote en CEPE
         assert "pasame el DNI del titular" in build_reply("quiero saber de cepe", nx)
-        r = build_reply("44444444", nx)
+        assert build_reply("44444444", nx) == PIDE_BOLETO_OTRO     # otro titular: tambien el boleto
+        assert historial[nx]["cliente"]["Nombre"] == "Ana Maria"
+        r = build_reply("[[image|B12]]", nx)
         assert "Mariano" in r and "CEPE" in r
         # solo se guardan los datos necesarios del titular (nada de DNI, email, etc.)
         assert set(historial[nx]["cliente"]) == set(_CAMPOS_CLIENTE)
@@ -1915,9 +2301,7 @@ def selftest():
 
         # --- gestion por etapas (conversacion real reportada) ---
         ng = "5493410000013"
-        historial.pop(ng, None)
-        build_reply("tierra de autores", ng)
-        build_reply("55555555", ng)
+        verificar(ng, "55555555", "Luisina Suarez", "tierra de autores")
         r = build_reply("que falta de gestion?", ng)
         assert "99%" in r and "ya está todo terminado" not in r.lower()
         assert "Ya se completaron las etapas ambiental y de cierre." in r
@@ -1928,9 +2312,7 @@ def selftest():
         assert "99%" in build_reply("la gestion y tramites quiero saber", ng)
         assert "ticket" in build_reply("pasale mi consulta al equipo", ng)
 
-        historial.pop(ng, None)
-        build_reply("cepe", ng)
-        build_reply("44444444", ng)
+        verificar(ng, "44444444", "Mariano Martinez", "cepe")
         r = build_reply("como vienen los tramites?", ng)
         assert "Ya se completó la etapa ambiental." in r
         assert "Está en trámite la etapa hídrica." in r               # 'urgent' -> en tramite
@@ -1968,9 +2350,13 @@ def selftest():
         t0 = time.time() - 1800
         partes = respuestas_del_lote(nl, [
             {"texto": "hola, como viene campo madero?", "id": "a", "ts": t0},
-            {"texto": "mi dni 22222222", "id": "b", "ts": t0 + 20},
+            {"texto": "Juan Perez", "id": "b", "ts": t0 + 10},
+            {"texto": "mi dni 22222222", "id": "c", "ts": t0 + 20},
+            {"texto": "[[image|B]]", "id": "d", "ts": t0 + 30},
+            {"texto": "[[image|S]]", "id": "e", "ts": t0 + 40},
         ])
-        assert len(partes) == 1 and partes[0].startswith("¡Hola, Juan!")  # no manda el menu
+        assert len(partes) == 1 and partes[0].startswith("¡Listo, Juan!")  # no manda el menu
+        assert "97" in partes[0]                         # y contesta lo que pregunto al principio
         partes = respuestas_del_lote(nl, [
             {"texto": "tiene garantia?", "id": "c", "ts": t0 + 3000},
             {"texto": "gracias", "id": "d", "ts": t0 + 3010},
@@ -2003,6 +2389,8 @@ def selftest():
             m.update(extra or {})
             return {"entry": [{"changes": [{"value": {"messages": [m]}}]}]}
         assert parse_incoming(msg("audio"))[1] == "[[audio]]"
+        assert parse_incoming(msg("image", {"image": {"id": "123.4", "mime_type": "image/jpeg"}}))[1] == "[[image|123.4]]"
+        assert parse_incoming(msg("document", {"document": {"id": "9<x>9"}}))[1] == "[[document|9x9]]"
         assert parse_incoming(msg("reaction")) is None
         assert parse_incoming(msg("text", {"text": {"body": "hola"}}))[1] == "hola"
         na = "5493410000050"
@@ -2020,9 +2408,7 @@ def selftest():
 
         # --- reunion con una persona: ultimo recurso ---
         nh = "5493410000040"
-        historial.pop(nh, None)
-        build_reply("hola", nh)
-        build_reply("22222222", nh)
+        verificar(nh, "22222222")
         r = build_reply("quiero hablar con una persona", nh)
         assert "Te ayudo yo por acá" in r and "calendly" not in r          # primero intenta
         r = build_reply("quiero una reunion", nh)
@@ -2031,7 +2417,7 @@ def selftest():
         nh2 = "5493410000041"
         historial.pop(nh2, None)
         build_reply("hola", nh2)
-        assert "DNI del titular" in build_reply("E", nh2)                  # menu E: primero intenta
+        assert "verifico tus datos" in build_reply("E", nh2)               # menu E: primero intenta
         assert CALENDLY_URL in build_reply("E", nh2)
         for frase in ("necesito un turno", "quiero agendar una cita", "que me llamen por favor"):
             assert _clasificar(frase) == "humano", frase
@@ -2040,15 +2426,17 @@ def selftest():
         # --- barrios con portal de propietarios ---
         portales.portal_de = orig_portal
         npo = "5493410000030"
-        historial.pop(npo, None)
-        build_reply("hola, como viene campo madero?", npo)
-        r = build_reply("22222222", npo)
+        r = verificar(npo, "22222222", primero="hola, como viene campo madero?")
         assert "90%" in r and "datos al" in r and "97" not in r            # numeros del portal
         assert "etapa de aprobación del proyecto eléctrico" in r
         r = build_reply("cuando voy a tener luz?", npo)
         assert r.startswith("No vamos a darte una fecha")                  # pregunta frecuente
         r = build_reply("por que no hay luz si esta todo terminado?", npo)
         assert "EPE" in r and "pasale mi consulta" in r and "ticket" not in r
+        assert "disculpas" not in r and "diligencia de un buen hombre de negocios" in r
+        r = build_reply("cuanto tarda la escritura en darte santa fe?", npo)
+        assert r.startswith("Sobre la escritura de Campo Madero: hoy el barrio está en la etapa de")
+        assert "no damos tiempos estimados" in r and "Catastro" in r
         r = build_reply("puedo empezar a construir?", npo)
         assert r.startswith("Sí.") and "gestion@somosgruporoma.com" in r
         r = build_reply("como viene la red electrica externa?", npo)
@@ -2056,7 +2444,14 @@ def selftest():
         assert "Para llegar a la escritura" in build_reply("que falta?", npo)
         assert "ticket" in build_reply("quiero hacer una cesion de derechos", npo)  # legales sigue
         r = build_reply("es una verguenza, hace un año que espero la luz", npo)
-        assert "ticket" in r                                               # reclamo primero
+        assert "ticket" in r and "lament" not in r.lower()                  # la queja va al equipo
+        # Origenes: el portal trae plazos para la escritura; el bot no los dice
+        no = "5493410000031"
+        verificar(no, "66666666", "Eva Diaz", "hola, origenes")
+        r = build_reply("cuando tengo la escritura?", no)
+        assert "convenio eléctrico" in r and "meses" not in r and "10 días" not in r, r
+        r = build_reply("como viene?", no)
+        assert "10 días" not in r and "instancias técnicas superadas" in r, r
     finally:
         webhooks_procesados.clear()
         clientes._padron = orig_padron
