@@ -1175,17 +1175,20 @@ def _cambio_de_lote(text_in: str, estado: dict):
 VERIFICADO_TTL = 180 * 24 * 3600   # el numero queda verificado 6 meses
 
 PIDE_NOMBRE_INTRO = ("¡Dale! Para pasarte información de tu lote, primero necesito confirmar que "
-                     "seas el titular. Te voy a pedir tu nombre, el DNI, una foto del boleto y una "
+                     "seas el titular. Te voy a pedir tu nombre, el DNI, una foto de la primera hoja del boleto y una "
                      "selfie, es rapidito.\n\n¿Me pasás tu nombre y apellido?")
 PIDE_NOMBRE_DE_NUEVO = "¿Me pasás tu nombre y apellido así seguimos?"
 PIDE_APELLIDO = "¿Y tu apellido?"
 PIDE_DNI_VERIF = "Gracias, {nom}. Ahora pasame el DNI del titular del lote, sin puntos está bien."
-PIDE_BOLETO = "Perfecto. Ahora mandame una foto del boleto de compraventa, con la primera hoja alcanza."
-PIDE_BOLETO_DE_NUEVO = "Me falta la foto del boleto para seguir. Mandámela cuando la tengas a mano."
+PIDE_BOLETO = "Perfecto. Ahora mandame una foto de la primera hoja del boleto de compraventa. Solo esa hoja, no hace falta el resto."
+PIDE_BOLETO_DE_NUEVO = "Me falta la foto de la primera hoja del boleto para seguir. Mandámela cuando la tengas a mano."
 PIDE_SELFIE = "¡Gracias! Por último, mandame una selfie así termino de confirmar tus datos."
 PIDE_SELFIE_DE_NUEVO = "Me falta la selfie nomás. Sacate una foto y mandámela por acá."
 SELFIE_COMO_FOTO = "Mandame la selfie como foto, no como archivo, porfa."
-PIDE_BOLETO_OTRO = "Dale. Como ese lote es de otro titular, mandame una foto del boleto de ese lote."
+SOLO_PRIMERA_HOJA = ("Con la primera hoja del boleto ya alcanza, no hace falta el resto. "
+                     "Ahora sí, mandame una selfie así termino de confirmar tus datos.")
+VENTANA_HOJAS = 10   # segundos: fotos que llegan pegadas al boleto (envio de varias juntas) son otras hojas, no la selfie
+PIDE_BOLETO_OTRO = "Dale. Como ese lote es de otro titular, mandame una foto de la primera hoja del boleto de ese lote."
 PIDE_NOMBRE_COMPLETO_DNI = ("Ese DNI me aparece con más de un titular. ¿Me pasás tu nombre completo, "
                             "como figura en el boleto?")
 PIDE_BARRIO = "No me sale ese barrio. ¿Cómo se llama el barrio donde está tu lote?"
@@ -1346,7 +1349,7 @@ def _registrar_verificacion(numero: str, v: dict):
     linea = (f"[{time.strftime('%d/%m/%Y %H:%M')}] {numero} | dijo ser: {v.get('nombre') or '-'} | "
              f"titular: {titular} ({f.get('Proyecto', '?')}, lote {f.get('Lote', '?')}, mz "
              f"{f.get('Manzana', '?')}) | nombre {'coincide' if v.get('coincide') else 'NO coincide'} | "
-             f"boleto: {v.get('boleto') or '-'} | selfie: {v.get('selfie') or '-'}"
+             f"boleto: {v.get('boleto') or '-'}{' (+%d hojas mas)' % len(v['boleto_extra']) if v.get('boleto_extra') else ''} | selfie: {v.get('selfie') or '-'}"
              + (" | lote de otro titular" if v.get("extra") else ""))
     logger.info(f"VERIFICACION {linea}")
     if UPSTASH_URL and UPSTASH_TOKEN:
@@ -1414,11 +1417,22 @@ def _foto(tipo: str, media_id: str, estado: dict, numero: str):
     if not v.get("boleto") and v.get("paso") != "selfie":
         # el boleto puede llegar antes de que se lo pidamos: lo guardamos igual
         v["boleto"] = media_id
+        v["boleto_ts"] = estado.get("visto") or time.time()
         if v.get("extra"):
             return _completar_verificacion(estado, numero), _ETIQUETA_FOTO["boleto"]
         if v.get("paso") == "boleto":
             return _siguiente_paso(estado), _ETIQUETA_FOTO["boleto"]
         return "Recibí la foto del boleto. " + _siguiente_paso(estado), _ETIQUETA_FOTO["boleto"]
+    ahora = estado.get("visto") or time.time()
+    if v.get("paso") == "selfie" and ahora - v.get("boleto_ts", 0) < VENTANA_HOJAS:
+        # mandaron varias hojas del boleto seguidas: solo se pide la primera, el resto
+        # no se toma como selfie. Se avisa una sola vez y las demas se guardan en silencio.
+        v.setdefault("boleto_extra", []).append(media_id)
+        v["boleto_ts"] = ahora
+        if v.get("aviso_hoja"):
+            return "", "(otra hoja del boleto)"
+        v["aviso_hoja"] = True
+        return SOLO_PRIMERA_HOJA, "(otra hoja del boleto)"
     if v.get("paso") == "selfie":
         if tipo != "image":
             return SELFIE_COMO_FOTO, "(archivo)"
@@ -1973,6 +1987,8 @@ def run(port: int | None = None):
 
 
 def selftest():
+    global VENTANA_HOJAS
+    ventana_orig, VENTANA_HOJAS = VENTANA_HOJAS, 0   # las pruebas mandan fotos una tras otra
     fake = [
         {"Apellido": "Gomez", "Nombre": "Ana Maria", "Proyecto": "CAMPO MADERO - IBARLUCEA", "Lote": "45",
          "Manzana": "G", "DNI": "11111111"},
@@ -2043,9 +2059,27 @@ def selftest():
         assert "DNI" in build_reply("perez", n)
         assert historial[n]["verif"]["nombre"] == "Juan Perez"
         r = build_reply("22.222.222", n)
-        assert "foto del boleto" in r and "97" not in r                # nada del lote todavia
+        assert "primera hoja del boleto" in r and "97" not in r        # nada del lote todavia
         assert historial[n]["cliente"] is None
-        assert "foto del boleto" in build_reply("ya te la mando", n)   # sin la foto no sigue
+        assert "primera hoja del boleto" in build_reply("ya te la mando", n)   # sin la foto no sigue
+
+        # varias hojas del boleto mandadas juntas: solo cuenta la primera, ninguna es la selfie
+        VENTANA_HOJAS = 10
+        nh = "5493410000077"
+        historial.pop(nh, None)
+        t = 1_900_000_000.0
+        assert "nombre y apellido" in build_reply("hola, como viene la obra?", nh, ahora=t)
+        assert "DNI" in build_reply("Juan Perez", nh, ahora=t + 5)
+        assert "primera hoja del boleto" in build_reply("22.222.222", nh, ahora=t + 10)
+        assert "selfie" in build_reply("[[image|H1]]", nh, ahora=t + 20)
+        assert build_reply("[[image|H2]]", nh, ahora=t + 21) == SOLO_PRIMERA_HOJA
+        assert build_reply("[[image|H3]]", nh, ahora=t + 23) == ""
+        vh = historial[nh]["verif"]
+        assert vh["boleto"] == "H1" and vh["boleto_extra"] == ["H2", "H3"] and not vh.get("selfie")
+        assert respuestas_del_lote(nh, []) == []
+        r = build_reply("[[image|S9]]", nh, ahora=t + 70)
+        assert r.startswith("¡Listo, Juan!"), r
+        VENTANA_HOJAS = 0
         assert "selfie" in build_reply("[[image|B1]]", n)
         assert build_reply("[[document|D1]]", n) == SELFIE_COMO_FOTO
         r = build_reply("[[image|S1]]", n)
@@ -2458,6 +2492,7 @@ def selftest():
         r = build_reply("como viene?", no)
         assert "10 días" not in r and "instancias técnicas superadas" in r, r
     finally:
+        VENTANA_HOJAS = ventana_orig
         webhooks_procesados.clear()
         clientes._padron = orig_padron
         panel_sync.get_projects = orig_projs

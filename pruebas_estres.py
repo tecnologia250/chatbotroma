@@ -81,6 +81,7 @@ def _falla(panel):
 def charlas(n_charlas: int) -> list:
     random.seed(7)
     clientes._padron = lambda: PADRON
+    w.VENTANA_HOJAS = 0   # los mensajes se mandan pegados: la selfie no debe tomarse como otra hoja
     problemas = []
     modos = {"panel roto": lambda: PANEL_ROTO, "panel caido": lambda: _falla(None)}
     for modo, fn in modos.items():
