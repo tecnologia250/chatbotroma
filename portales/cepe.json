@@ -337,5 +337,37 @@
   "que_hacer": {
     "texto": "Mientras se destraba la posesión podés adelantar el proyecto de tu casa: 1) tu profesional envía el proyecto por email y Grupo Roma lo revisa según el procedimiento y el Manual del Vecino, para que el expediente entre completo a la Municipalidad sin reprocesos; 2) trabajá con un profesional matriculado, que es condición para presentar los planos y obtener el permiso de edificación; 3) leé el Código de Convivencia y el Manual del Vecino, que recibís por email: definen FOS y FOT, alturas, retiros, ochavas y el procedimiento de obra del barrio."
   },
-  "contacto": "Postventa Grupo Roma: 341 712-1804"
+  "contacto": "Postventa Grupo Roma: 341 712-1804",
+  "fotos": [
+    {
+      "fecha": "06/10/2026",
+      "rubro": "Obras con la Cooperativa CLESAPE",
+      "texto": "Carga y retiro de los caños PEAD de 160 mm entregados a la Cooperativa CLESAPE.",
+      "archivo": "cepe/2026-10-06-clesape-canos.jpg"
+    },
+    {
+      "fecha": "01/10/2026",
+      "rubro": "Red eléctrica",
+      "texto": "Trabajos en altura sobre la línea eléctrica del barrio.",
+      "archivo": "cepe/2026-10-01-electrica-altura.jpg"
+    },
+    {
+      "fecha": "01/10/2026",
+      "rubro": "Red cloacal",
+      "texto": "Cámara de la red cloacal terminada.",
+      "archivo": "cepe/2026-10-01-cloaca-camara.jpg"
+    },
+    {
+      "fecha": "01/10/2026",
+      "rubro": "Red eléctrica",
+      "texto": "Instalación de transformador y accesorios de la red eléctrica interna.",
+      "archivo": "cepe/2026-10-01-electrica-transformador.jpg"
+    },
+    {
+      "fecha": "24/07/2026",
+      "rubro": "Desagües pluviales",
+      "texto": "Avance en la construcción de alcantarillas del sistema pluvial.",
+      "archivo": "cepe/2026-07-24-pluvial-alcantarillas.jpg"
+    }
+  ]
 }
