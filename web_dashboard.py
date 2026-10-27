@@ -122,9 +122,14 @@ HTML_TEMPLATE = '''<!DOCTYPE html>
             right: 20px;
             font-size: 12px;
             background: rgba(255,255,255,0.2);
-            padding: 5px 10px;
+            padding: 8px 16px;
             border-radius: 20px;
+            color: inherit;
+            border: 1px solid rgba(255,255,255,0.5);
+            font-size: 14px;
+            cursor: pointer;
         }
+        .status:hover { background: rgba(255,255,255,0.35); }
         .status.live::before {
             content: "●";
             color: #4caf50;
@@ -221,8 +226,9 @@ HTML_TEMPLATE = '''<!DOCTYPE html>
 <body>
     <header>
         <h1>📱 Historial de Chats - Grupo Roma Bot</h1>
-        <p>Historial completo en tiempo real (se actualiza cada 5 segundos)</p>
-        <div class="status live">Actualizando en vivo</div>
+        <p>Se carga al abrir. Para ver lo nuevo, tocá "Actualizar".</p>
+        <button class="status" id="actualizar" type="button">Actualizar</button>
+        <span id="actualizado" style="margin-left:10px;font-size:13px;opacity:.85"></span>
     </header>
 
     <div class="container">
@@ -338,13 +344,16 @@ HTML_TEMPLATE = '''<!DOCTYPE html>
             }).catch(e => console.error('Error:', e));
         }
 
-        // Cargar al inicio
-        cargarVerificaciones();
-        setInterval(cargarVerificaciones, 30000);
-        cargarChats();
-
-        // Actualizar cada 5 segundos
-        setInterval(cargarChats, 5000);
+        // Sin actualizacion automatica: el panel no se mira todo el dia y cada
+        // lectura gasta comandos de Redis. Se carga al abrir y con el boton.
+        function actualizar() {
+            cargarVerificaciones();
+            cargarChats();
+            const h = new Date().toLocaleTimeString('es-AR', {hour: '2-digit', minute: '2-digit'});
+            document.getElementById('actualizado').textContent = 'Actualizado a las ' + h;
+        }
+        document.getElementById('actualizar').addEventListener('click', actualizar);
+        actualizar();
     </script>
 </body>
 </html>'''
