@@ -11,8 +11,10 @@ Panel del chatbot: las charlas de WhatsApp como en WhatsApp Web.
 No se actualiza solo: carga al abrir y con el boton "Actualizar". Solo la charla
 abierta se refresca cada 15 s, y unicamente mientras la pestaña esta a la vista.
 
-Variables: UPSTASH_REDIS_REST_URL/TOKEN, DASHBOARD_USER/PASSWORD y, para ver fotos
-y contestar, WHATSAPP_TOKEN y WHATSAPP_PHONE_ID (los mismos del bot).
+Variables: UPSTASH_REDIS_REST_URL/TOKEN y DASHBOARD_USER/PASSWORD. Para mandar
+mensajes y ver fotos el panel le pide al bot que lo haga (BOT_URL); no hace falta
+cargar el token de WhatsApp aca. Si igual se cargan WHATSAPP_TOKEN y
+WHATSAPP_PHONE_ID, el panel lo hace directo.
 
     python web_dashboard.py --selftest
 """
@@ -21,6 +23,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import sys
 import time
 
@@ -41,6 +44,10 @@ ADMIN_PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "")
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 WHATSAPP_PHONE_ID = os.environ.get("WHATSAPP_PHONE_ID", "")
 GRAPH = "https://graph.facebook.com/v20.0"
+# Si este servicio no tiene el token de WhatsApp, le pide al bot que mande el
+# mensaje o traiga la foto (el pedido viaja por Redis con un ticket de un solo uso).
+BOT_URL = os.environ.get("BOT_URL", "https://chatbotroma.onrender.com").rstrip("/")
+BOT_TIMEOUT = 75   # el bot gratis de Render puede estar dormido (~50 s en despertar)
 PAUSA_HORAS = float(os.environ.get("PAUSA_HORAS", "12"))
 CHARLA_TTL = 3 * 24 * 3600          # igual que el historial del bot
 MENSAJES_EQUIPO_MAX = 30
@@ -142,6 +149,34 @@ def obtener_verificaciones() -> list:
         return []
 
 
+def _ticket(pedido: dict) -> str:
+    t = secrets.token_urlsafe(32)
+    _redis("SET", f"panel:{t}", json.dumps(pedido, ensure_ascii=False), "EX", "120")
+    return t
+
+
+def _mandar_por_bot(numero: str, texto: str) -> tuple:
+    t = _ticket({"accion": "enviar", "numero": numero, "texto": texto})
+    try:
+        r = requests.post(f"{BOT_URL}/panel/enviar/{t}", timeout=BOT_TIMEOUT)
+        datos = r.json()
+        return bool(datos.get("ok")), datos.get("mensaje", "")
+    except Exception as e:
+        logger.error(f"El bot no respondio al envio del panel: {e}")
+        return False, "El bot no respondió. Probá de nuevo en un minuto."
+
+
+def _mandar_directo(numero: str, texto: str) -> tuple:
+    r = requests.post(f"{GRAPH}/{WHATSAPP_PHONE_ID}/messages",
+                      headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
+                      json={"messaging_product": "whatsapp", "to": numero, "text": {"body": texto}},
+                      timeout=15)
+    if r.status_code >= 400:
+        logger.error(f"No se pudo enviar desde el panel ({r.status_code}): {r.text}")
+        return False, "WhatsApp no aceptó el mensaje. Probá de nuevo en un rato."
+    return True, "Enviado."
+
+
 def _pausar(numero: str, quien: str):
     dato = json.dumps({"quien": quien, "hasta": int(time.time() + PAUSA_HORAS * 3600)})
     _redis("SET", f"pausa:{numero}", dato, "EX", str(int(PAUSA_HORAS * 3600)))
@@ -157,8 +192,6 @@ def enviar(numero: str, texto: str, quien: str) -> tuple:
         return False, "El mensaje está vacío."
     if len(texto) > 4000:
         return False, "El mensaje es muy largo (máximo 4000 caracteres)."
-    if not (WHATSAPP_TOKEN and WHATSAPP_PHONE_ID):
-        return False, "Para contestar desde el panel, cargá WHATSAPP_TOKEN y WHATSAPP_PHONE_ID en este servicio."
     h = _redis("GET", f"hist:{numero}")
     estado = _json(h, None)
     if not isinstance(estado, dict):
@@ -167,18 +200,21 @@ def enviar(numero: str, texto: str, quien: str) -> tuple:
     if not ult or time.time() - ult >= VENTANA_24H:
         return False, ("Pasaron más de 24 h desde el último mensaje del cliente: WhatsApp no deja escribirle "
                        "texto libre hasta que vuelva a escribir.")
-    r = requests.post(f"{GRAPH}/{WHATSAPP_PHONE_ID}/messages",
-                      headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
-                      json={"messaging_product": "whatsapp", "to": numero, "text": {"body": texto}},
-                      timeout=15)
-    if r.status_code >= 400:
-        logger.error(f"No se pudo enviar desde el panel ({r.status_code}): {r.text}")
-        return False, "WhatsApp no aceptó el mensaje. Probá de nuevo en un rato."
+    # se pausa antes de mandar, asi el bot no contesta en el medio
+    ya_pausado = _redis("GET", f"pausa:{numero}")
+    _pausar(numero, quien)
+    if WHATSAPP_TOKEN and WHATSAPP_PHONE_ID:
+        ok, msg = _mandar_directo(numero, texto)
+    else:
+        ok, msg = _mandar_por_bot(numero, texto)
+    if not ok:
+        if not ya_pausado:
+            _redis("DEL", f"pausa:{numero}")   # no salio: el bot sigue atendiendo
+        return False, msg
     equipo = _json(_redis("GET", f"equipo:{numero}"), [])
     equipo.append({"tipo": "equipo", "texto": texto, "ts": int(time.time()), "quien": quien})
     _redis("SET", f"equipo:{numero}", json.dumps(equipo[-MENSAJES_EQUIPO_MAX:], ensure_ascii=False),
            "EX", str(CHARLA_TTL))
-    _pausar(numero, quien)
     return True, "Enviado."
 
 
@@ -510,7 +546,15 @@ def foto(media_id):
     if not re.fullmatch(r"[\w.-]{1,80}", media_id):
         return Response("Id inválido", 400)
     if not WHATSAPP_TOKEN:
-        return Response("Para ver las fotos, cargá WHATSAPP_TOKEN en el servicio del dashboard.", 503)
+        try:
+            r = requests.get(f"{BOT_URL}/panel/foto/{_ticket({'accion': 'foto', 'media': media_id})}",
+                             timeout=BOT_TIMEOUT)
+        except Exception as e:
+            logger.error(f"El bot no respondio la foto {media_id}: {e}")
+            return Response("No se pudo traer la foto. Probá de nuevo en un rato.", 502)
+        return Response(r.content, r.status_code,
+                        {"Content-Type": r.headers.get("Content-Type", "application/octet-stream"),
+                         "Cache-Control": "private, no-store"})
     auth = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
     try:
         info = requests.get(f"{GRAPH}/{media_id}", headers=auth, timeout=10)
@@ -559,7 +603,7 @@ def selftest():
         status_code, text = 200, ""
 
         def json(self):
-            return {"messages": [{"id": "wamid.X"}]}
+            return {"messages": [{"id": "wamid.X"}], "ok": True, "mensaje": "Enviado."}
 
     orig = (UPSTASH_URL, UPSTASH_TOKEN, ADMIN_USER, ADMIN_PASSWORD, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, _redis)
     orig_post = requests.post
@@ -599,6 +643,19 @@ def selftest():
         assert not r["ok"] and "24 h" in r["mensaje"]                               # fuera de la ventana
         assert not c.post("/api/enviar", json={"numero": "abc", "texto": "x"}, headers=h).get_json()["ok"]
         assert c.post("/api/pausa", json={"numero": "5493411111111", "pausar": False}, headers=h).get_json()["ok"]
+        # sin token en este servicio: el envio lo hace el bot, con un ticket en Redis
+        WHATSAPP_TOKEN = ""
+        r = c.post("/api/enviar", json={"numero": "5493411111111", "texto": "por el bot"}, headers=h).get_json()
+        assert r["ok"], r
+        url_bot = enviados[-1][0]
+        assert url_bot.startswith(BOT_URL + "/panel/enviar/")
+        pedido = json.loads(base["panel:" + url_bot.rsplit("/", 1)[-1]])
+        assert pedido == {"accion": "enviar", "numero": "5493411111111", "texto": "por el bot"}
+        # si el bot no puede, avisa y no deja al bot pausado
+        base.pop("pausa:5493411111111", None)
+        requests.post = lambda url, **kw: (_ for _ in ()).throw(TimeoutError("dormido"))
+        r = c.post("/api/enviar", json={"numero": "5493411111111", "texto": "x"}, headers=h).get_json()
+        assert not r["ok"] and "bot no respondió" in r["mensaje"] and "pausa:5493411111111" not in base
         assert "pausa:5493411111111" not in base
         assert c.get("/obra/cepe/2026-10-06-clesape-canos.jpg", headers=auth).status_code == 200
         assert c.get("/obra/../wsp_bot.py", headers=auth).status_code == 404

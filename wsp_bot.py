@@ -2277,8 +2277,83 @@ def _ts_mensaje(body: dict) -> float:
         return time.time()
 
 
+# ------------------- pedidos del panel -------------------
+# El panel (otro servicio) no tiene el token de WhatsApp: cuando alguien del equipo
+# contesta o quiere ver una foto, el panel deja el pedido en Redis bajo una clave
+# al azar ("panel:<ticket>", vence en 2 min) y llama a /panel/<accion>/<ticket>.
+# El bot solo hace lo que dice ese pedido y lo borra: sin el ticket (que solo
+# puede crear quien tiene acceso a Redis) no se puede mandar ni ver nada.
+_TICKET_RX = re.compile(r"^[A-Za-z0-9_-]{32,64}$")
+
+
+def _pedido_panel(ticket: str, accion: str):
+    if not _TICKET_RX.match(ticket or "") or not (UPSTASH_URL and UPSTASH_TOKEN):
+        return None
+    try:
+        raw = _redis("GET", f"panel:{ticket}")
+        if raw:
+            _redis("DEL", f"panel:{ticket}")   # se usa una sola vez
+        pedido = json.loads(raw) if raw else None
+    except Exception as e:
+        logger.error(f"No se pudo leer el pedido del panel: {e}")
+        return None
+    return pedido if isinstance(pedido, dict) and pedido.get("accion") == accion else None
+
+
+def panel_enviar(ticket: str) -> tuple:
+    """(status, dict). Manda por WhatsApp el texto que escribio el equipo."""
+    pedido = _pedido_panel(ticket, "enviar")
+    if not pedido:
+        return 404, {"ok": False, "mensaje": "Pedido inválido o vencido."}
+    numero, texto = str(pedido.get("numero", "")), str(pedido.get("texto", "")).strip()
+    if not re.fullmatch(r"\d{8,15}", numero) or not texto:
+        return 400, {"ok": False, "mensaje": "Pedido incompleto."}
+    try:
+        r = requests.post(GRAPH_URL, headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
+                          json={"messaging_product": "whatsapp", "to": numero, "text": {"body": texto[:4096]}},
+                          timeout=15)
+    except Exception as e:
+        logger.error(f"Panel: no se pudo enviar a {numero}: {e}")
+        return 502, {"ok": False, "mensaje": "No se pudo conectar con WhatsApp."}
+    if r.status_code >= 400:
+        logger.error(f"Panel: WhatsApp rechazo el mensaje a {numero} ({r.status_code}): {r.text}")
+        return 502, {"ok": False, "mensaje": "WhatsApp no aceptó el mensaje."}
+    logger.info(f"Panel: mensaje del equipo enviado a {numero}")
+    return 200, {"ok": True, "mensaje": "Enviado."}
+
+
+def panel_foto(ticket: str) -> tuple:
+    """(status, tipo, bytes) de una foto que mando el cliente (WhatsApp la guarda ~30 dias)."""
+    pedido = _pedido_panel(ticket, "foto")
+    media = str((pedido or {}).get("media", ""))
+    if not re.fullmatch(r"[\w.-]{1,80}", media):
+        return 404, "text/plain; charset=utf-8", "Pedido inválido o vencido.".encode()
+    auth = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
+    try:
+        info = requests.get(f"https://graph.facebook.com/v20.0/{media}", headers=auth, timeout=10)
+        if info.status_code != 200:
+            return 404, "text/plain; charset=utf-8", "WhatsApp ya no tiene esta foto.".encode()
+        archivo = requests.get(info.json()["url"], headers=auth, timeout=20)
+        archivo.raise_for_status()
+    except Exception as e:
+        logger.error(f"Panel: no se pudo traer la foto {media}: {e}")
+        return 502, "text/plain; charset=utf-8", "No se pudo traer la foto.".encode()
+    return 200, archivo.headers.get("Content-Type", "application/octet-stream"), archivo.content
+
+
 class Handler(BaseHTTPRequestHandler):
+    def _responder_panel(self, status: int, tipo: str, cuerpo: bytes):
+        self.send_response(status)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
     def do_GET(self):
+        ruta = urlparse(self.path).path
+        if ruta.startswith("/panel/foto/"):
+            self._responder_panel(*panel_foto(ruta.rsplit("/", 1)[-1]))
+            return
         if urlparse(self.path).path.rstrip("/") == "/salud":
             self.send_response(200)
             self.end_headers()
@@ -2297,6 +2372,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         crudo = self.rfile.read(length)
+        ruta = urlparse(self.path).path
+        if ruta.startswith("/panel/enviar/"):
+            status, datos = panel_enviar(ruta.rsplit("/", 1)[-1])
+            self._responder_panel(status, "application/json", json.dumps(datos).encode())
+            return
         self.send_response(200)
         self.end_headers()
 
@@ -2953,6 +3033,44 @@ def selftest():
         assert build_reply("como viene la obra?", nm)                        # sin pausa, vuelve a contestar
         r = build_reply("tenes fotos?", nm)
         assert historial[nm]["_chat_log"][-1].get("obra") or "más reciente" in r
+
+        # --- pedidos del panel (enviar / ver foto) con un ticket de un solo uso ---
+        base2, llamadas2 = {}, []
+
+        def falso_redis2(*c):
+            if c[0] == "GET":
+                return base2.get(c[1])
+            if c[0] == "DEL":
+                return int(base2.pop(c[1], None) is not None)
+            return "OK"
+
+        class _R2:
+            status_code, text, content, headers = 200, "", b"JPG", {"Content-Type": "image/jpeg"}
+
+            def json(self):
+                return {"url": "https://lookaside.example/x"}
+
+            def raise_for_status(self):
+                pass
+        orig_post, orig_get = requests.post, requests.get
+        globals().update(UPSTASH_URL="http://x", UPSTASH_TOKEN="x", _redis=falso_redis2)
+        requests.post = lambda url, **kw: (llamadas2.append(("post", url, kw)), _R2())[1]
+        requests.get = lambda url, **kw: (llamadas2.append(("get", url, kw)), _R2())[1]
+        try:
+            tk = "a" * 40
+            base2["panel:" + tk] = json.dumps({"accion": "enviar", "numero": "5493411111111", "texto": "Hola!"})
+            assert panel_enviar(tk) == (200, {"ok": True, "mensaje": "Enviado."})
+            assert llamadas2[-1][2]["json"]["text"]["body"] == "Hola!"
+            assert panel_enviar(tk)[0] == 404                                  # el ticket se usa una vez
+            assert panel_enviar("corto")[0] == 404
+            base2["panel:" + tk] = json.dumps({"accion": "foto", "media": "M1"})
+            assert panel_enviar(tk)[0] == 404 and ("panel:" + tk) not in base2   # accion equivocada
+            base2["panel:" + tk] = json.dumps({"accion": "foto", "media": "M1"})
+            assert panel_foto(tk) == (200, "image/jpeg", b"JPG")
+            assert panel_foto(tk)[0] == 404
+        finally:
+            globals().update(UPSTASH_URL=orig_url, UPSTASH_TOKEN=orig_tok, _redis=orig_redis)
+            requests.post, requests.get = orig_post, orig_get
 
         # envio: la foto se sube una sola vez a WhatsApp y despues se reusa
         llamadas = []

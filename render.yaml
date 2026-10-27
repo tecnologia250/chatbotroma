@@ -44,10 +44,8 @@ services:
         sync: false
       - key: DASHBOARD_PASSWORD
         sync: false
-      # Para ver las fotos y contestar desde el panel: los mismos valores que el bot
-      - key: WHATSAPP_TOKEN
-        sync: false
-      - key: WHATSAPP_PHONE_ID
-        sync: false
+      # Para contestar y ver fotos, el panel se lo pide al bot (no necesita el token de WhatsApp)
+      - key: BOT_URL
+        value: https://chatbotroma.onrender.com
       - key: PAUSA_HORAS       # horas que el bot queda en silencio cuando contesta una persona
         value: 12
