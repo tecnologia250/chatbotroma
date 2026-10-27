@@ -16,6 +16,7 @@ Local (PowerShell):
     python wsp_bot.py
     # exponer el puerto 8000 con: ngrok http 8000
 """
+import datetime
 import hashlib
 import hmac
 import json
@@ -131,6 +132,65 @@ def _redis(*cmd) -> object:
     return r.json().get("result")
 
 
+# ------------------- memoria de cada cliente (largo plazo) -------------------
+# La charla (hist:<numero>) vive 3 dias y trae el historial de mensajes para el
+# panel. Lo que el bot necesita recordar de cada cliente por mas tiempo va aparte,
+# en mem:<numero>, y bien compacto (menos de 1 KB por cliente; 1.600 clientes
+# entran en ~1,5 MB):
+#   d: que temas ya le contamos y cuando {clave de 12 letras: timestamp}
+#   f: fotos de obra que ya vio (codigos de 8 letras)
+#   p: como estaba su barrio la ultima vez que le contamos (para decirle solo lo que cambio)
+# Nada de datos personales: ni nombre, ni DNI, ni el texto de los mensajes.
+MEMORIA_TTL = 365 * 24 * 3600   # se renueva cada vez que escribe
+MEMORIA_DICHOS = 30             # temas recordados por cliente
+MEMORIA_DICHOS_DIAS = 7         # pasada una semana, se le vuelve a contar completo
+MEMORIA_FOTOS = 15              # fotos vistas recordadas
+CHAT_LOG_MAX = 30               # mensajes que se guardan para el panel
+CHAT_LOG_LARGO = 700            # caracteres por mensaje en el panel
+
+
+def _memoria_de(estado: dict) -> dict:
+    ahora = estado.get("visto") or time.time()
+    d = {k: int(v) for k, v in (estado.get("dichos") or {}).items()
+         if ahora - v <= MEMORIA_DICHOS_DIAS * 86400}
+    mem = {"d": d, "f": (estado.get("fotos_vistas") or [])[-MEMORIA_FOTOS:],
+           "p": estado.get("proyectos") or {}}
+    return {k: v for k, v in mem.items() if v}
+
+
+def _aplicar_memoria(estado: dict, mem: dict):
+    estado["dichos"] = dict(mem.get("d") or {})
+    estado["fotos_vistas"] = list(mem.get("f") or [])
+    estado["proyectos"] = dict(mem.get("p") or {})
+
+
+def cargar_memoria(numero: str) -> dict | None:
+    if not (UPSTASH_URL and UPSTASH_TOKEN):
+        return None
+    try:
+        raw = _redis("GET", f"mem:{numero}")
+        return json.loads(raw) if raw else None
+    except Exception as e:
+        logger.error(f"Redis GET memoria fallo: {e}")
+        return None
+
+
+def guardar_memoria(numero: str, estado: dict):
+    """Solo se escribe si cambio algo (ahorra comandos de Redis)."""
+    if not (UPSTASH_URL and UPSTASH_TOKEN) or not estado.get("cliente"):
+        return
+    crudo = json.dumps(_memoria_de(estado), separators=(",", ":"), ensure_ascii=False)
+    firma = hashlib.md5(crudo.encode()).hexdigest()[:8]
+    dia = int((estado.get("visto") or time.time()) // 86400)
+    if firma == estado.get("_mem") and dia == estado.get("_mem_dia"):
+        return   # igual que lo guardado (y ya se renovo hoy el vencimiento)
+    try:
+        _redis("SET", f"mem:{numero}", crudo, "EX", str(MEMORIA_TTL))
+        estado["_mem"], estado["_mem_dia"] = firma, dia
+    except Exception as e:
+        logger.error(f"Redis SET memoria fallo: {e}")
+
+
 def cargar_estado(numero: str) -> dict | None:
     if not (UPSTASH_URL and UPSTASH_TOKEN):
         return None
@@ -146,7 +206,8 @@ def guardar_estado(numero: str, estado: dict):
     if not (UPSTASH_URL and UPSTASH_TOKEN):
         return
     try:
-        _redis("SET", f"hist:{numero}", json.dumps(estado), "EX", str(ESTADO_TTL))
+        _redis("SET", f"hist:{numero}", json.dumps(estado, separators=(",", ":"), ensure_ascii=False),
+               "EX", str(ESTADO_TTL))
     except Exception as e:
         logger.error(f"Redis SET fallo: {e}")
 
@@ -595,9 +656,14 @@ def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
         viejo = None
     elif viejo.get("fuente", "panel") != nuevo["fuente"]:
         viejo = None  # cambio de fuente (panel -> portal): los numeros no se comparan
+    hoy = int((estado.get("visto") or time.time()) // 86400)
+    nuevo["t"] = hoy   # dia en que se lo contamos
     estado["proyectos"][p["nombre"]] = nuevo
 
-    if forzar or viejo is None:
+    # Si hace mas de una semana que no le contamos nada y no hubo cambios, el
+    # "sigue igual" no le sirve (no se acuerda): va el informe completo.
+    hace_mucho = viejo is not None and hoy - viejo.get("t", hoy) > MEMORIA_DICHOS_DIAS
+    if forzar or viejo is None or (hace_mucho and not _cambios(viejo, nuevo)):
         estado["ofreci_detalle"] = False
         return format_postventa_reply(p)
 
@@ -616,6 +682,138 @@ def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
         return random.choice(_SIN_NOVEDAD)
     estado["ofreci_detalle"] = False
     return "Desde la última vez que hablamos: " + "; ".join(ch) + ". El resto sigue igual."
+
+
+# ------------------- fotos de obra -------------------
+# Cuando el cliente pregunta por la obra de su barrio (o pide fotos), el bot le
+# manda la foto de obra mas reciente del portal de ese barrio. Cada foto se manda
+# una sola vez por charla: si ya la vio, no se la repite.
+FOTO_MARCA = "<<foto:{barrio}|{fid}>>"
+FOTO_RX = re.compile(r"^<<foto:(.+?)\|(.+?)>>$")
+_PIDE_FOTO = re.compile(r"\bfotos?\b|\bimagen(es)?\b|\bfotito|como\s+se\s+ve|\bver\s+(como|el\s+barrio|la\s+obra)")
+# Rubros de las fotos, para mandar la de lo que pregunto ("y la luz?" -> red electrica)
+_GRUPOS_FOTO = {
+    "electrica": re.compile(r"electr|\bluz\b|transformador|alumbrado|media\s+tension|columna|tendido"),
+    "cloaca": re.compile(r"cloac"),
+    "agua": re.compile(r"\bagua\b|impulsi"),
+    "pluvial": re.compile(r"pluvial|alcantar|desag"),
+    "cooperativa": re.compile(r"clesape|cooperativa"),
+    "gas": re.compile(r"\bgas\b"),
+    "calles": re.compile(r"calle|calzad|asfalt|cordon|adoquin|pavim"),
+    "forestacion": re.compile(r"forest|arbol"),
+}
+
+
+def _grupos_foto(texto: str) -> set:
+    t = _n(texto)
+    return {g for g, rx in _GRUPOS_FOTO.items() if rx.search(t)}
+
+
+def _id_corto(fid: str) -> str:
+    """Las fotos vistas se guardan como un codigo de 8 letras, no la ruta entera."""
+    return hashlib.md5(fid.encode()).hexdigest()[:8]
+
+
+def _texto_foto(f: dict) -> str:
+    return f"{f.get('texto', '').rstrip('.')} ({f.get('fecha', '')})."
+
+
+def _foto_obra(cliente: dict, estado: dict, temas: str = "", pedida: bool = False) -> str:
+    """Mensaje extra con la foto de obra que corresponde ("" si no hay ninguna
+    nueva para este cliente). `temas`: de que pregunto (para elegir el rubro).
+    `pedida`: pidio fotos explicitamente, asi que si no hay se lo decimos."""
+    portal = _portal_cliente(cliente)
+    fs = portales.fotos(portal) if portal else []
+    barrio = _barrio(cliente)
+    if not fs:
+        return (f"Por ahora no tengo fotos de obra de {barrio} para mandarte por acá."
+                if pedida else "")
+    grupos = _grupos_foto(temas) if temas else set()
+    if grupos:
+        fs = [f for f in fs if grupos & _grupos_foto(f.get("rubro", "") + " " + f.get("texto", ""))]
+        if not fs:
+            return "Por ahora no tengo fotos recientes de esa parte de la obra." if pedida else ""
+    vistas = estado.setdefault("fotos_vistas", [])
+    nueva = next((f for f in fs if _id_corto(portales.foto_id(f)) not in vistas), None)
+    if nueva is None:
+        if pedida:
+            return (f"La foto más reciente que tengo es la que te mandé: {_minuscula(_texto_foto(fs[0]))} "
+                    "Cuando haya una nueva, te la paso.")
+        return ""
+    vistas.append(_id_corto(portales.foto_id(nueva)))
+    del vistas[:-MEMORIA_FOTOS]
+    marca = FOTO_MARCA.format(barrio=portal["barrio"], fid=portales.foto_id(nueva))
+    primera = not vistas[:-1]
+    if pedida:
+        intro = "Te paso la última foto de la obra:" if primera else "Te paso otra foto reciente de la obra:"
+    else:
+        intro = "Te dejo la última foto de obra:" if primera else "Te dejo otra foto reciente de la obra:"
+    return intro + MSG_SEP + marca
+
+
+def _con_foto(resp: str, cliente: dict, estado: dict, temas: str = "") -> str:
+    extra = _foto_obra(cliente, estado, temas) if resp else ""
+    return resp + MSG_SEP + extra if extra else resp
+
+
+# ------------------- memoria de la charla: no repetir -------------------
+# El bot recuerda que le conto a cada cliente (mientras dura la charla en Redis,
+# ESTADO_TTL). Si vuelve a preguntar lo mismo y la informacion no cambio, no se
+# la manda entera de nuevo: le dice que sigue igual y le ofrece repetirsela. Si
+# los datos cambiaron (otro porcentaje, otra novedad), se contesta completo.
+# Pide que se lo repitan, o insiste/duda ("algo debe faltar", "pero..."): ahi se
+# le contesta completo, como haria una persona que vuelve a explicar.
+_PIDE_REPETIR = re.compile(r"repet|de nuevo|otra vez|devuelta|de vuelta|no (lo |la |te )?(vi|lei|entendi)\b|"
+                           r"volve(s|r)? a (decir|contar|pasar|mandar)|no entiendo|explica|"
+                           r"algo (debe|tiene que|tendria que) faltar|\bpero\b|\bsegur[oa]\b|no puede ser")
+_YA_TE_CONTE = [
+    "Eso ya te lo conté {cuando} y sigue igual, no hubo cambios desde entonces. Si querés, te lo paso de nuevo.",
+    "Te lo comenté {cuando}: por ahora no cambió nada. Si querés que te lo repita, decime.",
+]
+_TZ_AR = datetime.timezone(datetime.timedelta(hours=-3))
+_DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+
+def _cuando(ts: float, ahora: float) -> str:
+    if ahora - ts < 3 * 3600:
+        return "recién"
+    d, h = (datetime.datetime.fromtimestamp(x, _TZ_AR).date() for x in (ts, ahora))
+    if d == h:
+        return "hoy más temprano"
+    if (h - d).days == 1:
+        return "ayer"
+    return f"el {_DIAS[d.weekday()]} {d.day:02d}/{d.month:02d}"
+
+
+def _clave(resp: str, tema: str) -> str:
+    """Identidad de lo que se conto: el tema y los datos. Las respuestas con
+    variantes al azar (fecha) se comparan por sus numeros."""
+    datos = " ".join(re.findall(r"\d+", resp)) if tema.startswith("fecha") else _n(resp.split(MSG_SEP)[0])
+    return hashlib.md5(f"{tema}|{datos}".encode()).hexdigest()[:12]
+
+
+def _recordar(resp: str, estado: dict, tema: str):
+    if not resp:
+        return
+    dichos = estado.setdefault("dichos", {})
+    dichos[_clave(resp, tema)] = int(estado.get("visto") or time.time())
+    if len(dichos) > MEMORIA_DICHOS:
+        for k in sorted(dichos, key=dichos.get)[:len(dichos) - MEMORIA_DICHOS]:
+            dichos.pop(k)
+
+
+def _sin_repetir(resp: str, estado: dict, text_in: str, tema: str) -> str:
+    if not resp:
+        return resp
+    dicho = estado.setdefault("dichos", {}).get(_clave(resp, tema))
+    ahora = estado.get("visto") or time.time()
+    if dicho and ahora - dicho > MEMORIA_DICHOS_DIAS * 86400:
+        dicho = None   # hace mas de una semana: se lo contamos completo de nuevo
+    if dicho and not _PIDE_REPETIR.search(_n(text_in)):
+        estado["repetir"] = resp
+        return random.choice(_YA_TE_CONTE).format(cuando=_cuando(dicho, estado.get("visto") or time.time()))
+    _recordar(resp, estado, tema)
+    return resp
 
 
 # ------------------- temas de atencion al cliente -------------------
@@ -1098,7 +1296,9 @@ def _ubicar(filas: list, estado: dict, saludo=None, avance: bool = True) -> str:
     estado["mis_lotes"] = previos + mis
     texto = saludo(cliente) if callable(saludo) else (saludo or _saludo(cliente))
     if avance:
-        texto += "\n\n" + _avance_para(cliente, estado, forzar=True)
+        av = _avance_para(cliente, estado, forzar=True)
+        _recordar(av, estado, "avance")
+        texto += "\n\n" + av
     otros = [_proyecto_lindo(b) for b in barrios[1:]]
     if otros:
         texto += (f"\n\nTambién veo {'un lote tuyo' if len(otros) == 1 else 'lotes tuyos'} en "
@@ -1150,8 +1350,9 @@ def _cambio_de_lote(text_in: str, estado: dict):
         estado["cliente"] = nuevo
         nom = _nombre(nuevo)
         hola = f"¡Listo, {nom}!" if nom else "¡Listo!"
-        return (f"{hola} Ahora te ubiqué en {_barrio(nuevo)}.\n\n"
-                + _avance_para(nuevo, estado, forzar=True))
+        av = _avance_para(nuevo, estado, forzar=True)
+        _recordar(av, estado, "avance")
+        return _con_foto(f"{hola} Ahora te ubiqué en {_barrio(nuevo)}.\n\n" + av, nuevo, estado)
 
     if nombrados:
         estado["cambio"] = nombrados
@@ -1642,24 +1843,38 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
     # vuelve a activar si corresponde.
     ofrecido = estado.get("ofreci_detalle", False)
     estado["ofreci_detalle"] = False
+    # Lo que le ofrecimos repetir ("eso ya te lo conte... si queres te lo paso de
+    # nuevo"): tambien vale solo para el mensaje siguiente.
+    repetir = estado.pop("repetir", None)
 
     # Si vuelve tras una pausa larga (o un redeploy), se re-presenta y le cuenta
     # SOLO lo que cambio desde la ultima vez (o que no hubo novedades), sin repetir
     # todo el detalle.
     if reengancha:
-        return _rehola(cliente) + "\n\n" + _avance_para(cliente, estado, forzar=False)
+        return _con_foto(_rehola(cliente) + "\n\n" + _avance(cliente, estado, False, text_in), cliente, estado)
+
+    # "dale/si/porfa" despues de que ofrecimos repetir lo que ya le contamos
+    if repetir and _AFIRMA.search(text_in) and not _PIDE_DETALLE.search(text_in):
+        return repetir
 
     # "dale/si/porfa" despues de que ofrecimos pasar el detalle
     if ofrecido and _AFIRMA.search(text_in) and not _PIDE_DETALLE.search(text_in):
-        return _avance_para(cliente, estado, forzar=True)
+        r = _avance_para(cliente, estado, forzar=True)
+        _recordar(r, estado, "avance")
+        return _con_foto(r, cliente, estado)
 
     # Primero lo que se deriva al equipo (inquietudes, pagos, etc.): "hace un año
     # que espero el agua" va al equipo aunque nombre un rubro.
     tema = _clasificar(text_in)
 
+    # Pide fotos de la obra ("tenes fotos?", "mandame una foto de la luz").
+    if _PIDE_FOTO.search(_n(text_in)) and tema not in (
+            "inquietud", "humano", "equipo", "pagos", "comercial", "visita", "garantia"):
+        return _foto_obra(cliente, estado, temas=text_in, pedida=True)
+
     # La escritura: en que etapa esta, nunca plazos.
     if tema == "escritura" and _pide_info_escritura(text_in):
-        return _escritura_reply(cliente)
+        return _sin_repetir(_escritura_reply(cliente), estado, text_in, "escritura")
 
     # Barrios con portal: las preguntas frecuentes ya tienen respuesta aprobada
     # por la empresa (por que se demoro, cuando hay luz, posesion, escritura,
@@ -1668,7 +1883,7 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
     if portal and tema not in ("inquietud", "humano", "equipo", "pagos", "comercial", "visita", "garantia", "gracias"):
         resp = _respuesta_portal(portal, text_in, tema)
         if resp:
-            return resp
+            return _sin_repetir(resp, estado, text_in, "portal")
 
     if tema in ("humano", "equipo"):
         resto = _sin_pedido_de_persona(text_in)
@@ -1685,7 +1900,7 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
         return msg
 
     if tema == "gestion":
-        return _gestion_reply(cliente)
+        return _sin_repetir(_gestion_reply(cliente), estado, text_in, "gestion")
 
     # Pregunta por un rubro puntual. Si ademas pregunta "cuando", combinamos: sin
     # fecha, pero con el estado de ESE rubro (no el resumen general).
@@ -1693,12 +1908,15 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
     if err:
         return err
     if items:
-        return _fecha_rubro_reply(items) if tema == "fecha" else _rubro_reply(items)
+        r = _fecha_rubro_reply(items) if tema == "fecha" else _rubro_reply(items)
+        temas = " ".join(str(i[0]) for i in items) + " " + text_in
+        clave = "fecha_rubro" if tema == "fecha" else "rubro"
+        return _con_foto(_sin_repetir(r, estado, text_in, clave), cliente, estado, temas)
 
     if tema == "fecha":
-        return _fecha_reply(cliente)
+        return _sin_repetir(_fecha_reply(cliente), estado, text_in, "fecha")
     if tema == "que_falta":
-        return _que_falta(cliente)
+        return _con_foto(_sin_repetir(_que_falta(cliente), estado, text_in, "que_falta"), cliente, estado)
     if tema == "gracias":
         return random.choice(_GRACIAS)
 
@@ -1706,8 +1924,18 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
     propio = cliente.get("Proyecto") in clientes.match_proyectos(text_in)
     forzar = bool(_PIDE_DETALLE.search(text_in)) or propio
     if forzar or _PIDE_AVANCE.search(_n(text_in)):
-        return _avance_para(cliente, estado, forzar=forzar)
+        return _con_foto(_avance(cliente, estado, forzar, text_in), cliente, estado)
     return random.choice(_NO_ENTENDI)
+
+
+def _avance(cliente: dict, estado: dict, forzar: bool, text_in: str) -> str:
+    """El avance del barrio sin repetir lo que ya le contamos. Si pidio el detalle
+    completo ("pasame todo", "repetime") se lo damos entero igual."""
+    r = _avance_para(cliente, estado, forzar=forzar)
+    if r.startswith("Te cuento cómo viene") and not _PIDE_DETALLE.search(text_in):
+        return _sin_repetir(r, estado, text_in, "avance")
+    _recordar(r, estado, "avance")
+    return r
 
 
 def build_reply(text_in: str, from_number: str, ahora: float | None = None):
@@ -1723,6 +1951,10 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
             estado["cliente"] = ver["cliente"]
             estado["mis_lotes"] = ver.get("mis_lotes", [])
             estado["nombre_dado"] = ver.get("nombre", "")
+            # lo que recordamos de charlas anteriores (que le contamos, que fotos vio)
+            mem = cargar_memoria(from_number)
+            if mem:
+                _aplicar_memoria(estado, mem)
     if estado.get("cliente"):  # estados viejos en Redis guardaban la fila entera
         estado["cliente"] = _recortar(estado["cliente"])
     # Reenganche: cliente ya identificado que vuelve a escribir despues de un rato.
@@ -1762,11 +1994,115 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
                                 "ts": int(ahora)})
     if respuesta:
         estado["respondido"] = time.time()
-        estado["_chat_log"].append({"tipo": "bot", "texto": respuesta.replace(MSG_SEP, "\n"),
+        texto_bot = _para_log(respuesta)
+        if len(texto_bot) > CHAT_LOG_LARGO:
+            texto_bot = texto_bot[:CHAT_LOG_LARGO - 1].rstrip() + "…"
+        estado["_chat_log"].append({"tipo": "bot", "texto": texto_bot,
                                     "ts": int(estado["respondido"])})
+    del estado["_chat_log"][:-CHAT_LOG_MAX]
 
+    guardar_memoria(from_number, estado)   # antes, asi la firma queda en la charla
     guardar_estado(from_number, estado)
+    _limpiar_ram(ahora)
     return respuesta
+
+
+_ultima_limpieza = [0.0]
+
+
+def _limpiar_ram(ahora: float):
+    """Las charlas quietas hace mas de 2 h salen de la RAM (siguen en Redis), asi
+    el proceso no crece con cada cliente que escribe."""
+    if not (UPSTASH_URL and UPSTASH_TOKEN) or ahora - _ultima_limpieza[0] < 600:
+        return
+    _ultima_limpieza[0] = ahora
+    for num in [n for n, e in historial.items() if ahora - e.get("visto", 0) > 2 * 3600]:
+        historial.pop(num, None)
+
+
+def _para_log(respuesta: str) -> str:
+    """Texto para el historial del dashboard: las fotos como una etiqueta."""
+    partes = []
+    for parte in respuesta.split(MSG_SEP):
+        m = FOTO_RX.match(parte.strip())
+        if m:
+            f = portales.foto_por_id(portales.portal_de(m.group(1)), m.group(2))
+            parte = f"(foto de obra: {_texto_foto(f)})" if f else "(foto de obra)"
+        partes.append(parte)
+    return "\n".join(partes)
+
+
+# Fotos: se suben una vez a WhatsApp y se reusa el id (Meta lo guarda 30 dias;
+# lo usamos hasta 25 para no rozar el vencimiento).
+MEDIA_URL = f"https://graph.facebook.com/v20.0/{WHATSAPP_PHONE_ID}/media"
+MEDIA_TTL = 25 * 24 * 3600
+_media_cache = {}
+
+
+def _bytes_foto(f: dict):
+    ruta = portales.ruta_foto(f)
+    if ruta:
+        with open(ruta, "rb") as fh:
+            return fh.read()
+    if f.get("drive_id"):
+        r = requests.get("https://drive.google.com/uc", params={"export": "download", "id": f["drive_id"]},
+                         timeout=30)
+        if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/"):
+            return r.content
+        logger.error(f"No se pudo bajar la foto de Drive {f['drive_id']} ({r.status_code})")
+    return None
+
+
+def _media_id(barrio: str, fid: str):
+    clave = f"media:{barrio}|{fid}"
+    mid, vence = _media_cache.get(clave, (None, 0))
+    if mid and vence > time.time():
+        return mid
+    if UPSTASH_URL and UPSTASH_TOKEN:
+        try:
+            mid = _redis("GET", clave)
+            if mid:
+                _media_cache[clave] = (mid, time.time() + 3600)
+                return mid
+        except Exception as e:
+            logger.error(f"Redis GET media fallo: {e}")
+    f = portales.foto_por_id(portales.portal_de(barrio), fid)
+    datos = _bytes_foto(f) if f else None
+    if not datos:
+        return None
+    r = requests.post(MEDIA_URL, headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
+                      data={"messaging_product": "whatsapp", "type": "image/jpeg"},
+                      files={"file": (os.path.basename(fid) or "foto.jpg", datos, "image/jpeg")}, timeout=60)
+    if r.status_code >= 400:
+        logger.error(f"No se pudo subir la foto a WhatsApp ({r.status_code}): {r.text}")
+        return None
+    mid = r.json().get("id")
+    _media_cache[clave] = (mid, time.time() + MEDIA_TTL)
+    if UPSTASH_URL and UPSTASH_TOKEN:
+        try:
+            _redis("SET", clave, mid, "EX", str(MEDIA_TTL))
+        except Exception as e:
+            logger.error(f"Redis SET media fallo: {e}")
+    return mid
+
+
+def send_whatsapp_image(to: str, barrio: str, fid: str):
+    """Manda una foto de obra, con su descripcion y fecha como epigrafe."""
+    try:
+        mid = _media_id(barrio, fid)
+        if not mid:
+            return
+        f = portales.foto_por_id(portales.portal_de(barrio), fid) or {}
+        resp = requests.post(
+            GRAPH_URL, headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
+            json={"messaging_product": "whatsapp", "to": to, "type": "image",
+                  "image": {"id": mid, "caption": _texto_foto(f) if f else ""}}, timeout=15)
+        if resp.status_code >= 400:
+            logger.error(f"ERROR al enviar foto a WhatsApp ({resp.status_code}): {resp.text}")
+        else:
+            logger.info(f"Foto de obra enviada a {to}: {fid}")
+    except Exception as e:
+        logger.error(f"No se pudo mandar la foto {fid}: {e}")
 
 
 def send_whatsapp_message(to: str, text: str):
@@ -1844,6 +2180,11 @@ def atender(numero: str, msgs: list):
         return
     for parte in partes:
         marcar_leido(ultimo_id)
+        foto = FOTO_RX.match(parte)
+        if foto:
+            time.sleep(random.uniform(1, 2.5))
+            send_whatsapp_image(numero, foto.group(1), foto.group(2))
+            continue
         time.sleep(_tiempo_tipeo(parte))
         send_whatsapp_message(numero, parte)
 
@@ -1984,6 +2325,10 @@ def run(port: int | None = None):
                        "cerca y el despertador de GitHub cubre las esperas largas")
     threading.Thread(target=_vigilar_cola, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+
+
+def _ya_conte(r: str) -> bool:
+    return any(r.startswith(x.split("{")[0]) for x in _YA_TE_CONTE)
 
 
 def selftest():
@@ -2233,15 +2578,19 @@ def selftest():
 
         nc = "5493410000009"
         verificar(nc, "22222222", primero="campo madero 1")  # arranca por Campo Madero
-        assert "fecha" in build_reply("para cuando entregan?", nc).lower()
-        assert "97" in build_reply("para cuando entregan?", nc)  # da el avance, nunca la fecha
+        r = build_reply("para cuando entregan?", nc)
+        assert "fecha" in r.lower() and "97" in r                       # da el avance, nunca la fecha
+        r = build_reply("para cuando entregan?", nc)                    # misma pregunta: no repite todo
+        assert _ya_conte(r) and "recién" in r, r
+        assert "97" in build_reply("dale", nc)                          # pero si lo pide, se lo repite
         assert "40%" in build_reply("como viene el pavimento?", nc)  # rubro puntual
         assert "equipo" in build_reply("tiene garantia?", nc).lower()  # derivacion a garantia
 
         # rubro + "cuando": no repite el estado a secas, aclara que no hay fecha
-        r_como = build_reply("las calles que tal estan?", nc)
+        r_como = build_reply("las calles que tal estan?", nc)        # ya le conto del pavimento
+        assert _ya_conte(r_como), r_como
         r_cuando = build_reply("alguna idea de cuando estarian las calles?", nc)
-        assert "40%" in r_como and "40%" in r_cuando and r_como != r_cuando
+        assert "40%" in r_cuando and r_como != r_cuando
         assert "fecha" in r_cuando.lower()
         # rubros: palabra entera o comienzo de palabra, nunca texto suelto
         assert _grupos_rubro("queda cerca de rosario?") == []
@@ -2338,8 +2687,9 @@ def selftest():
         assert "hídrica" not in r                                   # solo tenia 'na'
         assert "cierre administrativo" in r
         r = build_reply("esta al 99, algo debe faltar", ng)
-        assert r.startswith("La obra ya está terminada.") and "99%" in r
-        assert "99%" in build_reply("la gestion y tramites quiero saber", ng)
+        assert r.startswith("La obra ya está terminada.") and "99%" in r, r
+        assert _ya_conte(build_reply("la gestion y tramites quiero saber", ng))   # ya se lo conto
+        assert "99%" in build_reply("repetime lo de la gestion", ng)            # lo pide: completo
         assert build_reply("pasale mi consulta al equipo", ng) == _HUMANO_PRIMERO   # primero intenta
         r = build_reply("pasale mi consulta al equipo por favor", ng)
         assert CALENDLY_URL in r and "anotada" in r                         # insiste: turno
@@ -2491,6 +2841,99 @@ def selftest():
         assert "convenio eléctrico" in r and "meses" not in r and "10 días" not in r, r
         r = build_reply("como viene?", no)
         assert "10 días" not in r and "instancias técnicas superadas" in r, r
+        assert "no tengo fotos de obra" in build_reply("tenes fotos?", no)   # Origenes no tiene fotos
+
+        # --- fotos de obra (CEPE) y memoria de la charla ---
+        nf = "5493410000032"
+        r = verificar(nf, "44444444", "Mariano Martinez", "quiero saber de mi lote")
+        fid = lambda x: FOTO_MARCA.format(barrio="CEPE", fid=f"cepe/{x}.jpg")   # noqa: E731
+        assert "80%" in r and r.endswith(MSG_SEP + fid("2026-10-06-clesape-canos")), r  # la ultima, aparte
+        assert "Te dejo la última foto de obra:" in r
+        log = historial[nf]["_chat_log"][-1]["texto"]
+        assert "(foto de obra: Carga y retiro de los caños PEAD" in log and "(06/10/2026)" in log and "<<" not in log
+        r = build_reply("como viene la obra?", nf)                          # sin novedades: otra foto
+        assert r.endswith(fid("2026-10-01-electrica-altura")) and "otra foto reciente" in r, r
+        r = build_reply("quiero saber de cepe", nf)                         # mismo informe: no lo repite
+        assert _ya_conte(r) and "80%" not in r and r.endswith(fid("2026-10-01-cloaca-camara")), r
+        r = build_reply("si", nf)
+        assert "80%" in r and "<<foto" not in r                             # lo pidio: completo
+        r = build_reply("tenes fotos de la luz?", nf)
+        assert r.endswith(fid("2026-10-01-electrica-transformador")), r    # foto del rubro
+        r = build_reply("tenes otra foto de la luz?", nf)
+        assert r.startswith("La foto más reciente que tengo es la que te mandé: trabajos") and "<<" not in r, r
+        r = build_reply("hay fotos de los desagues pluviales?", nf)        # la de julio ya no es reciente
+        assert "no tengo fotos recientes" in r and "<<" not in r
+        r = build_reply("como viene la red electrica?", nf)
+        assert "90%" in r and "<<foto" not in r                             # las de luz ya las vio
+        assert _ya_conte(build_reply("y la red electrica como viene?", nf))
+        partes = respuestas_del_lote(nf, [{"texto": "tenes fotos?", "ts": time.time()}])
+        assert partes[-1].startswith("Cuando haya una nueva") or "más reciente" in partes[0], partes
+        assert _cuando(1_800_000_000, 1_800_000_000 + 600) == "recién"
+        assert _cuando(1_800_000_000, 1_800_000_000 + 86400) == "ayer"
+        assert _cuando(1_800_000_000, 1_800_000_000 + 4 * 86400).startswith("el ")
+        # --- memoria de largo plazo (mem:<numero>) con un Redis de mentira ---
+        base = {}
+
+        def falso_redis(*c):
+            if c[0] == "GET":
+                return base.get(c[1])
+            if c[0] == "SET":
+                base[c[1]] = c[2]
+                return "OK"
+            return 0
+        nm = "5493410000033"
+        historial.pop(nm, None)
+        orig_url, orig_tok, orig_redis = UPSTASH_URL, UPSTASH_TOKEN, _redis
+        globals().update(UPSTASH_URL="http://x", UPSTASH_TOKEN="x", _redis=falso_redis)
+        try:
+            t = time.time()
+            for i, m in enumerate(["quiero saber de mi lote", "Mariano Martinez", "44444444", "[[image|B]]", "[[image|S]]"]):
+                build_reply(m, nm, ahora=t + i)
+            assert "mem:" + nm in base and "verificado:" + nm in base
+            mem = base["mem:" + nm]
+            assert len(mem.encode()) < 1000, len(mem)                       # compacta
+            assert "Mariano" not in mem and "44444444" not in mem             # sin datos personales
+            n_sets = len(base)
+            # vuelve a los 4 dias: la charla ya vencio, la memoria no
+            historial.pop(nm, None)
+            base.pop("hist:" + nm)
+            r = build_reply("como viene la obra?", nm, ahora=t + 4 * 86400)
+            assert "80%" not in r and r.split(MSG_SEP)[0].split("\n\n")[-1] in _SIN_NOVEDAD, r   # no repite el informe
+            assert r.endswith("cepe/2026-10-01-electrica-altura.jpg>>"), r    # ni la foto que ya vio
+            # a las dos semanas, el informe completo de nuevo
+            historial.pop(nm, None)
+            base.pop("hist:" + nm)
+            r = build_reply("quiero saber de cepe", nm, ahora=t + 14 * 86400)
+            assert "80%" in r, r
+            assert len(base) == n_sets
+            assert len(json.loads(base["hist:" + nm])["_chat_log"]) <= CHAT_LOG_MAX
+        finally:
+            globals().update(UPSTASH_URL=orig_url, UPSTASH_TOKEN=orig_tok, _redis=orig_redis)
+        # el panel guarda como mucho CHAT_LOG_MAX mensajes por charla
+        for _ in range(CHAT_LOG_MAX):
+            build_reply("gracias!", nm)
+        assert len(historial[nm]["_chat_log"]) == CHAT_LOG_MAX
+
+        # envio: la foto se sube una sola vez a WhatsApp y despues se reusa
+        llamadas = []
+
+        class _Resp:
+            status_code, text = 200, ""
+
+            def json(self):
+                return {"id": "MEDIA1"}
+        orig_post = requests.post
+        requests.post = lambda url, **kw: (llamadas.append((url, kw)), _Resp())[1]
+        try:
+            _media_cache.clear()
+            for _ in range(2):
+                send_whatsapp_image("549341", "CEPE", "cepe/2026-10-06-clesape-canos.jpg")
+        finally:
+            requests.post = orig_post
+        assert len([c for c in llamadas if c[0] == MEDIA_URL]) == 1
+        envios = [c[1]["json"] for c in llamadas if c[0] == GRAPH_URL]
+        assert len(envios) == 2 and envios[0]["image"]["id"] == "MEDIA1"
+        assert envios[0]["image"]["caption"].endswith("(06/10/2026).")
     finally:
         VENTANA_HOJAS = ventana_orig
         webhooks_procesados.clear()

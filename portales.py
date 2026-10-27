@@ -15,6 +15,7 @@ Para actualizar un barrio: editar su JSON (mismo formato) y redesplegar.
 Uso:
     python portales.py --selftest
 """
+import datetime
 import json
 import logging
 import os
@@ -82,6 +83,53 @@ def ultima_novedad(portal: dict):
     return bit[0] if bit else None
 
 
+# ------------------- fotos de obra -------------------
+# Cada portal puede tener "fotos": [{"fecha": "dd/mm/aaaa", "rubro", "texto",
+# "archivo": "cepe/xxx.jpg"}] (archivo dentro de portales/fotos/) o, en lugar de
+# "archivo", "drive_id" de una imagen de Drive compartida con "cualquiera con el
+# link". Para sumar una foto: agregarla arriba en la lista y redesplegar.
+CARPETA_FOTOS = os.path.join(CARPETA, "fotos")
+DIAS_RECIENTES = 60   # el bot solo manda fotos de hasta 60 dias antes de la mas nueva
+
+
+def _fecha(f: dict) -> tuple:
+    try:
+        d, m, a = (int(x) for x in f.get("fecha", "").split("/"))
+        return (a, m, d)
+    except ValueError:
+        return (0, 0, 0)
+
+
+def foto_id(f: dict) -> str:
+    return f.get("archivo") or f"drive:{f.get('drive_id', '')}"
+
+
+def fotos(portal: dict) -> list:
+    """Fotos de obra del barrio, de la mas nueva a la mas vieja (a igual fecha,
+    en el orden del portal), solo las recientes."""
+    fs = [f for f in (portal or {}).get("fotos", []) if f.get("archivo") or f.get("drive_id")]
+    fs = sorted(fs, key=_fecha, reverse=True)   # sorted es estable
+    if not fs:
+        return []
+    a, m, d = _fecha(fs[0])
+    try:
+        tope = datetime.date(a, m, d) - datetime.timedelta(days=DIAS_RECIENTES)
+    except ValueError:
+        return fs
+    return [f for f in fs if _fecha(f) >= (tope.year, tope.month, tope.day)]
+
+
+def foto_por_id(portal: dict, fid: str):
+    return next((f for f in (portal or {}).get("fotos", []) if foto_id(f) == fid), None)
+
+
+def ruta_foto(f: dict):
+    if not f.get("archivo"):
+        return None
+    ruta = os.path.normpath(os.path.join(CARPETA_FOTOS, f["archivo"]))
+    return ruta if ruta.startswith(CARPETA_FOTOS + os.sep) else None
+
+
 def pendientes_escritura(portal: dict) -> list:
     pasos = (portal.get("escritura") or {}).get("pasos", [])
     return [p["nombre"] for p in pasos
@@ -114,6 +162,16 @@ def selftest():
     assert etapa_actual(cepe)["nombre"] == "Posesión para construir"
     assert "Escritura" not in pendientes_escritura(cepe)
     assert ultima_novedad(p["Orígenes"])["titulo"].startswith("Convenio eléctrico")
+    for nombre, d in p.items():   # toda foto declarada existe y tiene fecha
+        for f in d.get("fotos", []):
+            assert _fecha(f) != (0, 0, 0) and f.get("texto"), (nombre, f)
+            if f.get("archivo"):
+                assert ruta_foto(f) and os.path.isfile(ruta_foto(f)), (nombre, f["archivo"])
+    fc = fotos(cepe)
+    assert fc and fc[0]["fecha"] == "06/10/2026" and all(_fecha(f) >= (2026, 8, 7) for f in fc)
+    assert fotos(p["Orígenes"]) == [] and fotos(None) == []
+    assert foto_por_id(cepe, foto_id(fc[0])) is fc[0]
+    assert ruta_foto({"archivo": "../../wsp_bot.py"}) is None
     logger.info("portales selftest OK")
 
 
