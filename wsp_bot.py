@@ -1973,7 +1973,14 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
 
     no_texto = _NO_TEXTO_RX.match(text_in.strip())
     etiqueta = None
-    if no_texto and estado.get("baja"):
+    pausa = pausado(from_number)
+    if pausa:
+        # Una persona del equipo tomo la charla desde el panel: el bot no contesta
+        # (el mensaje igual queda en el historial para que lo vean).
+        respuesta = None
+        if no_texto and estado.get("verif"):
+            etiqueta = _ETIQUETA_FOTO.get(estado["verif"].get("paso"))
+    elif no_texto and estado.get("baja"):
         respuesta = None
     elif no_texto:
         # una foto o un archivo en medio de la verificacion: boleto o selfie
@@ -1990,21 +1997,40 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
     if "_chat_log" not in estado:
         estado["_chat_log"] = []
     texto_log = etiqueta or (f"({no_texto.group(1)})" if no_texto else clientes.enmascarar_dni(text_in))
-    estado["_chat_log"].append({"tipo": "cliente", "texto": texto_log,
-                                "ts": int(ahora)})
+    entrada = {"tipo": "cliente", "texto": texto_log, "ts": int(ahora)}
+    if no_texto and no_texto.group(1) in ("image", "document", "sticker", "video") and no_texto.group(2):
+        entrada["media"] = no_texto.group(2)   # el panel la muestra (WhatsApp la guarda ~30 dias)
+    estado["_chat_log"].append(entrada)
     if respuesta:
         estado["respondido"] = time.time()
         texto_bot = _para_log(respuesta)
         if len(texto_bot) > CHAT_LOG_LARGO:
             texto_bot = texto_bot[:CHAT_LOG_LARGO - 1].rstrip() + "…"
-        estado["_chat_log"].append({"tipo": "bot", "texto": texto_bot,
-                                    "ts": int(estado["respondido"])})
+        salida = {"tipo": "bot", "texto": texto_bot, "ts": int(estado["respondido"])}
+        obra = [m.group(2) for m in (FOTO_RX.match(x.strip()) for x in respuesta.split(MSG_SEP)) if m]
+        if obra:
+            salida["obra"] = obra   # fotos de obra enviadas (el panel las muestra)
+        estado["_chat_log"].append(salida)
     del estado["_chat_log"][:-CHAT_LOG_MAX]
 
     guardar_memoria(from_number, estado)   # antes, asi la firma queda en la charla
     guardar_estado(from_number, estado)
     _limpiar_ram(ahora)
     return respuesta
+
+
+# ------------------- charla tomada por una persona -------------------
+# Desde el panel, alguien del equipo puede escribirle al cliente como en WhatsApp.
+# Mientras tanto el bot no contesta: el panel deja "pausa:<numero>" en Redis (con
+# vencimiento) y el bot lo mira antes de responder.
+def pausado(numero: str):
+    if not (UPSTASH_URL and UPSTASH_TOKEN):
+        return None
+    try:
+        return _redis("GET", f"pausa:{numero}")
+    except Exception as e:
+        logger.error(f"Redis GET pausa fallo: {e}")
+        return None
 
 
 _ultima_limpieza = [0.0]
@@ -2913,6 +2939,20 @@ def selftest():
         for _ in range(CHAT_LOG_MAX):
             build_reply("gracias!", nm)
         assert len(historial[nm]["_chat_log"]) == CHAT_LOG_MAX
+
+        # --- charla tomada desde el panel: el bot no contesta, pero registra ---
+        orig_pausado = pausado
+        globals()["pausado"] = lambda num: '{"quien": "ana"}' if num == nm else None
+        try:
+            assert build_reply("hola, hay alguien?", nm) is None
+            assert build_reply("[[image|FOTO9]]", nm) is None
+            log = historial[nm]["_chat_log"]
+            assert log[-2]["texto"] == "hola, hay alguien?" and log[-1]["media"] == "FOTO9"
+        finally:
+            globals()["pausado"] = orig_pausado
+        assert build_reply("como viene la obra?", nm)                        # sin pausa, vuelve a contestar
+        r = build_reply("tenes fotos?", nm)
+        assert historial[nm]["_chat_log"][-1].get("obra") or "más reciente" in r
 
         # envio: la foto se sube una sola vez a WhatsApp y despues se reusa
         llamadas = []

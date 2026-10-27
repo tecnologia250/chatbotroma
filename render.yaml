@@ -44,3 +44,10 @@ services:
         sync: false
       - key: DASHBOARD_PASSWORD
         sync: false
+      # Para ver las fotos y contestar desde el panel: los mismos valores que el bot
+      - key: WHATSAPP_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_ID
+        sync: false
+      - key: PAUSA_HORAS       # horas que el bot queda en silencio cuando contesta una persona
+        value: 12

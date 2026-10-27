@@ -1,15 +1,31 @@
 #!/usr/bin/env python3
 """
-Dashboard Web: Historial de chats por número/proyecto (tiempo real)
+Panel del chatbot: las charlas de WhatsApp como en WhatsApp Web.
+
+- Lista de charlas de los ultimos 3 dias (lo que guarda el bot en Redis).
+- Se puede abrir una charla y contestarle al cliente desde el mismo numero del
+  bot. Al escribir, el bot se pausa con ese cliente (pausa:<numero>, vence sola a
+  las PAUSA_HORAS) para que no se pisen. Se puede reactivar antes con un boton.
+- Verificaciones de identidad, con las fotos de boleto y selfie.
+
+No se actualiza solo: carga al abrir y con el boton "Actualizar". Solo la charla
+abierta se refresca cada 15 s, y unicamente mientras la pestaña esta a la vista.
+
+Variables: UPSTASH_REDIS_REST_URL/TOKEN, DASHBOARD_USER/PASSWORD y, para ver fotos
+y contestar, WHATSAPP_TOKEN y WHATSAPP_PHONE_ID (los mismos del bot).
+
+    python web_dashboard.py --selftest
 """
 import hmac
 import json
 import logging
 import os
 import re
+import sys
+import time
 
 import requests
-from flask import Flask, Response, render_template_string, request
+from flask import Flask, Response, jsonify, request, send_from_directory
 
 logger = logging.getLogger("dashboard")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-8s | %(message)s")
@@ -20,9 +36,17 @@ UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").rstrip("/")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
 ADMIN_USER = os.environ.get("DASHBOARD_USER", "")
 ADMIN_PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "")
-# Para ver las fotos de la verificacion (boleto y selfie) el dashboard las pide a
-# WhatsApp con el mismo token del bot. WhatsApp las guarda unos 30 dias.
+# Para ver las fotos (boleto, selfie, lo que mande el cliente) y para contestar
+# desde el panel se usa el mismo token y numero del bot.
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
+WHATSAPP_PHONE_ID = os.environ.get("WHATSAPP_PHONE_ID", "")
+GRAPH = "https://graph.facebook.com/v20.0"
+PAUSA_HORAS = float(os.environ.get("PAUSA_HORAS", "12"))
+CHARLA_TTL = 3 * 24 * 3600          # igual que el historial del bot
+MENSAJES_EQUIPO_MAX = 30
+VENTANA_24H = 24 * 3600              # WhatsApp: texto libre solo hasta 24 h del ultimo mensaje del cliente
+CARPETA_FOTOS_OBRA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "portales", "fotos")
+_NUMERO_RX = re.compile(r"^\d{8,15}$")
 
 
 @app.before_request
@@ -35,6 +59,10 @@ def exigir_login():
     if not ok:
         return Response("Login requerido", 401,
                         {"WWW-Authenticate": 'Basic realm="Dashboard Grupo Roma"'})
+    # Las acciones (enviar, pausar) solo desde el propio panel: un formulario de otro
+    # sitio no puede mandar este encabezado sin permiso del navegador.
+    if request.method == "POST" and request.headers.get("X-Panel") != "1":
+        return Response("Solicitud no permitida", 403)
 
 
 def _redis(*cmd):
@@ -42,46 +70,64 @@ def _redis(*cmd):
         return None
     r = requests.post(UPSTASH_URL, headers={"Authorization": f"Bearer {UPSTASH_TOKEN}"},
                       json=list(cmd), timeout=5)
+    r.raise_for_status()
     return r.json().get("result")
 
 
-def obtener_chats():
-    """Lee los chats de Redis, agrupa por número y proyecto."""
-    if not (UPSTASH_URL and UPSTASH_TOKEN):
-        return {}
+def _json(raw, defecto):
+    try:
+        return json.loads(raw) if raw else defecto
+    except (ValueError, TypeError):
+        return defecto
 
-    # Todos los historiales (keys: hist:numero), leidos de una sola vez con MGET.
+
+def _mezclar(log_bot: list, equipo: list) -> list:
+    """Mensajes del bot/cliente y los que escribio el equipo, en orden de hora."""
+    return sorted(list(log_bot) + list(equipo), key=lambda m: m.get("ts", 0))
+
+
+def _ultimo_del_cliente(mensajes: list) -> int:
+    return max((m.get("ts", 0) for m in mensajes if m.get("tipo") == "cliente"), default=0)
+
+
+def obtener_chats() -> list:
+    """Charlas de los ultimos dias, la mas reciente primero. 4 lecturas a Redis
+    en total, sin importar cuantas charlas haya."""
+    if not (UPSTASH_URL and UPSTASH_TOKEN):
+        return []
     try:
         keys = _redis("KEYS", "hist:*") or []
-        valores = _redis("MGET", *keys) if keys else []
+        if not keys:
+            return []
+        numeros = [k.split(":", 1)[1] for k in keys]
+        hists = _redis("MGET", *keys) or []
+        equipos = _redis("MGET", *[f"equipo:{n}" for n in numeros]) or []
+        pausas = _redis("MGET", *[f"pausa:{n}" for n in numeros]) or []
     except Exception as e:
         logger.error(f"No se pudo leer Redis: {e}")
-        return {}
-
-    chats = {}
-    for key, estado_json in zip(keys, valores or [], strict=False):
-        numero = key.replace("hist:", "")
-        try:
-            if estado_json:
-                estado = json.loads(estado_json)
-                # quien todavia no se identifico tiene "cliente": None
-                cliente = estado.get("cliente") or {}
-                proyecto = cliente.get("Proyecto") or "Sin identificar"
-
-                if proyecto not in chats:
-                    chats[proyecto] = {}
-
-                chats[proyecto][numero] = {
-                    "cliente": f"{cliente.get('Nombre', '')} {cliente.get('Apellido', '')}".strip() or "Sin nombre",
-                    "lote": cliente.get('Lote', '?'),
-                    "manzana": cliente.get('Manzana', '?'),
-                    "mensajes": estado.get("_chat_log", [])[-20:],  # Últimos 20 mensajes
-                    "fallos": estado.get("fallos", 0),
-                    "baja": estado.get("baja", False),
-                }
-        except Exception as e:
-            logger.error(f"Historial ilegible para {numero}: {e}")
-
+        return []
+    ahora = time.time()
+    chats = []
+    for n, h, eq, pa in zip(numeros, hists, equipos, pausas, strict=False):
+        estado = _json(h, None)
+        if not isinstance(estado, dict):
+            continue
+        cliente = estado.get("cliente") or {}
+        mensajes = _mezclar(estado.get("_chat_log", []), _json(eq, []))
+        ult_cli = _ultimo_del_cliente(mensajes)
+        chats.append({
+            "numero": n,
+            "nombre": f"{cliente.get('Nombre', '')} {cliente.get('Apellido', '')}".strip(),
+            "proyecto": cliente.get("Proyecto") or "",
+            "lote": cliente.get("Lote") or "",
+            "manzana": cliente.get("Manzana") or "",
+            "baja": bool(estado.get("baja")),
+            "pausa": _json(pa, None) if pa else None,
+            "ultimo": mensajes[-1].get("ts", 0) if mensajes else 0,
+            "puede_escribir": bool(ult_cli) and ahora - ult_cli < VENTANA_24H,
+            "mensajes": mensajes[-40:],
+        })
+    chats.sort(key=lambda c: c["ultimo"], reverse=True)
     return chats
 
 
@@ -96,294 +142,378 @@ def obtener_verificaciones() -> list:
         return []
 
 
-HTML_TEMPLATE = '''<!DOCTYPE html>
-<html>
+def _pausar(numero: str, quien: str):
+    dato = json.dumps({"quien": quien, "hasta": int(time.time() + PAUSA_HORAS * 3600)})
+    _redis("SET", f"pausa:{numero}", dato, "EX", str(int(PAUSA_HORAS * 3600)))
+
+
+def enviar(numero: str, texto: str, quien: str) -> tuple:
+    """(ok, mensaje). Manda un texto por WhatsApp desde el numero del bot, lo deja
+    en el historial y pausa al bot con ese cliente."""
+    texto = (texto or "").strip()
+    if not _NUMERO_RX.match(numero or ""):
+        return False, "Número inválido."
+    if not texto:
+        return False, "El mensaje está vacío."
+    if len(texto) > 4000:
+        return False, "El mensaje es muy largo (máximo 4000 caracteres)."
+    if not (WHATSAPP_TOKEN and WHATSAPP_PHONE_ID):
+        return False, "Para contestar desde el panel, cargá WHATSAPP_TOKEN y WHATSAPP_PHONE_ID en este servicio."
+    h = _redis("GET", f"hist:{numero}")
+    estado = _json(h, None)
+    if not isinstance(estado, dict):
+        return False, "No encuentro esa charla (las charlas duran 3 días)."
+    ult = _ultimo_del_cliente(estado.get("_chat_log", []))
+    if not ult or time.time() - ult >= VENTANA_24H:
+        return False, ("Pasaron más de 24 h desde el último mensaje del cliente: WhatsApp no deja escribirle "
+                       "texto libre hasta que vuelva a escribir.")
+    r = requests.post(f"{GRAPH}/{WHATSAPP_PHONE_ID}/messages",
+                      headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
+                      json={"messaging_product": "whatsapp", "to": numero, "text": {"body": texto}},
+                      timeout=15)
+    if r.status_code >= 400:
+        logger.error(f"No se pudo enviar desde el panel ({r.status_code}): {r.text}")
+        return False, "WhatsApp no aceptó el mensaje. Probá de nuevo en un rato."
+    equipo = _json(_redis("GET", f"equipo:{numero}"), [])
+    equipo.append({"tipo": "equipo", "texto": texto, "ts": int(time.time()), "quien": quien})
+    _redis("SET", f"equipo:{numero}", json.dumps(equipo[-MENSAJES_EQUIPO_MAX:], ensure_ascii=False),
+           "EX", str(CHARLA_TTL))
+    _pausar(numero, quien)
+    return True, "Enviado."
+
+
+HTML_TEMPLATE = r'''<!DOCTYPE html>
+<html lang="es">
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Dashboard Chatbot - Historial en Tiempo Real</title>
-    <style>
-        * { margin: 0; padding: 0; box-sizing: border-box; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background: #f5f5f5;
-            color: #333;
-        }
-        header {
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
-            color: white;
-            padding: 30px;
-            text-align: center;
-            position: relative;
-        }
-        .status {
-            position: absolute;
-            top: 15px;
-            right: 20px;
-            font-size: 12px;
-            background: rgba(255,255,255,0.2);
-            padding: 8px 16px;
-            border-radius: 20px;
-            color: inherit;
-            border: 1px solid rgba(255,255,255,0.5);
-            font-size: 14px;
-            cursor: pointer;
-        }
-        .status:hover { background: rgba(255,255,255,0.35); }
-        .status.live::before {
-            content: "●";
-            color: #4caf50;
-            margin-right: 5px;
-            animation: blink 1s infinite;
-        }
-        @keyframes blink {
-            0%, 49% { opacity: 1; }
-            50%, 100% { opacity: 0.5; }
-        }
-        .container { max-width: 1200px; margin: 0 auto; padding: 20px; }
-        .proyecto { margin: 30px 0; }
-        .proyecto-title {
-            background: #667eea;
-            color: white;
-            padding: 15px;
-            border-radius: 5px 5px 0 0;
-            font-size: 18px;
-            font-weight: bold;
-        }
-        .clientes {
-            background: white;
-            border-radius: 0 0 5px 5px;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
-            overflow: hidden;
-        }
-        .cliente {
-            border-bottom: 1px solid #e0e0e0;
-            padding: 15px;
-            cursor: pointer;
-            transition: background 0.2s;
-        }
-        .cliente:hover { background: #f9f9f9; }
-        .cliente-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            font-weight: bold;
-            margin-bottom: 5px;
-        }
-        .cliente-info {
-            font-size: 12px;
-            color: #666;
-        }
-        .badge {
-            display: inline-block;
-            padding: 3px 8px;
-            border-radius: 3px;
-            font-size: 11px;
-            font-weight: bold;
-            margin-left: 5px;
-        }
-        .badge-lote { background: #e3f2fd; color: #1976d2; }
-        .badge-baja { background: #ffebee; color: #c62828; }
-        .mensajes {
-            display: none;
-            margin-top: 10px;
-            padding-top: 10px;
-            border-top: 1px solid #e0e0e0;
-            font-size: 12px;
-            max-height: 300px;
-            overflow-y: auto;
-        }
-        .mensajes.show { display: block; }
-        .mensaje {
-            margin: 5px 0;
-            padding: 5px;
-            border-left: 3px solid #ccc;
-            padding-left: 10px;
-        }
-        .mensaje.cliente {
-            border-left-color: #667eea;
-            color: #667eea;
-            font-weight: bold;
-        }
-        .mensaje.bot {
-            border-left-color: #4caf50;
-            color: #2e7d32;
-        }
-        .empty {
-            text-align: center;
-            padding: 40px;
-            color: #999;
-        }
-        #contenedor { min-height: 400px; }
-        .verif { background: white; border-radius: 5px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);
-                 padding: 15px; margin-top: 20px; font-size: 12px; }
-        .verif h2 { font-size: 16px; margin-bottom: 10px; }
-        .verif div { padding: 6px 0; border-bottom: 1px solid #eee; word-break: break-word; }
-        .verif .no { color: #c62828; font-weight: bold; }
-        .verif a { color: #667eea; margin-left: 6px; }
-    </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chats · Grupo Roma</title>
+<style>
+  :root {
+    --verde: #00a884; --verde-osc: #008069; --fondo: #efeae2; --panel: #ffffff; --borde: #e9edef;
+    --texto: #111b21; --suave: #667781; --mio: #d9fdd3; --bot: #f0f2f5; --aviso: #fff3c4; --rojo: #c62828;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+         color: var(--texto); background: #d1d7db; }
+  .app { display: grid; grid-template-columns: 360px 1fr; height: 100vh; max-width: 1500px; margin: 0 auto;
+         background: var(--panel); }
+  .lado { display: flex; flex-direction: column; border-right: 1px solid var(--borde); min-height: 0; }
+  .barra { background: var(--bot); padding: 10px 14px; display: flex; align-items: center; gap: 8px; min-height: 56px; }
+  .barra h1 { font-size: 16px; font-weight: 600; flex: 1; }
+  button { font: inherit; cursor: pointer; border: none; border-radius: 18px; padding: 7px 14px;
+           background: var(--verde); color: #fff; font-size: 14px; }
+  button.gris { background: #fff; color: var(--texto); border: 1px solid var(--borde); }
+  button:disabled { opacity: .5; cursor: default; }
+  .pestanas { display: flex; border-bottom: 1px solid var(--borde); }
+  .pestanas button { flex: 1; border-radius: 0; background: none; color: var(--suave); padding: 10px;
+                     border-bottom: 3px solid transparent; }
+  .pestanas button.activa { color: var(--verde-osc); border-bottom-color: var(--verde); font-weight: 600; }
+  .buscar { padding: 8px 12px; border-bottom: 1px solid var(--borde); }
+  .buscar input { width: 100%; padding: 8px 12px; border-radius: 8px; border: none; background: var(--bot); font: inherit; }
+  .lista { overflow-y: auto; flex: 1; }
+  .item { padding: 12px 14px; border-bottom: 1px solid var(--borde); cursor: pointer; display: grid;
+          grid-template-columns: 1fr auto; gap: 2px 8px; }
+  .item:hover { background: #f5f6f6; }
+  .item.activo { background: #f0f2f5; }
+  .item .nom { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item .hora { font-size: 12px; color: var(--suave); }
+  .item .prev { font-size: 13px; color: var(--suave); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                grid-column: 1 / -1; }
+  .chip { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 10px; margin-left: 4px;
+          background: var(--aviso); color: #6b5300; font-weight: 600; }
+  .chip.baja { background: #fde0e0; color: var(--rojo); }
+  .chip.espera { background: #dcf8c6; color: #1f6f3f; }
+  .vacio { padding: 30px 20px; color: var(--suave); text-align: center; font-size: 14px; }
+  .charla { display: flex; flex-direction: column; min-height: 0; background: var(--fondo); }
+  .charla .barra { gap: 10px; }
+  .charla .barra .quien { flex: 1; min-width: 0; }
+  .charla .barra .quien b { display: block; font-size: 15px; }
+  .charla .barra .quien span { font-size: 12px; color: var(--suave); }
+  .volver { display: none; background: none; color: var(--texto); font-size: 22px; padding: 0 6px; }
+  .aviso { background: var(--aviso); font-size: 13px; padding: 8px 14px; color: #5c4700; }
+  .mensajes { flex: 1; overflow-y: auto; padding: 16px 6%; display: flex; flex-direction: column; gap: 4px; }
+  .dia { align-self: center; background: #fff; color: var(--suave); font-size: 12px; padding: 4px 10px;
+         border-radius: 8px; margin: 8px 0; box-shadow: 0 1px .5px rgba(0,0,0,.13); }
+  .msg { max-width: 72%; padding: 6px 9px 18px; border-radius: 8px; font-size: 14.2px; line-height: 1.4;
+         position: relative; box-shadow: 0 1px .5px rgba(0,0,0,.13); white-space: pre-wrap; word-wrap: break-word; }
+  .msg.cliente { align-self: flex-start; background: #fff; }
+  .msg.bot { align-self: flex-end; background: var(--bot); }
+  .msg.equipo { align-self: flex-end; background: var(--mio); }
+  .msg .de { display: block; font-size: 12px; font-weight: 600; color: var(--verde-osc); margin-bottom: 2px; }
+  .msg.bot .de { color: var(--suave); }
+  .msg { min-width: 96px; }
+  .msg .t { position: absolute; right: 8px; bottom: 3px; font-size: 11px; color: var(--suave); white-space: nowrap; }
+  .msg img { display: block; max-width: 260px; max-height: 260px; border-radius: 6px; margin: 4px 0; }
+  .msg a { color: #027eb5; }
+  .escribir { display: flex; gap: 8px; padding: 10px 14px; background: var(--bot); align-items: flex-end; }
+  .escribir textarea { flex: 1; resize: none; border: none; border-radius: 8px; padding: 10px 12px; font: inherit;
+                       max-height: 140px; min-height: 42px; }
+  .estado-envio { font-size: 12px; color: var(--rojo); padding: 0 14px 8px; background: var(--bot); min-height: 0; }
+  .verif { padding: 10px 14px; border-bottom: 1px solid var(--borde); font-size: 13px; word-break: break-word; }
+  .verif .no { color: var(--rojo); font-weight: 600; }
+  .bienvenida { margin: auto; text-align: center; color: var(--suave); padding: 20px; max-width: 420px; }
+  .bienvenida h2 { color: var(--texto); font-weight: 400; margin-bottom: 8px; }
+  @media (max-width: 760px) {
+    .app { grid-template-columns: 1fr; }
+    .app.abierta .lado { display: none; }
+    .app:not(.abierta) .charla { display: none; }
+    .volver { display: inline-block; }
+    .msg { max-width: 88%; }
+    .mensajes { padding: 12px 10px; }
+  }
+</style>
 </head>
 <body>
-    <header>
-        <h1>📱 Historial de Chats - Grupo Roma Bot</h1>
-        <p>Se carga al abrir. Para ver lo nuevo, tocá "Actualizar".</p>
-        <button class="status" id="actualizar" type="button">Actualizar</button>
-        <span id="actualizado" style="margin-left:10px;font-size:13px;opacity:.85"></span>
-    </header>
-
-    <div class="container">
-        <div class="verif" id="verificaciones"><h2>🪪 Verificaciones de identidad</h2><p>Cargando...</p></div>
-        <div id="contenedor">
-            <div class="empty">
-                <p>Cargando...</p>
-            </div>
-        </div>
+<div class="app" id="app">
+  <aside class="lado">
+    <div class="barra">
+      <h1>Grupo Roma · Chats</h1>
+      <button class="gris" id="actualizar" type="button" title="Traer lo nuevo">Actualizar</button>
     </div>
+    <div class="pestanas">
+      <button type="button" class="activa" data-tab="chats">Charlas</button>
+      <button type="button" data-tab="verif">Verificaciones</button>
+    </div>
+    <div class="buscar" id="buscarBox"><input id="buscar" placeholder="Buscar por nombre, número o barrio"></div>
+    <div class="lista" id="lista"><div class="vacio">Cargando…</div></div>
+    <div class="lista" id="verifs" hidden><div class="vacio">Cargando…</div></div>
+  </aside>
+  <main class="charla" id="charla">
+    <div class="bienvenida" id="bienvenida">
+      <h2>Elegí una charla</h2>
+      <p>Podés leer lo que habló cada cliente con el bot y contestarle vos desde el mismo número.
+         Cuando escribís, el bot se pausa con ese cliente por __HORAS__ h.</p>
+      <p id="actualizado" style="margin-top:10px;font-size:12px"></p>
+    </div>
+  </main>
+</div>
+<script>
+const HORAS = __HORAS__;
+let chats = [], abierto = null, ultimoJson = '';
 
-    <script>
-        // El refresco cada 5 s vuelve a dibujar todo: guardamos que chats estaban
-        // abiertos (y donde estaba el scroll) para no cerrarlos mientras se leen.
-        const abiertos = new Set();
-        let ultimoJson = '';
+function esc(v) {
+  return String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function hora(ts) { return ts ? new Date(ts * 1000).toLocaleTimeString('es-AR', {hour: '2-digit', minute: '2-digit'}) : ''; }
+function dia(ts) {
+  const d = new Date(ts * 1000), hoy = new Date(), ayer = new Date(Date.now() - 864e5);
+  if (d.toDateString() === hoy.toDateString()) return 'Hoy';
+  if (d.toDateString() === ayer.toDateString()) return 'Ayer';
+  return d.toLocaleDateString('es-AR', {weekday: 'long', day: '2-digit', month: '2-digit'});
+}
+function cuando(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  return d.toDateString() === new Date().toDateString() ? hora(ts) : d.toLocaleDateString('es-AR', {day: '2-digit', month: '2-digit'});
+}
+function titulo(c) { return c.nombre || ('+' + c.numero); }
+function barrio(c) { return (c.proyecto || 'Sin identificar').split(' - ')[0]; }
 
-        // Todo lo que escribe un cliente se muestra como texto, nunca como HTML.
-        function esc(v) {
-            return String(v ?? '').replace(/[&<>"']/g, c => ({
-                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-            }[c]));
-        }
+async function api(url, datos) {
+  const op = datos ? {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Panel': '1'},
+                      body: JSON.stringify(datos)} : {};
+  const r = await fetch(url, op);
+  return r.json();
+}
 
-        document.addEventListener('click', ev => {
-            const fila = ev.target.closest('.cliente');
-            if (fila) toggleChat(fila.dataset.numero, fila);
-        });
+async function cargar() {
+  try {
+    const txt = await (await fetch('/api/chats')).text();
+    if (txt !== ultimoJson) { ultimoJson = txt; chats = JSON.parse(txt); pintarLista(); if (abierto) pintarCharla(false); }
+    const el = document.getElementById('actualizado');
+    if (el) el.textContent = 'Actualizado a las ' + hora(Date.now() / 1000);
+  } catch (e) { console.error(e); }
+}
 
-        function toggleChat(numero, el) {
-            const box = el.nextElementSibling;
-            box.classList.toggle('show');
-            if (box.classList.contains('show')) abiertos.add(numero);
-            else abiertos.delete(numero);
-        }
+function pintarLista() {
+  const q = document.getElementById('buscar').value.toLowerCase().trim();
+  const vis = chats.filter(c => !q || (titulo(c) + ' ' + c.numero + ' ' + c.proyecto).toLowerCase().includes(q));
+  const lista = document.getElementById('lista');
+  if (!vis.length) { lista.innerHTML = '<div class="vacio">' + (chats.length ? 'Nada coincide con la búsqueda.' : 'Todavía no hay charlas en los últimos 3 días.') + '</div>'; return; }
+  lista.innerHTML = vis.map(c => {
+    const u = c.mensajes[c.mensajes.length - 1] || {};
+    const prev = (u.tipo === 'equipo' ? 'Vos: ' : u.tipo === 'bot' ? 'Bot: ' : '') + (u.texto || '');
+    const chips = (c.pausa ? '<span class="chip">Bot pausado</span>' : '') +
+                  (c.baja ? '<span class="chip baja">Baja</span>' : '') +
+                  (u.tipo === 'cliente' && c.pausa ? '<span class="chip espera">Espera respuesta</span>' : '');
+    return `<div class="item${abierto === c.numero ? ' activo' : ''}" data-n="${esc(c.numero)}">
+      <span class="nom">${esc(titulo(c))}${chips}</span><span class="hora">${esc(cuando(c.ultimo))}</span>
+      <span class="prev">${esc(barrio(c))} · ${esc(prev)}</span></div>`;
+  }).join('');
+}
 
-        function renderChats(chats) {
-            const container = document.getElementById('contenedor');
-            const scrolls = {};
-            container.querySelectorAll('.mensajes.show').forEach(box => {
-                scrolls[box.dataset.numero] = box.scrollTop;
-            });
+function burbuja(m) {
+  const de = m.tipo === 'cliente' ? '' : m.tipo === 'bot' ? '<span class="de">Bot</span>' : `<span class="de">${esc(m.quien || 'Equipo')}</span>`;
+  let extra = '';
+  if (m.media) extra += `<a href="/foto/${encodeURIComponent(m.media)}" target="_blank"><img loading="lazy" src="/foto/${encodeURIComponent(m.media)}" alt="foto del cliente" onerror="this.replaceWith('(la foto ya no está disponible)')"></a>`;
+  for (const f of (m.obra || [])) extra += `<a href="/obra/${encodeURI(f)}" target="_blank"><img loading="lazy" src="/obra/${encodeURI(f)}" alt="foto de obra"></a>`;
+  return `<div class="msg ${esc(m.tipo)}">${de}${esc(m.texto)}${extra}<span class="t">${esc(hora(m.ts))}</span></div>`;
+}
 
-            if (!chats || Object.keys(chats).length === 0) {
-                container.innerHTML = '<div class="empty"><h2>📭 Sin chats aún</h2><p>Los chats aparecerán aquí cuando los clientes escriban al bot</p></div>';
-                return;
-            }
+function pintarCharla(alFinal) {
+  const c = chats.find(x => x.numero === abierto);
+  const main = document.getElementById('charla');
+  if (!c) { main.innerHTML = '<div class="bienvenida"><h2>Esta charla ya no está</h2><p>Las charlas se guardan 3 días.</p></div>'; return; }
+  const box = document.getElementById('mensajes');
+  const abajo = alFinal || !box || box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const borrador = document.getElementById('texto')?.value || '';
+  let html = '', diaAnt = '';
+  for (const m of c.mensajes) {
+    const d = dia(m.ts);
+    if (d !== diaAnt) { html += `<div class="dia">${esc(d)}</div>`; diaAnt = d; }
+    html += burbuja(m);
+  }
+  const info = [('+' + c.numero), c.proyecto ? barrio(c) : 'Sin identificar', c.lote ? 'Lote ' + c.lote + (c.manzana ? ' mz ' + c.manzana : '') : '']
+               .filter(Boolean).join(' · ');
+  const aviso = !c.puede_escribir
+      ? '<div class="aviso">Pasaron más de 24 h desde el último mensaje del cliente: WhatsApp no deja escribirle hasta que vuelva a escribir.</div>'
+      : c.pausa ? `<div class="aviso">El bot está pausado con este cliente (hasta las ${esc(hora(c.pausa.hasta))}). Contestás vos.</div>` : '';
+  main.innerHTML = `
+    <div class="barra">
+      <button class="volver" id="volver" type="button" aria-label="Volver">‹</button>
+      <div class="quien"><b>${esc(titulo(c))}</b><span>${esc(info)}</span></div>
+      <button type="button" class="gris" id="pausa">${c.pausa ? 'Reactivar bot' : 'Pausar bot'}</button>
+    </div>
+    ${aviso}
+    <div class="mensajes" id="mensajes">${html || '<div class="vacio">Sin mensajes.</div>'}</div>
+    <div class="escribir">
+      <textarea id="texto" rows="1" title="Enter envía · Shift+Enter baja de línea" placeholder="${c.puede_escribir ? 'Escribí un mensaje' : 'No se puede escribir por ahora'}" ${c.puede_escribir ? '' : 'disabled'}></textarea>
+      <button type="button" id="enviar" ${c.puede_escribir ? '' : 'disabled'}>Enviar</button>
+    </div>
+    <div class="estado-envio" id="estadoEnvio"></div>`;
+  const nb = document.getElementById('mensajes');
+  if (abajo) {
+    nb.scrollTop = nb.scrollHeight;
+    // las fotos cargan despues: al terminar, seguimos abajo de todo
+    nb.querySelectorAll('img').forEach(i => i.addEventListener('load', () => { nb.scrollTop = nb.scrollHeight; }));
+  }
+  const ta = document.getElementById('texto');
+  ta.value = borrador;
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); mandar(); } });
+  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; });
+  document.getElementById('enviar').onclick = mandar;
+  document.getElementById('pausa').onclick = () => cambiarPausa(c);
+  document.getElementById('volver').onclick = () => { abierto = null; document.getElementById('app').classList.remove('abierta'); pintarLista(); };
+}
 
-            let html = '';
-            for (const [proyecto, clientes] of Object.entries(chats)) {
-                html += `<div class="proyecto">
-                    <div class="proyecto-title">🏗️ ${esc(proyecto)} (${Object.keys(clientes).length} clientes)</div>
-                    <div class="clientes">`;
+async function mandar() {
+  const ta = document.getElementById('texto'), btn = document.getElementById('enviar'), est = document.getElementById('estadoEnvio');
+  const texto = ta.value.trim();
+  if (!texto) return;
+  btn.disabled = true; est.textContent = '';
+  try {
+    const r = await api('/api/enviar', {numero: abierto, texto});
+    if (r.ok) { ta.value = ''; ultimoJson = ''; await cargar(); pintarCharla(true); }
+    else { est.textContent = r.mensaje; }
+  } catch (e) { est.textContent = 'No se pudo enviar. Revisá la conexión.'; }
+  btn.disabled = false;
+}
 
-                for (const [numero, info] of Object.entries(clientes)) {
-                    const badge_baja = info.baja ? '<span class="badge badge-baja">BAJA</span>' : '';
-                    html += `
-                        <div class="cliente" data-numero="${esc(numero)}">
-                            <div class="cliente-header">
-                                <span>${esc(info.cliente)}</span>
-                                <div>
-                                    <span class="badge badge-lote">Lote ${esc(info.lote)} mz ${esc(info.manzana)}</span>
-                                    ${badge_baja}
-                                </div>
-                            </div>
-                            <div class="cliente-info">${esc(numero)} • ${info.mensajes.length} mensajes</div>
-                        </div>
-                        <div class="mensajes${abiertos.has(numero) ? ' show' : ''}" data-numero="${esc(numero)}">`;
+async function cambiarPausa(c) {
+  await api('/api/pausa', {numero: c.numero, pausar: !c.pausa});
+  ultimoJson = ''; await cargar();
+}
 
-                    if (info.mensajes.length > 0) {
-                        for (const msg of info.mensajes) {
-                            const tipo = msg.tipo === 'cliente' ? 'cliente' : 'bot';
-                            const label = msg.tipo === 'cliente' ? 'Cliente:' : 'Bot:';
-                            html += `<div class="mensaje ${tipo}"><strong>${label}</strong> ${esc(msg.texto)}</div>`;
-                        }
-                    } else {
-                        html += '<div style="padding: 10px; color: #999;">Sin mensajes registrados</div>';
-                    }
-                    html += '</div>';
-                }
+async function cargarVerifs() {
+  const lista = await (await fetch('/api/verificaciones')).json();
+  const box = document.getElementById('verifs');
+  if (!lista.length) { box.innerHTML = '<div class="vacio">Todavía no hay verificaciones.</div>'; return; }
+  box.innerHTML = lista.map(linea => {
+    let t = esc(linea).replace('nombre NO coincide', '<span class="no">nombre NO coincide</span>');
+    t = t.replace(/(boleto|selfie): ([\w.-]+)/g, (m, que, id) => id === 'sin-id' ? m : `${que}: <a href="/foto/${id}" target="_blank">ver foto</a>`);
+    return `<div class="verif">${t}</div>`;
+  }).join('');
+}
 
-                html += '</div></div>';
-            }
-
-            container.innerHTML = html;
-            container.querySelectorAll('.mensajes.show').forEach(box => {
-                if (box.dataset.numero in scrolls) box.scrollTop = scrolls[box.dataset.numero];
-            });
-        }
-
-        function cargarChats() {
-            fetch('/api/chats')
-                .then(r => r.text())
-                .then(txt => {
-                    if (txt === ultimoJson) return;  // sin cambios: no tocamos nada
-                    ultimoJson = txt;
-                    renderChats(JSON.parse(txt));
-                })
-                .catch(e => console.error('Error:', e));
-        }
-
-        function cargarVerificaciones() {
-            fetch('/api/verificaciones').then(r => r.json()).then(lista => {
-                let html = '<h2>🪪 Verificaciones de identidad</h2>';
-                if (!lista.length) html += '<p>Todavía no hay verificaciones.</p>';
-                for (const linea of lista) {
-                    let t = esc(linea).replace('nombre NO coincide', '<span class="no">nombre NO coincide</span>');
-                    t = t.replace(/(boleto|selfie): ([\\w.-]+)/g,
-                        (m, que, id) => id === 'sin-id' ? m : `${que}: <a href="/foto/${id}" target="_blank">ver foto</a>`);
-                    html += `<div>${t}</div>`;
-                }
-                document.getElementById('verificaciones').innerHTML = html;
-            }).catch(e => console.error('Error:', e));
-        }
-
-        // Sin actualizacion automatica: el panel no se mira todo el dia y cada
-        // lectura gasta comandos de Redis. Se carga al abrir y con el boton.
-        function actualizar() {
-            cargarVerificaciones();
-            cargarChats();
-            const h = new Date().toLocaleTimeString('es-AR', {hour: '2-digit', minute: '2-digit'});
-            document.getElementById('actualizado').textContent = 'Actualizado a las ' + h;
-        }
-        document.getElementById('actualizar').addEventListener('click', actualizar);
-        actualizar();
-    </script>
+document.getElementById('lista').addEventListener('click', e => {
+  const it = e.target.closest('.item');
+  if (!it) return;
+  abierto = it.dataset.n;
+  document.getElementById('app').classList.add('abierta');
+  pintarLista(); pintarCharla(true);
+});
+document.getElementById('buscar').addEventListener('input', pintarLista);
+document.getElementById('actualizar').addEventListener('click', () => {
+  ultimoJson = ''; cargar();
+  if (!document.getElementById('verifs').hidden) cargarVerifs();
+});
+document.querySelectorAll('.pestanas button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.pestanas button').forEach(x => x.classList.toggle('activa', x === b));
+  const v = b.dataset.tab === 'verif';
+  document.getElementById('verifs').hidden = !v;
+  document.getElementById('lista').hidden = v;
+  document.getElementById('buscarBox').hidden = v;
+  if (v) cargarVerifs();
+}));
+// Solo la charla abierta se refresca, y solo con la pestaña a la vista.
+setInterval(() => { if (abierto && document.visibilityState === 'visible') cargar(); }, 15000);
+cargar();
+</script>
 </body>
 </html>'''
 
+
+def _quien() -> str:
+    return (request.authorization.username if request.authorization else "") or "Equipo"
+
+
 @app.route('/')
 def index():
-    return render_template_string(HTML_TEMPLATE)
+    horas = f"{PAUSA_HORAS:g}"
+    return Response(HTML_TEMPLATE.replace("__HORAS__", horas), mimetype="text/html")
 
 
 @app.route('/api/chats')
 def api_chats():
-    """Retorna JSON de todos los chats"""
-    return obtener_chats()
+    return jsonify(obtener_chats())
 
 
 @app.route('/api/verificaciones')
 def api_verificaciones():
-    return obtener_verificaciones()
+    return jsonify(obtener_verificaciones())
+
+
+@app.route('/api/enviar', methods=["POST"])
+def api_enviar():
+    datos = request.get_json(silent=True) or {}
+    try:
+        ok, msg = enviar(str(datos.get("numero", "")), str(datos.get("texto", "")), _quien())
+    except Exception as e:
+        logger.error(f"Error al enviar desde el panel: {e}")
+        ok, msg = False, "No se pudo enviar. Probá de nuevo en un rato."
+    return jsonify({"ok": ok, "mensaje": msg})
+
+
+@app.route('/api/pausa', methods=["POST"])
+def api_pausa():
+    datos = request.get_json(silent=True) or {}
+    numero = str(datos.get("numero", ""))
+    if not _NUMERO_RX.match(numero):
+        return jsonify({"ok": False, "mensaje": "Número inválido."})
+    try:
+        if datos.get("pausar"):
+            _pausar(numero, _quien())
+        else:
+            _redis("DEL", f"pausa:{numero}")
+    except Exception as e:
+        logger.error(f"No se pudo cambiar la pausa de {numero}: {e}")
+        return jsonify({"ok": False, "mensaje": "No se pudo. Probá de nuevo."})
+    return jsonify({"ok": True})
 
 
 @app.route('/foto/<media_id>')
 def foto(media_id):
-    """Foto del boleto o selfie, pedida a WhatsApp en el momento (no se guarda)."""
+    """Foto que mando el cliente (boleto, selfie u otra), pedida a WhatsApp en el
+    momento: no se guarda en ningun lado."""
     if not re.fullmatch(r"[\w.-]{1,80}", media_id):
         return Response("Id inválido", 400)
     if not WHATSAPP_TOKEN:
         return Response("Para ver las fotos, cargá WHATSAPP_TOKEN en el servicio del dashboard.", 503)
     auth = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
     try:
-        info = requests.get(f"https://graph.facebook.com/v20.0/{media_id}", headers=auth, timeout=10)
+        info = requests.get(f"{GRAPH}/{media_id}", headers=auth, timeout=10)
         if info.status_code != 200:
             return Response("WhatsApp ya no tiene esta foto (las guarda unos 30 días).", 404)
         archivo = requests.get(info.json()["url"], headers=auth, timeout=20)
@@ -395,6 +525,93 @@ def foto(media_id):
     return Response(archivo.content, 200, {"Content-Type": tipo, "Cache-Control": "private, no-store"})
 
 
+@app.route('/obra/<path:archivo>')
+def foto_obra(archivo):
+    """Fotos de obra que manda el bot (estan en el repo, en portales/fotos)."""
+    return send_from_directory(CARPETA_FOTOS_OBRA, archivo, max_age=86400)
+
+
+def selftest():
+    global UPSTASH_URL, UPSTASH_TOKEN, ADMIN_USER, ADMIN_PASSWORD, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, _redis
+    import base64
+    base, enviados = {}, []
+    ahora = int(time.time())
+
+    def falso_redis(*c):
+        op = c[0]
+        if op == "KEYS":
+            pre = c[1].rstrip("*")
+            return [k for k in base if k.startswith(pre)]
+        if op == "MGET":
+            return [base.get(k) for k in c[1:]]
+        if op == "GET":
+            return base.get(c[1])
+        if op == "SET":
+            base[c[1]] = c[2]
+            return "OK"
+        if op == "DEL":
+            return int(base.pop(c[1], None) is not None)
+        if op == "LRANGE":
+            return []
+        raise AssertionError(c)
+
+    class _Resp:
+        status_code, text = 200, ""
+
+        def json(self):
+            return {"messages": [{"id": "wamid.X"}]}
+
+    orig = (UPSTASH_URL, UPSTASH_TOKEN, ADMIN_USER, ADMIN_PASSWORD, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, _redis)
+    orig_post = requests.post
+    UPSTASH_URL, UPSTASH_TOKEN, ADMIN_USER, ADMIN_PASSWORD = "http://x", "x", "ana", "clave"
+    WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, _redis = "tok", "123", falso_redis
+    requests.post = lambda url, **kw: (enviados.append((url, kw)), _Resp())[1]
+    try:
+        base["hist:5493411111111"] = json.dumps({
+            "cliente": {"Nombre": "Ana", "Apellido": "Gomez", "Proyecto": "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER",
+                        "Lote": "9", "Manzana": "C"},
+            "_chat_log": [{"tipo": "cliente", "texto": "hola", "ts": ahora - 600},
+                          {"tipo": "cliente", "texto": "(foto)", "ts": ahora - 500, "media": "M1"},
+                          {"tipo": "bot", "texto": "Te dejo la última foto de obra:", "ts": ahora - 490,
+                           "obra": ["cepe/2026-10-06-clesape-canos.jpg"]}]})
+        base["hist:5493412222222"] = json.dumps({"cliente": None, "_chat_log": [
+            {"tipo": "cliente", "texto": "hola", "ts": ahora - 30 * 3600}]})
+        base["hist:roto"] = "no es json"
+        c = app.test_client()
+        auth = {"Authorization": "Basic " + base64.b64encode(b"ana:clave").decode()}
+        assert c.get("/").status_code == 401                                   # pide login
+        r = c.get("/", headers=auth)
+        assert r.status_code == 200 and "Elegí una charla" in r.get_data(as_text=True)
+        lista = c.get("/api/chats", headers=auth).get_json()
+        assert [x["numero"] for x in lista] == ["5493411111111", "5493412222222"]   # la mas reciente primero
+        assert lista[0]["puede_escribir"] and not lista[1]["puede_escribir"]      # ventana de 24 h
+        assert lista[0]["nombre"] == "Ana Gomez" and lista[0]["mensajes"][1]["media"] == "M1"
+        # sin el encabezado del panel, no se puede mandar (otro sitio no puede usarlo)
+        assert c.post("/api/enviar", json={"numero": "5493411111111", "texto": "x"}, headers=auth).status_code == 403
+        h = dict(auth, **{"X-Panel": "1"})
+        r = c.post("/api/enviar", json={"numero": "5493411111111", "texto": "Hola Ana, soy Pablo"}, headers=h).get_json()
+        assert r["ok"], r
+        assert enviados[-1][1]["json"]["text"]["body"] == "Hola Ana, soy Pablo"
+        assert json.loads(base["pausa:5493411111111"])["quien"] == "ana"          # el bot se pausa
+        lista = c.get("/api/chats", headers=auth).get_json()
+        assert lista[0]["mensajes"][-1]["tipo"] == "equipo" and lista[0]["pausa"]
+        r = c.post("/api/enviar", json={"numero": "5493412222222", "texto": "hola"}, headers=h).get_json()
+        assert not r["ok"] and "24 h" in r["mensaje"]                               # fuera de la ventana
+        assert not c.post("/api/enviar", json={"numero": "abc", "texto": "x"}, headers=h).get_json()["ok"]
+        assert c.post("/api/pausa", json={"numero": "5493411111111", "pausar": False}, headers=h).get_json()["ok"]
+        assert "pausa:5493411111111" not in base
+        assert c.get("/obra/cepe/2026-10-06-clesape-canos.jpg", headers=auth).status_code == 200
+        assert c.get("/obra/../wsp_bot.py", headers=auth).status_code == 404
+        assert c.get("/foto/..%2Fx", headers=auth).status_code in (400, 404)
+    finally:
+        UPSTASH_URL, UPSTASH_TOKEN, ADMIN_USER, ADMIN_PASSWORD, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, _redis = orig
+        requests.post = orig_post
+    logger.info("dashboard selftest OK")
+
+
 if __name__ == '__main__':
+    if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
+        selftest()
+        sys.exit(0)
     port = int(os.environ.get('PORT', '5000'))
     app.run(host='0.0.0.0', port=port, debug=False)
