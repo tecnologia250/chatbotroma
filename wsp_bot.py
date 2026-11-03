@@ -1601,7 +1601,19 @@ def _completar_verificacion(estado: dict, numero: str) -> str:
     texto = _ubicar(v["filas"], estado, saludo=saludo, avance=False)
     _guardar_verificado(numero, estado)
     pendiente = v.get("pendiente")
-    respuesta = _responder(pendiente, estado, numero) if pendiente else None
+    if not pendiente:
+        return texto + "\n\n" + INQUIETUDES
+    # Antes de verificarse nombro un barrio donde no tiene lote ("soy de Campo
+    # Madero" y el DNI es de CEPE): manda el DNI. Se lo aclaramos y contestamos su
+    # pregunta sobre el barrio donde SI tiene el lote, sin pedirle otro DNI.
+    nombrados = clientes.match_proyectos(pendiente)
+    propios = {r.get("Proyecto") for r in estado.get("mis_lotes", [])}
+    otro = nombrados and not (set(nombrados) & propios)
+    respuesta = _responder(pendiente, estado, numero, sin_cambio=bool(otro))
+    if otro:
+        aviso = (f"No veo un lote tuyo en {_proyecto_lindo(nombrados[0])}; si tenés uno ahí, "
+                 f"decime y lo revisamos.")
+        texto += "\n\n" + aviso
     return texto + "\n\n" + (respuesta or INQUIETUDES)
 
 
@@ -1810,7 +1822,7 @@ def _sin_pedido_de_persona(text_in: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"^[\W_]+|[\W_]+$", "", t)).strip()
 
 
-def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False):
+def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False, sin_cambio: bool = False):
     if _PREGUNTA_SI_ES_BOT.search(_n(text_in)):
         return _RESPUESTA_SI_ES_BOT
     if _BAJA.search(_n(text_in)):
@@ -1834,7 +1846,7 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
     # Ultimos mensajes juntos: el nombre del titular de otro lote puede venir en un
     # mensaje y el barrio en otro.
     estado["recientes"] = (estado.get("recientes", "") + " | " + clientes.enmascarar_dni(text_in))[-300:]
-    cambio = _cambio_de_lote(text_in, estado)
+    cambio = None if sin_cambio else _cambio_de_lote(text_in, estado)
     if cambio:
         return cambio
 
@@ -2948,6 +2960,15 @@ def selftest():
         r = build_reply("como viene?", no)
         assert "10 días" not in r and "instancias técnicas superadas" in r, r
         assert "no tengo fotos de obra" in build_reply("tenes fotos?", no)   # Origenes no tiene fotos
+
+        # Nombro un barrio antes de verificarse, pero el DNI es de otro barrio:
+        # manda el DNI, se le aclara y se le cuenta de SU barrio (caso real: "soy de
+        # campo madero" con un DNI de CEPE terminaba pidiendo otro DNI).
+        nd = "5493410000034"
+        r = verificar(nd, "44444444", "Mariano Martinez", "Soy de campo madero quiero saber como esta mi barrio")
+        assert "Veo tu lote en CEPE" in r and "No veo un lote tuyo en Campo Madero" in r, r
+        assert "pasame el DNI" not in r and "80%" in r, r                      # el avance de CEPE
+        assert historial[nd]["cliente"]["Proyecto"].startswith("COMUNIDAD EVOLUTIVA")
 
         # --- fotos de obra (CEPE) y memoria de la charla ---
         nf = "5493410000032"
