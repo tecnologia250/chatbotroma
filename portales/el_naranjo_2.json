@@ -10,14 +10,11 @@
     "obra_texto": "Calzadas, cordones cuneta y red de agua interna terminados. Las obras pluviales y eléctricas esperan la aprobación provincial para avanzar."
   },
   "bitacora": [
-    {"fecha": "01/10/2026", "titulo": "Certificado Hídrico 2: en evaluación técnica",
-     "texto": "El Certificado Hídrico 2 de El Naranjo 2 está en evaluación técnica en la Secretaría de Recursos Hídricos (expediente técnico compartido con El Naranjo 1). Cuando se apruebe, la misma Secretaría gestiona la aprobación de Vialidad Provincial. ¿Por qué El Naranjo 1 está más avanzado? Porque ya tiene aprobados el Certificado Hídrico 2 y Vialidad; hoy está en un visto bueno administrativo entre ministerios, necesario porque la Ruta 34S pertenece a Vialidad Provincial. El Naranjo 2 va a seguir ese mismo recorrido cuando se apruebe su Certificado Hídrico 2."},
-    {"fecha": "22/07/2026", "titulo": "Ingresó el proyecto hidráulico adaptado a la Ley del Ludueña",
-     "texto": "Presentamos el proyecto hidráulico adaptado a la Ley del Ludueña (N° 13.246), como lo pidió la Provincia. Está en revisión técnica en la Secretaría de Recursos Hídricos y es el paso necesario para aprobar el Certificado Hídrico 2."},
-    {"fecha": "20/03/2026", "titulo": "Re-presentación del Certificado Hídrico 2",
-     "texto": "Se re-presentó el expediente del Certificado Hídrico 2 y obtuvo un visto bueno preliminar. Se están completando los detalles constructivos para la aprobación definitiva."},
-    {"fecha": "02/01/2026", "titulo": "El Naranjo 2 avanza por un camino propio",
-     "texto": "Se separaron administrativamente los expedientes de El Naranjo 1 y El Naranjo 2. Siguen compartiendo el expediente técnico, pero cada barrio avanza con su propio trámite y a su propio ritmo."}
+    {"fecha": "03/11/2026", "titulo": "Firmamos el convenio con la Cooperativa", "texto": "Firmamos ante la Cooperativa el convenio que nos permite avanzar hacia el comienzo de las obras. Antes se completaron las firmas y los sellados ante el Colegio de Ingenieros. Ahora coordinamos con la Cooperativa las definiciones para organizar el inicio de los trabajos, y vamos a informar cómo se organizan apenas esté confirmado."},
+    {"fecha": "01/10/2026", "titulo": "Certificado Hídrico 2: en evaluación técnica", "texto": "El Certificado Hídrico 2 de El Naranjo 2 está en evaluación técnica en la Secretaría de Recursos Hídricos (expediente técnico compartido con El Naranjo 1). Cuando se apruebe, la misma Secretaría gestiona la aprobación de Vialidad Provincial. ¿Por qué El Naranjo 1 está más avanzado? Porque ya tiene aprobados el Certificado Hídrico 2 y Vialidad; hoy está en un visto bueno administrativo entre ministerios, necesario porque la Ruta 34S pertenece a Vialidad Provincial. El Naranjo 2 va a seguir ese mismo recorrido cuando se apruebe su Certificado Hídrico 2."},
+    {"fecha": "22/07/2026", "titulo": "Ingresó el proyecto hidráulico adaptado a la Ley del Ludueña", "texto": "Presentamos el proyecto hidráulico adaptado a la Ley del Ludueña (N° 13.246), como lo pidió la Provincia. Está en revisión técnica en la Secretaría de Recursos Hídricos y es el paso necesario para aprobar el Certificado Hídrico 2."},
+    {"fecha": "20/03/2026", "titulo": "Re-presentación del Certificado Hídrico 2", "texto": "Se re-presentó el expediente del Certificado Hídrico 2 y obtuvo un visto bueno preliminar. Se están completando los detalles constructivos para la aprobación definitiva."},
+    {"fecha": "02/01/2026", "titulo": "El Naranjo 2 avanza por un camino propio", "texto": "Se separaron administrativamente los expedientes de El Naranjo 1 y El Naranjo 2. Siguen compartiendo el expediente técnico, pero cada barrio avanza con su propio trámite y a su propio ritmo."}
   ],
   "obra": [
     {"r": "Calzadas (paquete estructural)", "p": 100, "nota": "Ejecutadas."},
@@ -38,7 +35,7 @@
     {"nombre": "Convenio urbanístico", "estado": "aprobado", "fecha": "12/05/2025"},
     {"nombre": "Certificado Hídrico 2 (drenajes urbanos)", "estado": "en_tramite", "nota": "En evaluación técnica en la Secretaría de Recursos Hídricos (expediente compartido con El Naranjo 1). Incluye el proyecto hidráulico adaptado a la Ley del Ludueña."},
     {"nombre": "Aprobación de Vialidad Provincial del Certificado Hídrico 2", "estado": "proxima", "nota": "Una vez aprobado el Certificado Hídrico 2, la Secretaría de Recursos Hídricos gestiona la aprobación de Vialidad, como ya ocurrió con El Naranjo 1."},
-    {"nombre": "Proyecto eléctrico y aprobación de la Cooperativa", "estado": "en_tramite", "nota": "Proyecto contratado y en elaboración. Después siguen la aprobación, el convenio y la obra."},
+    {"nombre": "Proyecto eléctrico y aprobación de la Cooperativa", "estado": "en_tramite", "nota": "Proyecto contratado. Convenio con la Cooperativa firmado el 03/11/2026; se coordinan las definiciones para el inicio de las obras."},
     {"nombre": "Categorización ambiental", "estado": "en_tramite", "nota": "Se realizará mediante Ventanilla Única, una vez aprobado el Certificado Hídrico 2."},
     {"nombre": "Estudio de Impacto Ambiental", "estado": "proxima"},
     {"nombre": "Certificado Único de Radicación (CUR)", "estado": "proxima"},
@@ -63,23 +60,22 @@
   },
   "temas": [
     {"titulo": "Certificado Hídrico 2", "estado": "En curso", "texto": "Está en evaluación técnica en la Secretaría de Recursos Hídricos. Cuando se apruebe, la misma Secretaría gestiona la aprobación de Vialidad Provincial, el mismo recorrido que hoy sigue El Naranjo 1.", "impacto": "Destraba las obras pluviales internas y la categorización ambiental."},
-    {"titulo": "Proyecto eléctrico", "estado": "En curso", "texto": "El proyecto está contratado y en elaboración. Después lo aprueba la Cooperativa y se firma el convenio para ejecutar la obra.", "impacto": "Condición previa para la red eléctrica y el alumbrado público."},
+    {"titulo": "Proyecto eléctrico", "estado": "En curso", "texto": "El proyecto eléctrico está contratado. Ya firmamos el convenio con la Cooperativa, y ahora se coordinan con ella las definiciones para organizar el comienzo de las obras.", "impacto": "Condición previa para la red eléctrica y el alumbrado público."},
     {"titulo": "Obras pluviales externas", "estado": "En curso", "texto": "Se ejecutan junto con la Comuna y tienen un 70% de avance.", "impacto": "Son parte de la solución hídrica que exige el Certificado Hídrico 2."},
     {"titulo": "Ambiente bajo el nuevo régimen de simplificación", "estado": "Planificado", "texto": "Una vez aprobado el Certificado Hídrico 2, la categorización ambiental se tramita por Ventanilla Única.", "impacto": "Paso previo al CUR y a la posesión."}
   ],
   "faq": [
-    {"pregunta": "¿Por qué se demoró tanto el barrio?", "claves": ["demor", "tard", "por que"],
-     "respuesta": "Sabemos que los plazos no se cumplieron y te pedimos disculpas. Hubo tres causas principales. Pandemia e inflación: el costo de construcción pasó de USD 600 a USD 1.400 por m² y la empresa absorbió ese aumento sin trasladarlo al precio de tu lote. La cuenca del Ludueña: El Naranjo 2 está en la cuenca del arroyo Ludueña, donde la Provincia endureció los criterios desde 2024 y pidió adaptar el proyecto hidráulico a la Ley 13.246. Demoras de los organismos: el uso conforme tardó 22 meses y el Certificado Hídrico 1, casi 2 años."},
-    {"pregunta": "¿Qué está frenando hoy el avance?", "claves": ["frena", "trab", "hidrico"],
-     "respuesta": "El Certificado Hídrico 2. El proyecto hidráulico adaptado a la Ley del Ludueña se ingresó en julio de 2026 y está en revisión técnica. Hasta su aprobación no se pueden completar las obras pluviales internas ni iniciar la categorización ambiental."},
-    {"pregunta": "¿El barrio está habilitado? ¿Mi lote es seguro?", "claves": ["habilitad", "seguro", "aprobado", "legal"],
-     "respuesta": "Sí. El Naranjo 2 tiene aprobados el uso conforme, el convenio urbanístico, el Certificado Hídrico 1 y la mensura visada por la Comuna. Grupo Roma no tuvo ninguna aprobación revocada. El Certificado Hídrico 2 es el próximo paso y está en trámite."},
-    {"pregunta": "¿Cuándo me entregan la posesión?", "claves": ["posesion"],
-     "respuesta": "Después de aprobar el Certificado Hídrico 2, completar la parte ambiental y avanzar con las obras pluviales y eléctricas. No vamos a dar una fecha que no podamos cumplir: apenas la tengamos, te avisamos."},
-    {"pregunta": "¿Cuándo voy a tener luz y agua en mi lote?", "claves": ["luz", "agua", "electric"],
-     "respuesta": "Agua: la red está ejecutada en su mayor parte. Luz: el proyecto eléctrico está contratado y en elaboración; después lo aprueba la Cooperativa, se firma el convenio y se ejecuta la obra."},
-    {"pregunta": "¿Qué falta para la escritura?", "claves": ["escritura", "escriturar"],
-     "respuesta": "El Certificado Hídrico 2, la aprobación ambiental y el CUR, terminar las obras, los finales de obra, el Certificado Hídrico 3 y la inscripción en Catastro."}
+    {"pregunta": "¿Por qué se demoró tanto el barrio?", "claves": ["demor", "tard", "por que"], "respuesta": "Sabemos que los plazos no se cumplieron y te pedimos disculpas. Hubo tres causas principales. Pandemia e inflación: el costo de construcción pasó de USD 600 a USD 1.400 por m² y la empresa absorbió ese aumento sin trasladarlo al precio de tu lote. La cuenca del Ludueña: El Naranjo 2 está en la cuenca del arroyo Ludueña, donde la Provincia endureció los criterios desde 2024 y pidió adaptar el proyecto hidráulico a la Ley 13.246. Demoras de los organismos: el uso conforme tardó 22 meses y el Certificado Hídrico 1, casi 2 años."},
+    {"pregunta": "¿Qué está frenando hoy el avance?", "claves": ["frena", "trab", "hidrico"], "respuesta": "El Certificado Hídrico 2. El proyecto hidráulico adaptado a la Ley del Ludueña se ingresó en julio de 2026 y está en revisión técnica. Hasta su aprobación no se pueden completar las obras pluviales internas ni iniciar la categorización ambiental."},
+    {"pregunta": "¿El barrio está habilitado? ¿Mi lote es seguro?", "claves": ["habilitad", "seguro", "aprobado", "legal"], "respuesta": "Sí. El Naranjo 2 tiene aprobados el uso conforme, el convenio urbanístico, el Certificado Hídrico 1 y la mensura visada por la Comuna. Grupo Roma no tuvo ninguna aprobación revocada. El Certificado Hídrico 2 es el próximo paso y está en trámite."},
+    {"pregunta": "¿Cuándo me entregan la posesión?", "claves": ["posesion"], "respuesta": "Después de aprobar el Certificado Hídrico 2, completar la parte ambiental y avanzar con las obras pluviales y eléctricas. No vamos a dar una fecha que no podamos cumplir: apenas la tengamos, te avisamos."},
+    {"pregunta": "¿Cuándo voy a tener luz y agua en mi lote?", "claves": ["luz", "agua", "electric"], "respuesta": "Agua: la red está ejecutada en su mayor parte. Luz: el proyecto eléctrico está contratado y ya firmamos el convenio con la Cooperativa; ahora se coordinan las definiciones para organizar el comienzo de las obras."},
+    {"pregunta": "¿Qué falta para la escritura?", "claves": ["escritura", "escriturar"], "respuesta": "El Certificado Hídrico 2, la aprobación ambiental y el CUR, terminar las obras, los finales de obra, el Certificado Hídrico 3 y la inscripción en Catastro."}
   ],
-  "contacto": "Postventa Grupo Roma: 341 712-1804"
+  "contacto": "Postventa Grupo Roma: 341 712-1804",
+  "fotos": [
+    {"fecha": "07/10/2026", "rubro": "Relevamiento aéreo", "texto": "Relevamiento aéreo del barrio con drone.", "drive_id": "1YEC7T5N2P1L_6kKGPMAtneRPapvOINja"},
+    {"fecha": "07/10/2026", "rubro": "Relevamiento aéreo", "texto": "Relevamiento aéreo del barrio con drone.", "drive_id": "16AlvEjD1_nO1N61sRZdxbPPhb97NSmoq"},
+    {"fecha": "07/10/2026", "rubro": "Relevamiento aéreo", "texto": "Relevamiento aéreo del barrio con drone.", "drive_id": "1Q3GvcvYvN5IZH8izrZ1pKdbexvx3Sk3b"}
+  ]
 }
