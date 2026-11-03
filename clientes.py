@@ -104,6 +104,11 @@ def _celda(v) -> str:
     return str(v).strip()
 
 
+# Solo lo que el bot necesita. Domicilio, email, fecha de nacimiento, etc. no se
+# leen aunque esten en el Excel, asi nunca terminan en Redis ni en el panel.
+COLUMNAS = ("Apellido", "Nombre", "DNI", "Cuit", "Proyecto", "Lote", "Manzana")
+
+
 @lru_cache(maxsize=1)
 def _padron() -> list:
     """Lee el Excel una sola vez. Cada fila -> dict {columna: valor_str}."""
@@ -115,7 +120,7 @@ def _padron() -> list:
     header = [str(h).strip() if h is not None else "" for h in next(it)]
     filas = []
     for row in it:
-        d = {header[i]: _celda(v) for i, v in enumerate(row) if i < len(header)}
+        d = {header[i]: _celda(v) for i, v in enumerate(row) if i < len(header) and header[i] in COLUMNAS}
         if d.get("Proyecto"):
             filas.append(d)
     wb.close()

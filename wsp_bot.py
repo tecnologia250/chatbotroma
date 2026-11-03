@@ -393,21 +393,27 @@ _SIN_OBRA = ("Las obras todavía no arrancaron: por ahora se está avanzando con
              "gestión y los trámites, que son el paso previo.")
 
 
+def _entre_parentesis(det: str) -> str:
+    """' (detalle; segunda frase)' para meter el detalle de una etapa en una oracion."""
+    det = re.sub(r"\.\s+(\w)", lambda m: "; " + m.group(1).lower(), _minuscula(det or "").rstrip("."))
+    return f" ({det})" if det else ""
+
+
 def _reply_portal(p: dict) -> str:
     po = p["portal"]
     a = po.get("avance", {})
-    partes = [f"Te cuento cómo viene {p['nombre']} (actualizado al {po.get('datos_al', '?')}): la "
+    partes = [f"Te cuento cómo viene {p['nombre']}: la "
               f"gestión y los trámites van por el {a.get('gestion', '?')}% y la obra por el {a.get('obra', '?')}%."]
     if a.get("obra_texto"):
         partes.append(a["obra_texto"])
     et = portales.etapa_actual(po)
     if et:
         det = _sin_plazos(et.get("detalle", ""))
-        det = f" ({_minuscula(det).rstrip('.')})" if det else ""
+        det = _entre_parentesis(det)
         partes.append(f"Hoy estamos en la etapa de {_minuscula(et['nombre'])}{det}.")
     nv = portales.ultima_novedad(po)
     if nv:
-        partes.append(f"Última novedad ({nv['fecha']}): {nv['titulo']}.")
+        partes.append(f"Última novedad: {nv['titulo']}.")
     partes.append("Si querés saber algo puntual, preguntame.")
     return " ".join(partes)
 
@@ -532,11 +538,12 @@ def _cliente_de(filas: list) -> dict:
 
 
 # Variantes del "no hubo novedades" para que no sea siempre el mismo renglon.
+# Neutras a proposito: nada de "sigue todo igual" ni "no se movio nada", que se lee
+# como que la obra esta parada.
 _SIN_NOVEDAD = [
-    "Por ahora sigue todo igual que la última vez, no hubo novedades. Si querés, te paso el detalle completo igual.",
-    "No hay cambios desde la última vez que te conté. Si querés que te lo detalle de nuevo, decime.",
-    "Por ahora no hay novedades; sigue como la última vez. Si querés, te paso el detalle completo.",
-    "Todo sigue igual; todavía no se movió nada. Avisame si querés el detalle completo otra vez.",
+    "Desde la última vez que hablamos no tengo novedades nuevas para sumarte. Si querés, te paso el resumen completo.",
+    "Por ahora no tengo nada nuevo para agregarte a lo que te conté. Si querés que te lo detalle de nuevo, decime.",
+    "Todavía no tengo novedades nuevas para contarte; apenas haya algo, te aviso por acá. Si querés, te paso el resumen.",
 ]
 
 # Cuando ya ofrecimos "te paso el detalle?", un "dale/si/porfa" alcanza para forzarlo.
@@ -672,7 +679,7 @@ def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
     nueva_bitacora = nuevo.get("bitacora") and viejo.get("bitacora") != nuevo.get("bitacora")
     if nueva_bitacora:
         nv = portales.ultima_novedad(p["portal"])
-        extra = f"\n\nNovedad del {nv['fecha']}: {nv['titulo']}. {nv['texto']}"
+        extra = f"\n\nNovedad: {nv['titulo']}. {nv['texto']}"
         estado["ofreci_detalle"] = False
         if not ch:
             return "Hay una novedad desde la última vez que hablamos." + extra
@@ -682,7 +689,7 @@ def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
         estado["ofreci_detalle"] = True
         return random.choice(_SIN_NOVEDAD)
     estado["ofreci_detalle"] = False
-    return "Desde la última vez que hablamos: " + "; ".join(ch) + ". El resto sigue igual."
+    return "Desde la última vez que hablamos: " + "; ".join(ch) + "."
 
 
 # ------------------- fotos de obra -------------------
@@ -716,7 +723,7 @@ def _id_corto(fid: str) -> str:
 
 
 def _texto_foto(f: dict) -> str:
-    return f"{f.get('texto', '').rstrip('.')} ({f.get('fecha', '')})."
+    return f"{f.get('texto', '').rstrip('.')}."
 
 
 def _foto_obra(cliente: dict, estado: dict, temas: str = "", pedida: bool = False) -> str:
@@ -738,6 +745,8 @@ def _foto_obra(cliente: dict, estado: dict, temas: str = "", pedida: bool = Fals
     nueva = next((f for f in fs if _id_corto(portales.foto_id(f)) not in vistas), None)
     if nueva is None:
         if pedida:
+            if len(fs) > 1:
+                return "Ya te pasé todas las fotos recientes que tengo de la obra. Apenas haya nuevas, te las mando."
             return (f"La foto más reciente que tengo es la que te mandé: {_minuscula(_texto_foto(fs[0]))} "
                     "Cuando haya una nueva, te la paso.")
         return ""
@@ -768,8 +777,8 @@ _PIDE_REPETIR = re.compile(r"repet|de nuevo|otra vez|devuelta|de vuelta|no (lo |
                            r"volve(s|r)? a (decir|contar|pasar|mandar)|no entiendo|explica|"
                            r"algo (debe|tiene que|tendria que) faltar|\bpero\b|\bsegur[oa]\b|no puede ser")
 _YA_TE_CONTE = [
-    "Eso ya te lo conté {cuando} y sigue igual, no hubo cambios desde entonces. Si querés, te lo paso de nuevo.",
-    "Te lo comenté {cuando}: por ahora no cambió nada. Si querés que te lo repita, decime.",
+    "Eso te lo conté {cuando} y no tengo nada nuevo para sumarle. Si querés, te lo paso de nuevo.",
+    "Te lo comenté {cuando}; por ahora no tengo novedades nuevas sobre eso. Si querés que te lo repita, decime.",
 ]
 _TZ_AR = datetime.timezone(datetime.timedelta(hours=-3))
 _DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
@@ -783,7 +792,7 @@ def _cuando(ts: float, ahora: float) -> str:
         return "hoy más temprano"
     if (h - d).days == 1:
         return "ayer"
-    return f"el {_DIAS[d.weekday()]} {d.day:02d}/{d.month:02d}"
+    return f"el {_DIAS[d.weekday()]}" if (h - d).days < 7 else "hace unos días"
 
 
 def _clave(resp: str, tema: str) -> str:
@@ -958,6 +967,12 @@ _GARANTIA = ["Lo de la garantía lo ve el equipo. Ya lo dejo anotado para que te
 _VISITA = ["Las visitas las coordina el equipo. Ya lo dejo anotado para que te escriban y lo coordinen."]
 _MOTIVO = ["Eso te lo puede explicar mejor alguien del equipo, que tiene todo el detalle. Ya lo dejo "
            "anotado para que te escriban."]
+# Un "si", "ok", "listo" suelto (por ejemplo despues de "¿cuales son tus
+# inquietudes?") no es algo que no entendimos: le damos ideas de que preguntar.
+_SOLO_OK = re.compile(r"^\W*(s[ií]+|sip|ok(ey)?|okay|dale|bueno|listo|joya|perfecto|genial|claro|ah+|aja)\W*$", re.I)
+_IDEAS = ("Dale. Podés preguntarme, por ejemplo, cómo viene la obra de tu barrio, en qué está la escritura "
+          "o pedirme una foto de la obra.")
+_IDEAS_SIN_ID = "Dale, contame qué querés saber: por ejemplo cómo viene la obra de tu barrio o en qué está la escritura."
 _NO_ENTENDI = [
     "No te terminé de entender. ¿Me lo contás de otra forma?",
     "Mmm, no sé si te entendí bien. ¿Me explicás un poco más qué necesitás saber?",
@@ -1550,7 +1565,7 @@ def verificacion_web_lista(numero: str):
         return None
     estado["_num"] = numero
     historial[numero] = estado
-    respuesta = _sin_culpa(_cerrar_web(estado, numero, res)) or None
+    respuesta = _sin_fechas_respuesta(_sin_culpa(_cerrar_web(estado, numero, res))) or None
     if respuesta:
         estado["respondido"] = time.time()
         estado.setdefault("_chat_log", []).append(
@@ -1845,7 +1860,7 @@ def _escritura_reply(cliente: dict) -> str:
         if et:
             det = _sin_plazos(et.get("detalle", ""))
             partes.append(f"Sobre la escritura de {p['nombre']}: hoy el barrio está en la etapa de "
-                          f"{_minuscula(et['nombre'])}" + (f" ({_minuscula(det).rstrip('.')})" if det else "") + ".")
+                          f"{_minuscula(et['nombre'])}{_entre_parentesis(det)}.")
         pend = [x for x in portales.pendientes_escritura(po) if not et or x != et["nombre"]]
         if pend:
             partes.append("Después siguen estos pasos hasta la escritura: "
@@ -1876,6 +1891,58 @@ def _sin_culpa(texto: str) -> str:
             continue   # la linea entera era una disculpa
         lineas.append(" ".join(limpias) if len(limpias) != len(ors) else linea)
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lineas)).strip()
+
+
+# ------------------- sin fechas para el cliente -------------------
+# El bot no muestra fechas (ni de novedades, ni de fotos, ni de tramites): una
+# fecha vieja se lee como "no hubo avances". Se sacan de todo lo que sale.
+_FX_MES = r"(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)"
+_FX_NUM = r"\d{1,2}/\d{1,2}/\d{2,4}"
+_FX_ANIO = r"(?:19|20)\d{2}(?!\s*(?:m\b|m²|metros|mm|km|lotes|ha\b|hect|kv|kva|mva|%|\$|mil))"
+_FX_FECHA = rf"(?:{_FX_NUM}|(?:(?:a\s+)?(?:fines|principios|mediados|comienzos)\s+de(?:l)?\s+)?(?:{_FX_MES}(?:\s+de(?:l)?\s+(?:{_FX_ANIO}|este\s+año|año))?|{_FX_ANIO})|{_FX_ANIO})"
+_FX_PATRONES = [
+    # "(actualizado al 24/09/2026)", "(06/10/2026)", "(2020)", "(de octubre de 2021 a agosto de 2024)"
+    re.compile(rf"[ \t]*\((?:actualizad[oa]s?\s+al\s+|datos\s+al\s+|de\s+|desde\s+)?{_FX_FECHA}(?:\s*(?:a|al|y|-|–)\s*{_FX_FECHA})?\)", re.I),
+    # "desde 2024 hasta 2026", "de octubre de 2021 a agosto de 2024"
+    re.compile(rf"[ \t]*\b(?:desde|de)\s+{_FX_FECHA}\s+(?:a|al|hasta)\s+{_FX_FECHA}", re.I),
+    # "el 16/10/2026", "en marzo de 2026", "a fines de octubre", "desde abril de 2024", "hacia fines de 2025"
+    re.compile(rf"[ \t]*\b(?:el|al|del|en|desde|hasta|para|hacia|durante|antes\s+de|después\s+de|despues\s+de)\s+(?:el\s+)?{_FX_FECHA}(?=[\s,.;:)]|$)", re.I),
+    # fecha suelta
+    re.compile(rf"[ \t]*\b{_FX_NUM}\b", re.I),
+    re.compile(rf"[ \t]*\b(?:a\s+)?(?:fines|principios|mediados|comienzos)\s+de\s+{_FX_MES}(?:\s+de\s+\d{{4}})?", re.I),
+    re.compile(rf"[ \t]*\b{_FX_MES}\s+de\s+\d{{4}}\b", re.I),
+]
+
+
+def _sin_fechas(texto: str) -> str:
+    """Saca las fechas (dias, meses con año, años sueltos) de un texto para el
+    cliente, y acomoda la puntuacion que queda."""
+    if not texto:
+        return texto
+    t = texto
+    for rx in _FX_PATRONES:
+        t = rx.sub("\x00", t)
+    if "\x00" not in t:
+        return texto
+    t = re.sub(r"\(\s*\x00*\s*\)", "\x00", t)
+    t = re.sub(r"[ \t]+(?=\x00)", "", t)
+    t = re.sub(r"\x00[ \t]*([,.;:)])", lambda m: "\x00" + m.group(1), t)
+    t = re.sub(r",\x00,", ",\x00", t)
+    t = re.sub(r",\x00?\s*([.;:])", r"\1", t)
+    # al principio de una oracion: "El 16/10 Vialidad..." -> "Vialidad...", "En 2025 se..." -> "Se..."
+    def inicio(m):
+        antes = m.group(1)
+        sep = " " if antes[-1:] in (".", "!", "?") else ""
+        return antes + sep + (m.group(2).upper() if m.group(2) else "")
+    t = re.sub(r"(^|\n|[.!?][ \t]*)\x00[,;:]?[ \t]*([a-záéíóúñ]?)", inicio, t)
+    t = t.replace("\x00", "")
+    t = re.sub(r"[ \t]{2,}", " ", t)
+    return t.strip()
+
+
+def _sin_fechas_respuesta(respuesta: str) -> str:
+    partes = respuesta.split(MSG_SEP)
+    return MSG_SEP.join(p if FOTO_RX.match(p.strip()) else _sin_fechas(p) for p in partes)
 
 
 # Separador de mensajes: una respuesta puede salir en varios mensajes de WhatsApp.
@@ -1941,7 +2008,9 @@ def _sin_verificar(text_in: str, estado: dict, numero: str):
         estado["saludo_visto"] = True
         return _SALUDO_INICIAL
     estado["fallos"] = estado.get("fallos", 0) + 1
-    return None if estado["fallos"] > 3 else _NO_ENTENDI_SIN_ID
+    if estado["fallos"] > 3:
+        return None
+    return _IDEAS_SIN_ID if _SOLO_OK.match(text_in) and estado["fallos"] == 1 else _NO_ENTENDI_SIN_ID
 
 
 # El bot no se presenta como asistente ni como IA, pero si la persona pregunta
@@ -2089,6 +2158,9 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
     forzar = bool(_PIDE_DETALLE.search(text_in)) or propio
     if forzar or _PIDE_AVANCE.search(_n(text_in)):
         return _con_foto(_avance(cliente, estado, forzar, text_in), cliente, estado)
+    if _SOLO_OK.match(text_in) and not estado.get("ideas_dadas"):
+        estado["ideas_dadas"] = True
+        return _IDEAS
     return random.choice(_NO_ENTENDI)
 
 
@@ -2156,7 +2228,7 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
     else:
         respuesta = _responder(text_in, estado, from_number, reengancha)
     if respuesta:
-        respuesta = _sin_culpa(respuesta) or None
+        respuesta = _sin_fechas_respuesta(_sin_culpa(respuesta)) or None
 
     # Loguear mensaje en historial
     if "_chat_log" not in estado:
@@ -2230,16 +2302,35 @@ MEDIA_TTL = 25 * 24 * 3600
 _media_cache = {}
 
 
+def _sin_metadatos(datos: bytes) -> bytes:
+    """Saca de un JPEG los bloques de metadatos (EXIF con fecha y hora de la toma,
+    GPS, comentarios). La imagen no se toca."""
+    if not datos.startswith(b"\xff\xd8"):
+        return datos
+    salida, i = bytearray(b"\xff\xd8"), 2
+    while i + 4 <= len(datos) and datos[i] == 0xFF:
+        marca = datos[i + 1]
+        if marca == 0xDA:                       # empieza la imagen: el resto va entero
+            break
+        largo = int.from_bytes(datos[i + 2:i + 4], "big")
+        if largo < 2 or i + 2 + largo > len(datos):
+            return datos                        # JPEG raro: mejor no tocarlo
+        if not (0xE1 <= marca <= 0xEF or marca == 0xFE):   # APP1..APP15 y COM afuera
+            salida += datos[i:i + 2 + largo]
+        i += 2 + largo
+    return bytes(salida + datos[i:])
+
+
 def _bytes_foto(f: dict):
     ruta = portales.ruta_foto(f)
     if ruta:
         with open(ruta, "rb") as fh:
-            return fh.read()
+            return _sin_metadatos(fh.read())
     if f.get("drive_id"):
         r = requests.get("https://drive.google.com/uc", params={"export": "download", "id": f["drive_id"]},
                          timeout=30)
         if r.status_code == 200 and r.headers.get("content-type", "").startswith("image/"):
-            return r.content
+            return _sin_metadatos(r.content)
         logger.error(f"No se pudo bajar la foto de Drive {f['drive_id']} ({r.status_code})")
     return None
 
@@ -2263,7 +2354,7 @@ def _media_id(barrio: str, fid: str):
         return None
     r = requests.post(MEDIA_URL, headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
                       data={"messaging_product": "whatsapp", "type": "image/jpeg"},
-                      files={"file": (os.path.basename(fid) or "foto.jpg", datos, "image/jpeg")}, timeout=60)
+                      files={"file": ("obra.jpg", datos, "image/jpeg")}, timeout=60)
     if r.status_code >= 400:
         logger.error(f"No se pudo subir la foto a WhatsApp ({r.status_code}): {r.text}")
         return None
@@ -2278,7 +2369,7 @@ def _media_id(barrio: str, fid: str):
 
 
 def send_whatsapp_image(to: str, barrio: str, fid: str):
-    """Manda una foto de obra, con su descripcion y fecha como epigrafe."""
+    """Manda una foto de obra, con su descripcion (sin fecha) como epigrafe."""
     try:
         mid = _media_id(barrio, fid)
         if not mid:
@@ -2518,6 +2609,16 @@ def panel_verificado(ticket: str) -> tuple:
     return 200, {"ok": bool(respuesta)}
 
 
+def panel_reiniciar(ticket: str) -> tuple:
+    """El panel borro la memoria en Redis: aca se vacia la copia en RAM."""
+    if not _pedido_panel(ticket, "reiniciar"):
+        return 404, {"ok": False}
+    historial.clear()
+    _media_cache.clear()
+    logger.info("Panel: memoria del bot reiniciada")
+    return 200, {"ok": True}
+
+
 def panel_foto(ticket: str) -> tuple:
     """(status, tipo, bytes) de una foto que mando el cliente (WhatsApp la guarda ~30 dias)."""
     pedido = _pedido_panel(ticket, "foto")
@@ -2573,6 +2674,10 @@ class Handler(BaseHTTPRequestHandler):
             status, datos = panel_verificado(ruta.rsplit("/", 1)[-1])
             self._responder_panel(status, "application/json", json.dumps(datos).encode())
             return
+        if ruta.startswith("/panel/reiniciar/"):
+            status, datos = panel_reiniciar(ruta.rsplit("/", 1)[-1])
+            self._responder_panel(status, "application/json", json.dumps(datos).encode())
+            return
         if ruta.startswith("/panel/enviar/"):
             status, datos = panel_enviar(ruta.rsplit("/", 1)[-1])
             self._responder_panel(status, "application/json", json.dumps(datos).encode())
@@ -2624,6 +2729,9 @@ class Handler(BaseHTTPRequestHandler):
 def run(port: int | None = None):
     port = port or int(os.environ.get("PORT", 8000))  # Render/Railway asignan el puerto via $PORT
     logger.info(f"Escuchando en el puerto {port}... (Ctrl+C para cortar)")
+    if not META_APP_SECRET:
+        logger.warning("SEGURIDAD: falta META_APP_SECRET. Sin eso cualquiera que conozca la URL del bot "
+                       "puede mandarle mensajes haciendose pasar por un cliente. Cargalo en Render.")
     if not (UPSTASH_URL and UPSTASH_TOKEN):
         logger.warning("Sin Redis: la cola de respuestas vive en memoria y se pierde si el proceso se reinicia")
     if not (os.environ.get("QSTASH_TOKEN") and os.environ.get("BOT_URL")):
@@ -3123,7 +3231,7 @@ def selftest():
         portales.portal_de = orig_portal
         npo = "5493410000030"
         r = verificar(npo, "22222222", primero="hola, como viene campo madero?")
-        assert "90%" in r and "actualizado al" in r and "97" not in r            # numeros del portal
+        assert "90%" in r and "97" not in r and not re.search(r"\d+/\d+/\d{4}", r), r   # numeros del portal, sin fechas
         assert "etapa de aprobación del proyecto eléctrico" in r
         r = build_reply("cuando voy a tener luz?", npo)
         assert r.startswith("No vamos a darte una fecha")                  # pregunta frecuente
@@ -3159,6 +3267,28 @@ def selftest():
         assert "pasame el DNI" not in r and "80%" in r, r                      # el avance de CEPE
         assert historial[nd]["cliente"]["Proyecto"].startswith("COMUNIDAD EVOLUTIVA")
 
+        # --- nada de fechas hacia el cliente (una fecha vieja se lee como "no avanzo") ---
+        fecha_rx = re.compile(r"\d{1,2}/\d{1,2}/\d{2,4}|\b(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|"
+                              r"septiembre|octubre|noviembre|diciembre)\s+de\s+\d{4}|\((?:19|20)\d{2}\)", re.I)
+        for nombre_b, po in portales.cargar().items():
+            textos = [_reply_portal({"nombre": nombre_b, "portal": po})]
+            textos += [f["respuesta"] for f in po.get("faq", [])]
+            textos += [t.get("texto", "") for t in po.get("temas", [])] + [b.get("texto", "") for b in po.get("bitacora", [])]
+            textos += [(po.get("demora") or {}).get("texto", ""), (po.get("avance") or {}).get("gestion_texto", "")]
+            for t in textos:
+                limpio = _sin_fechas(t)
+                assert not fecha_rx.search(limpio), (nombre_b, limpio)
+                assert "  " not in limpio and " ," not in limpio and ",," not in limpio, (nombre_b, limpio)
+        assert _sin_fechas("Ley 13.246, 2000 m², lote 45, 80%, $120.732.720,80") == "Ley 13.246, 2000 m², lote 45, 80%, $120.732.720,80"
+        assert _sin_fechas_respuesta("Hola" + MSG_SEP + "<<foto:CEPE|cepe/2026-10-06-x.jpg>>").endswith("2026-10-06-x.jpg>>")
+
+        # --- las fotos salen sin metadatos (EXIF trae la fecha de la toma) ---
+        exif = b"\xff\xe1\x00\x10Exif\x00\x002026:10:01"
+        jpg = b"\xff\xd8" + b"\xff\xe0\x00\x04JF" + exif + b"\xff\xdb\x00\x03Q" + b"\xff\xda\x00\x02IMG\xff\xd9"
+        limpio = _sin_metadatos(jpg)
+        assert b"Exif" not in limpio and b"2026" not in limpio and limpio.endswith(b"IMG\xff\xd9") and b"JF" in limpio
+        assert _sin_metadatos(b"PNGdata") == b"PNGdata"
+
         # --- fotos de obra (CEPE) y memoria de la charla ---
         nf = "5493410000032"
         r = verificar(nf, "44444444", "Mariano Martinez", "quiero saber de mi lote")
@@ -3166,7 +3296,7 @@ def selftest():
         assert "80%" in r and r.endswith(MSG_SEP + fid("2026-10-06-clesape-canos")), r  # la ultima, aparte
         assert "Te dejo la última foto de obra:" in r
         log = historial[nf]["_chat_log"][-1]["texto"]
-        assert "(foto de obra: Carga y retiro de los caños PEAD" in log and "(06/10/2026)" in log and "<<" not in log
+        assert "(foto de obra: Carga y retiro de los caños PEAD" in log and "2026" not in log and "<<" not in log
         r = build_reply("como viene la obra?", nf)                          # sin novedades: otra foto
         assert r.endswith(fid("2026-10-01-electrica-altura")) and "otra foto reciente" in r, r
         r = build_reply("quiero saber de cepe", nf)                         # mismo informe: no lo repite
@@ -3176,14 +3306,17 @@ def selftest():
         r = build_reply("tenes fotos de la luz?", nf)
         assert r.endswith(fid("2026-10-01-electrica-transformador")), r    # foto del rubro
         r = build_reply("tenes otra foto de la luz?", nf)
-        assert r.startswith("La foto más reciente que tengo es la que te mandé: trabajos") and "<<" not in r, r
+        assert r.startswith("Ya te pasé todas las fotos recientes") and "<<" not in r, r
+        assert build_reply("listo", nf) == _IDEAS and build_reply("ok", nf) in _NO_ENTENDI   # ideas una vez
+        for frase in _SIN_NOVEDAD + _YA_TE_CONTE:
+            assert not re.search(r"sigue igual|no se movi|no cambi|no hubo", frase), frase
         r = build_reply("hay fotos de los desagues pluviales?", nf)        # la de julio ya no es reciente
         assert "no tengo fotos recientes" in r and "<<" not in r
         r = build_reply("como viene la red electrica?", nf)
         assert "90%" in r and "<<foto" not in r                             # las de luz ya las vio
         assert _ya_conte(build_reply("y la red electrica como viene?", nf))
         partes = respuestas_del_lote(nf, [{"texto": "tenes fotos?", "ts": time.time()}])
-        assert partes[-1].startswith("Cuando haya una nueva") or "más reciente" in partes[0], partes
+        assert "todas las fotos recientes" in partes[0], partes
         assert _cuando(1_800_000_000, 1_800_000_000 + 600) == "recién"
         assert _cuando(1_800_000_000, 1_800_000_000 + 86400) == "ayer"
         assert _cuando(1_800_000_000, 1_800_000_000 + 4 * 86400).startswith("el ")
@@ -3242,7 +3375,7 @@ def selftest():
             globals()["pausado"] = orig_pausado
         assert build_reply("como viene la obra?", nm)                        # sin pausa, vuelve a contestar
         r = build_reply("tenes fotos?", nm)
-        assert historial[nm]["_chat_log"][-1].get("obra") or "más reciente" in r
+        assert historial[nm]["_chat_log"][-1].get("obra") or "más reciente" in r or "todas las fotos" in r
 
         # --- pedidos del panel (enviar / ver foto) con un ticket de un solo uso ---
         base2, llamadas2 = {}, []
@@ -3278,6 +3411,11 @@ def selftest():
             base2["panel:" + tk] = json.dumps({"accion": "foto", "media": "M1"})
             assert panel_foto(tk) == (200, "image/jpeg", b"JPG")
             assert panel_foto(tk)[0] == 404
+            historial["5490000000000"] = {"x": 1}
+            _media_cache["media:x|y"] = ("M", time.time() + 99)
+            assert panel_reiniciar(tk)[0] == 404 and historial            # sin ticket no borra nada
+            base2["panel:" + tk] = json.dumps({"accion": "reiniciar"})
+            assert panel_reiniciar(tk) == (200, {"ok": True}) and not historial and not _media_cache
         finally:
             globals().update(UPSTASH_URL=orig_url, UPSTASH_TOKEN=orig_tok, _redis=orig_redis)
             requests.post, requests.get = orig_post, orig_get
@@ -3345,7 +3483,7 @@ def selftest():
         assert len([c for c in llamadas if c[0] == MEDIA_URL]) == 1
         envios = [c[1]["json"] for c in llamadas if c[0] == GRAPH_URL]
         assert len(envios) == 2 and envios[0]["image"]["id"] == "MEDIA1"
-        assert envios[0]["image"]["caption"].endswith("(06/10/2026).")
+        assert envios[0]["image"]["caption"] == "Carga y retiro de los caños PEAD de 160 mm entregados a la Cooperativa CLESAPE."
     finally:
         VENTANA_HOJAS = ventana_orig
         VERIFICACION_WEB = web_orig

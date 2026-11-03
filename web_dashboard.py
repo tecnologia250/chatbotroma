@@ -58,6 +58,36 @@ MENSAJES_EQUIPO_MAX = 30
 VENTANA_24H = 24 * 3600              # WhatsApp: texto libre solo hasta 24 h del ultimo mensaje del cliente
 CARPETA_FOTOS_OBRA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "portales", "fotos")
 _NUMERO_RX = re.compile(r"^\d{8,15}$")
+LOGIN_MAX_FALLOS = 8                 # despues de 8 claves mal, esa conexion espera 15 min
+LOGIN_BLOQUEO = 15 * 60
+VERIF_MAX_POR_IP = 15                # envios del formulario de verificacion por hora y por conexion
+# Lo que borra "Borrar la memoria del bot". Quedan la cola de respuestas pendientes
+# (pend:/cola, se vacia sola en minutos), los tickets del panel y la dedup de Meta.
+PREFIJOS_MEMORIA = ("hist:", "mem:", "verificado:", "equipo:", "pausa:", "vweb:", "vok:", "media:", "vip:")
+LISTAS_MEMORIA = ("verificaciones", "derivaciones", "tickets_asignados")
+
+
+def _ip() -> str:
+    """IP del que pide (Render la pasa en X-Forwarded-For)."""
+    xff = request.headers.get("X-Forwarded-For", "")
+    return (xff.split(",")[0].strip() or request.remote_addr or "?")[:64]
+
+
+def _cuantos(clave: str) -> int:
+    try:
+        return int(_redis("GET", clave) or 0)
+    except Exception:
+        return 0   # si Redis falla no se deja afuera a nadie
+
+
+def _contar(clave: str, ttl: int) -> int:
+    try:
+        n = int(_redis("INCR", clave) or 0)
+        if n == 1:
+            _redis("EXPIRE", clave, str(ttl))
+        return n
+    except Exception:
+        return 0
 
 
 @app.before_request
@@ -67,15 +97,39 @@ def exigir_login():
     if not (ADMIN_USER and ADMIN_PASSWORD):
         return Response("Dashboard deshabilitado: faltan DASHBOARD_USER / DASHBOARD_PASSWORD.", 503)
     auth = request.authorization
+    if auth is not None and _cuantos(f"login_fail:{_ip()}") >= LOGIN_MAX_FALLOS:
+        return Response("Demasiados intentos con la clave equivocada. Probá de nuevo en 15 minutos.", 429)
     ok = auth is not None and hmac.compare_digest(auth.username or "", ADMIN_USER) \
         and hmac.compare_digest(auth.password or "", ADMIN_PASSWORD)
     if not ok:
+        if auth is not None:
+            n = _contar(f"login_fail:{_ip()}", LOGIN_BLOQUEO)
+            logger.warning(f"Clave equivocada en el panel ({n}/{LOGIN_MAX_FALLOS}) desde {_ip()}")
         return Response("Login requerido", 401,
                         {"WWW-Authenticate": 'Basic realm="Dashboard Grupo Roma"'})
     # Las acciones (enviar, pausar) solo desde el propio panel: un formulario de otro
     # sitio no puede mandar este encabezado sin permiso del navegador.
     if request.method == "POST" and request.headers.get("X-Panel") != "1":
         return Response("Solicitud no permitida", 403)
+
+
+@app.after_request
+def encabezados_seguros(resp):
+    """Que el navegador no meta el panel en otra pagina, no adivine tipos de archivo,
+    no pase el link de verificacion a otros sitios y no guarde datos en cache."""
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["Strict-Transport-Security"] = "max-age=31536000"
+    resp.headers["X-Robots-Tag"] = "noindex, nofollow"
+    resp.headers["Permissions-Policy"] = "geolocation=(), microphone=(), payment=()"
+    resp.headers["Content-Security-Policy"] = (
+        "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
+        "script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; "
+        "base-uri 'none'; form-action 'self'; object-src 'none'")
+    if not request.path.startswith("/obra/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 def _redis(*cmd):
@@ -183,6 +237,28 @@ def _mandar_directo(numero: str, texto: str) -> tuple:
     return True, "Enviado."
 
 
+def borrar_memoria() -> int:
+    """Borra charlas, memoria de clientes, verificaciones y pausas. Devuelve cuantas
+    claves borro."""
+    claves = list(LISTAS_MEMORIA)
+    for p in PREFIJOS_MEMORIA:
+        claves += _redis("KEYS", p + "*") or []
+    borradas = 0
+    for i in range(0, len(claves), 200):
+        borradas += int(_redis("DEL", *claves[i:i + 200]) or 0)
+    return borradas
+
+
+def _reiniciar_bot() -> bool:
+    """Le pide al bot que vacie su copia en memoria (si esta dormido ya esta vacia)."""
+    try:
+        r = requests.post(f"{BOT_URL}/panel/reiniciar/{_ticket({'accion': 'reiniciar'})}", timeout=BOT_TIMEOUT)
+        return bool(r.json().get("ok"))
+    except Exception as e:
+        logger.error(f"El bot no confirmo el reinicio: {e}")
+        return False
+
+
 def _pausar(numero: str, quien: str):
     dato = json.dumps({"quien": quien, "hasta": int(time.time() + PAUSA_HORAS * 3600)})
     _redis("SET", f"pausa:{numero}", dato, "EX", str(int(PAUSA_HORAS * 3600)))
@@ -267,6 +343,11 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
           background: var(--aviso); color: #6b5300; font-weight: 600; }
   .chip.baja { background: #fde0e0; color: var(--rojo); }
   .chip.espera { background: #dcf8c6; color: #1f6f3f; }
+  .reinicio { margin-top: 28px; text-align: left; max-width: 420px; font-size: 13px; }
+  .reinicio summary { cursor: pointer; color: var(--suave); }
+  .fila-borrar { display: flex; gap: 8px; margin-top: 8px; }
+  .fila-borrar input { flex: 1; padding: 8px; border: 1px solid var(--borde); border-radius: 8px; }
+  #borrarMemoria { background: #c0392b; }
   .vacio { padding: 30px 20px; color: var(--suave); text-align: center; font-size: 14px; }
   .charla { display: flex; flex-direction: column; min-height: 0; background: var(--fondo); }
   .charla .barra { gap: 10px; }
@@ -328,6 +409,16 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
       <p>Podés leer lo que habló cada cliente con el bot y contestarle vos desde el mismo número.
          Cuando escribís, el bot se pausa con ese cliente por __HORAS__ h.</p>
       <p id="actualizado" style="margin-top:10px;font-size:12px"></p>
+      <details class="reinicio">
+        <summary>Borrar la memoria del bot</summary>
+        <p>Borra todas las charlas, lo que el bot recuerda de cada cliente, las verificaciones y los pedidos
+           de contacto. Los clientes van a tener que verificarse de nuevo. No se puede deshacer.</p>
+        <div class="fila-borrar">
+          <input id="confirmaBorrar" placeholder="Escribí BORRAR" autocomplete="off">
+          <button type="button" id="borrarMemoria">Borrar todo</button>
+        </div>
+        <p id="estadoBorrar"></p>
+      </details>
     </div>
   </main>
 </div>
@@ -489,6 +580,18 @@ document.querySelectorAll('.pestanas button').forEach(b => b.addEventListener('c
   document.getElementById('buscarBox').hidden = v;
   if (v) cargarVerifs();
 }));
+document.addEventListener('click', async e => {
+  if (e.target.id !== 'borrarMemoria') return;
+  const est = document.getElementById('estadoBorrar'), conf = document.getElementById('confirmaBorrar').value;
+  if (conf.trim().toUpperCase() !== 'BORRAR') { est.textContent = 'Escribí BORRAR para confirmar.'; return; }
+  e.target.disabled = true; est.textContent = 'Borrando… (si el bot está dormido puede tardar un minuto)';
+  try {
+    const r = await api('/api/reiniciar', {confirmar: conf});
+    est.textContent = r.mensaje;
+    if (r.ok) { document.getElementById('confirmaBorrar').value = ''; ultimoJson = ''; cargar(); }
+  } catch (err) { est.textContent = 'No se pudo. Probá de nuevo.'; }
+  e.target.disabled = false;
+});
 // Solo la charla abierta se refresca, y solo con la pestaña a la vista.
 setInterval(() => { if (abierto && document.visibilityState === 'visible') cargar(); }, 15000);
 cargar();
@@ -543,6 +646,24 @@ def api_pausa():
         logger.error(f"No se pudo cambiar la pausa de {numero}: {e}")
         return jsonify({"ok": False, "mensaje": "No se pudo. Probá de nuevo."})
     return jsonify({"ok": True})
+
+
+@app.route('/api/reiniciar', methods=["POST"])
+def api_reiniciar():
+    datos = request.get_json(silent=True) or {}
+    if str(datos.get("confirmar", "")).strip().upper() != "BORRAR":
+        return jsonify({"ok": False, "mensaje": "Escribí BORRAR para confirmar."})
+    try:
+        n = borrar_memoria()
+    except Exception as e:
+        logger.error(f"No se pudo borrar la memoria: {e}")
+        return jsonify({"ok": False, "mensaje": "No se pudo borrar. Probá de nuevo en un rato."})
+    bot = _reiniciar_bot()
+    logger.warning(f"Memoria del bot borrada por {_quien()} ({n} claves, bot avisado: {bot})")
+    msg = f"Listo: memoria borrada ({n} registros)."
+    if not bot:
+        msg += " El bot no respondió; si estaba despierto, se limpia solo en 2 h o al reiniciarlo en Render."
+    return jsonify({"ok": True, "mensaje": msg})
 
 
 @app.route('/foto/<media_id>')
@@ -732,7 +853,7 @@ def verificar_titular(token):
     if request.method == "GET":
         return _pagina(VERIF_FORM.replace("__ERROR__", "").replace("__NOMBRE__", ""))
 
-    if datos.get("intentos", 0) >= VERIF_MAX_INTENTOS:
+    if datos.get("intentos", 0) >= VERIF_MAX_INTENTOS or _contar(f"vip:{_ip()}", 3600) > VERIF_MAX_POR_IP:
         return _pagina(VERIF_BLOQUEADO, 429)
     nombre = (request.form.get("nombre") or "").strip()[:80]
     dni = re.sub(r"\D", "", request.form.get("dni") or "")
@@ -786,7 +907,12 @@ def selftest():
             base[c[1]] = c[2]
             return "OK"
         if op == "DEL":
-            return int(base.pop(c[1], None) is not None)
+            return sum(int(base.pop(k, None) is not None) for k in c[1:])
+        if op == "INCR":
+            base[c[1]] = str(int(base.get(c[1], 0)) + 1)
+            return int(base[c[1]])
+        if op == "EXPIRE":
+            return 1
         if op == "LRANGE":
             return []
         raise AssertionError(c)
@@ -818,6 +944,16 @@ def selftest():
         assert c.get("/").status_code == 401                                   # pide login
         r = c.get("/", headers=auth)
         assert r.status_code == 200 and "Elegí una charla" in r.get_data(as_text=True)
+        for k in ("X-Frame-Options", "Content-Security-Policy", "X-Content-Type-Options", "Referrer-Policy"):
+            assert k in r.headers, k
+        assert r.headers["Cache-Control"] == "no-store"
+        # clave equivocada: a los 8 intentos esa conexion queda bloqueada 15 min (aun con la clave buena)
+        mala = {"Authorization": "Basic " + base64.b64encode(b"ana:mal").decode(), "X-Forwarded-For": "9.9.9.9"}
+        for _ in range(LOGIN_MAX_FALLOS):
+            assert c.get("/api/chats", headers=mala).status_code == 401
+        assert c.get("/api/chats", headers=dict(auth, **{"X-Forwarded-For": "9.9.9.9"})).status_code == 429
+        assert c.get("/api/chats", headers=auth).status_code == 200            # otra conexion sigue entrando
+        base.pop("login_fail:9.9.9.9")
         lista = c.get("/api/chats", headers=auth).get_json()
         assert [x["numero"] for x in lista] == ["5493411111111", "5493412222222"]   # la mas reciente primero
         assert lista[0]["puede_escribir"] and not lista[1]["puede_escribir"]      # ventana de 24 h
@@ -891,6 +1027,22 @@ def selftest():
             assert mandar("11111111").status_code == 429                               # demasiados intentos
         finally:
             clientes._padron = orig_padron
+        # --- borrar la memoria del bot ---
+        h = dict(auth, **{"X-Panel": "1"})
+        base.update({"mem:5493411111111": "{}", "verificado:5493411111111": "{}", "verificaciones": "[]",
+                     "pend:5493419999999": "[]", "media:CEPE|x": "M"})
+        assert not c.post("/api/reiniciar", json={"confirmar": "no"}, headers=h).get_json()["ok"]
+        assert "mem:5493411111111" in base
+        assert c.post("/api/reiniciar", json={"confirmar": "BORRAR"}, headers=auth).status_code == 403
+        requests.post = lambda url, **kw: (enviados.append((url, kw)), _Resp())[1]
+        r = c.post("/api/reiniciar", json={"confirmar": "borrar"}, headers=h).get_json()
+        assert r["ok"], r
+        assert not [k for k in base if k.split(":")[0] in ("hist", "mem", "verificado", "equipo", "media")
+                    or k == "verificaciones"], base.keys()
+        assert "pend:5493419999999" in base                                       # la cola pendiente queda
+        assert enviados[-1][0].startswith(BOT_URL + "/panel/reiniciar/")
+        assert json.loads(base["panel:" + enviados[-1][0].rsplit("/", 1)[-1]]) == {"accion": "reiniciar"}
+        assert c.get("/api/chats", headers=auth).get_json() == []
         assert c.get("/obra/../wsp_bot.py", headers=auth).status_code == 404
         assert c.get("/foto/..%2Fx", headers=auth).status_code in (400, 404)
     finally:
