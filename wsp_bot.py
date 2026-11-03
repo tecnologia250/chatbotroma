@@ -24,6 +24,7 @@ import logging
 import os
 import random
 import re
+import secrets
 import sys
 import threading
 import time
@@ -1317,6 +1318,8 @@ def _cambio_de_lote(text_in: str, estado: dict):
     pendiente = estado.get("cambio")
     nombrados = clientes.match_proyectos(text_in)
     dni = clientes.extraer_dni(text_in)
+    if _verif_web():
+        return _cambio_de_lote_web(text_in, estado, nombrados, dni)
 
     if dni:  # DNI de otro titular (o el suyo de nuevo)
         filas = clientes.buscar_por_dni(dni)
@@ -1364,6 +1367,35 @@ def _cambio_de_lote(text_in: str, estado: dict):
     if pendiente is not None:
         # esperabamos un DNI y vino otra cosa: seguimos normal con el lote actual
         estado["cambio"] = None
+    return None
+
+
+def _cambio_de_lote_web(text_in: str, estado: dict, nombrados: list, dni):
+    """Como _cambio_de_lote, pero el titular del otro lote se confirma en la pagina."""
+    cliente = estado["cliente"]
+    if cliente.get("Proyecto") in nombrados:
+        estado["cambio"] = None
+        return None
+    mios = [x for x in estado.get("mis_lotes", []) if x.get("Proyecto") in nombrados]
+    if mios:
+        estado["cambio"] = None
+        barrio = mios[0].get("Proyecto")
+        nuevo = _cliente_de([x for x in mios if x.get("Proyecto") == barrio])
+        estado["cliente"] = nuevo
+        nom = _nombre(nuevo)
+        hola = f"¡Listo, {nom}!" if nom else "¡Listo!"
+        av = _avance_para(nuevo, estado, forzar=True)
+        _recordar(av, estado, "avance")
+        return _con_foto(f"{hola} Ahora te ubiqué en {_barrio(nuevo)}.\n\n" + av, nuevo, estado)
+    if nombrados or dni or _OTRO_LOTE.search(_n(text_in)):
+        estado["cambio"] = None
+        estado["verif"] = {"paso": "web", "extra": True, "barrios": nombrados,
+                           "nombre": estado.get("nombre_dado", ""), "coincide": False}
+        link = _link_web(estado, nuevo=True)
+        barrio = _proyecto_lindo(nombrados[0]) if nombrados else "ese lote"
+        if dni and not nombrados:
+            return DNI_POR_LINK.format(link=link)
+        return PIDE_VERIF_WEB_OTRO.format(barrio=barrio, link=link)
     return None
 
 
@@ -1440,6 +1472,95 @@ def _una_persona(filas: list) -> bool:
     return len({(_n(r.get("Nombre", "")), _n(r.get("Apellido", ""))) for r in filas}) == 1
 
 
+# ------------------- verificacion en una pagina web -------------------
+# WhatsApp no permite pedir numeros de documento por chat (politica de WhatsApp
+# Business). Por eso el DNI, la foto del boleto y la selfie se cargan en una
+# pagina del panel (fuera de WhatsApp), con un link personal que vence en 1 hora.
+# La pagina busca el DNI en el padron y deja en Redis solo el resultado (titular,
+# barrio, lote; nunca el DNI ni las fotos, que no se guardan). Despues avisa al
+# bot, que le escribe al cliente por aca. VERIFICACION_WEB=0 vuelve al flujo por chat.
+VERIFICACION_WEB = os.environ.get("VERIFICACION_WEB", "1") != "0"
+PANEL_PUBLICO = os.environ.get("PANEL_PUBLICO", "https://chatbotroma-dashboard.onrender.com").rstrip("/")
+LINK_TTL = 3600
+
+PIDE_VERIF_WEB = ("¡Dale! Para pasarte información de tu lote, primero necesito confirmar que seas el titular. "
+                  "Lo hacés en este link, es rapidito: {link}\n\nAhí te pido el DNI, una foto de la primera hoja "
+                  "del boleto y una selfie. Por seguridad, esos datos no van por WhatsApp. Cuando termines, te "
+                  "escribo por acá.")
+PIDE_VERIF_WEB_OTRO = ("Para consultar por {barrio}, necesito confirmar los datos del titular de ese lote. "
+                       "Lo hacés en este link: {link}\n\nCuando termines, te escribo por acá.")
+VERIF_WEB_RECORDATORIO = ("Para seguir, completá la verificación en este link (vence en 1 hora): {link}\n\n"
+                          "Cuando termines, te escribo por acá.")
+DNI_POR_LINK = ("Por seguridad, el DNI no me lo mandes por acá: cargalo en el link, que es solo para vos. {link}")
+FOTOS_POR_LINK = "Las fotos cargalas en el link que te pasé; por acá no hace falta mandarlas."
+
+
+def _verif_web() -> bool:
+    return VERIFICACION_WEB and bool(UPSTASH_URL and UPSTASH_TOKEN)
+
+
+def _link_web(estado: dict, nuevo: bool = False) -> str:
+    """Link personal de verificacion (crea uno nuevo si no hay o esta por vencer)."""
+    v = estado["verif"]
+    ahora = estado.get("visto") or time.time()
+    if nuevo or not v.get("token") or ahora - v.get("token_ts", 0) > LINK_TTL - 600:
+        t = secrets.token_urlsafe(24)
+        datos = {"numero": estado.get("_num", ""), "extra": bool(v.get("extra")), "barrios": v.get("barrios") or []}
+        try:
+            _redis("SET", f"vweb:{t}", json.dumps(datos), "EX", str(LINK_TTL))
+        except Exception as e:
+            logger.error(f"No se pudo crear el link de verificacion: {e}")
+        v["token"], v["token_ts"] = t, ahora
+    v["paso"] = "web"
+    return f"{PANEL_PUBLICO}/verificar/{v['token']}"
+
+
+def _resultado_web(numero: str):
+    """Lo que dejo la pagina cuando el cliente termino la verificacion, o None."""
+    if not numero or not (UPSTASH_URL and UPSTASH_TOKEN):
+        return None
+    try:
+        raw = _redis("GET", f"vok:{numero}")
+        if raw:
+            _redis("DEL", f"vok:{numero}")
+        res = json.loads(raw) if raw else None
+    except Exception as e:
+        logger.error(f"No se pudo leer el resultado de la verificacion web: {e}")
+        return None
+    return res if isinstance(res, dict) and res.get("filas") else None
+
+
+def _cerrar_web(estado: dict, numero: str, res: dict) -> str:
+    v = estado["verif"]
+    v.update(filas=[_recortar(r) for r in res["filas"]], coincide=bool(res.get("coincide")),
+             boleto="(web, no se guarda)", selfie="(web, no se guarda)")
+    if res.get("nombre") and not v.get("extra"):
+        v["nombre"] = res["nombre"]
+    return _completar_verificacion(estado, numero)
+
+
+def verificacion_web_lista(numero: str):
+    """La pagina avisa que el cliente termino: se cierra la verificacion y se
+    devuelve lo que hay que mandarle (o None si no habia nada pendiente)."""
+    estado = historial.get(numero) or cargar_estado(numero)
+    if not estado or (estado.get("verif") or {}).get("paso") != "web":
+        return None
+    res = _resultado_web(numero)
+    if not res:
+        return None
+    estado["_num"] = numero
+    historial[numero] = estado
+    respuesta = _sin_culpa(_cerrar_web(estado, numero, res)) or None
+    if respuesta:
+        estado["respondido"] = time.time()
+        estado.setdefault("_chat_log", []).append(
+            {"tipo": "bot", "texto": _para_log(respuesta)[:CHAT_LOG_LARGO], "ts": int(estado["respondido"])})
+        del estado["_chat_log"][:-CHAT_LOG_MAX]
+    guardar_memoria(numero, estado)
+    guardar_estado(numero, estado)
+    return respuesta
+
+
 def _iniciar_verificacion(estado: dict, pendiente=None) -> dict:
     estado["verif"] = {"paso": "nombre", "nombre": "", "pendiente": pendiente}
     return estado["verif"]
@@ -1448,6 +1569,10 @@ def _iniciar_verificacion(estado: dict, pendiente=None) -> dict:
 def _siguiente_paso(estado: dict) -> str:
     """Lo proximo que hay que pedir. Si ya esta todo, cierra la verificacion."""
     v = estado["verif"]
+    if _verif_web() and not v.get("filas"):
+        primera = not v.get("token")
+        link = _link_web(estado)
+        return PIDE_VERIF_WEB.format(link=link) if primera else VERIF_WEB_RECORDATORIO.format(link=link)
     if not v.get("nombre"):
         v["paso"] = "nombre"
         if not v.get("intro"):
@@ -1476,6 +1601,10 @@ def _siguiente_paso(estado: dict) -> str:
 
 def _paso_dni(dni: str, estado: dict) -> str:
     v = estado["verif"]
+    if _verif_web():
+        if not v.get("token"):
+            return _siguiente_paso(estado)
+        return DNI_POR_LINK.format(link=_link_web(estado))
     filas = clientes.buscar_por_dni(dni)
     if not filas:
         v["dni_fallos"] = v.get("dni_fallos", 0) + 1
@@ -1500,6 +1629,15 @@ def _paso_texto(text_in: str, estado: dict) -> str | None:
     v = estado["verif"]
     paso = v.get("paso")
     dni = clientes.extraer_dni(text_in)
+    if paso == "web":
+        res = _resultado_web(estado.get("_num", ""))
+        if res:
+            return _cerrar_web(estado, estado.get("_num", ""), res)
+        if not v.get("pendiente") and not dni and _entendible(text_in) and _clasificar(text_in) != "gracias":
+            v["pendiente"] = text_in   # se contesta apenas termine la verificacion
+        if dni:
+            return DNI_POR_LINK.format(link=_link_web(estado))
+        return _preguntar(estado, VERIF_WEB_RECORDATORIO.format(link=_link_web(estado)), False)[1]
     if dni and not v.get("filas") and paso in ("nombre", "dni", "barrio", "nombre_completo"):
         return _paso_dni(dni, estado)
     es_nombre = paso in ("nombre", "nombre_completo") and _nombre_dado(text_in) and not _clasificar(text_in)
@@ -1627,6 +1765,11 @@ def _foto(tipo: str, media_id: str, estado: dict, numero: str):
     if not v or tipo not in ("image", "document"):
         return None, None
     media_id = media_id or "sin-id"
+    if v.get("paso") == "web":
+        res = _resultado_web(estado.get("_num", ""))
+        if res:
+            return _cerrar_web(estado, estado.get("_num", ""), res), "(foto)"
+        return FOTOS_POR_LINK, "(foto)"   # no se guarda: va en la pagina
     if not v.get("boleto") and v.get("paso") != "selfie":
         # el boleto puede llegar antes de que se lo pidamos: lo guardamos igual
         v["boleto"] = media_id
@@ -1838,10 +1981,19 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
         return _sin_verificar(text_in, estado, numero)
 
     if (estado.get("verif") or {}).get("extra"):
-        # le pedimos la foto del boleto de otro lote y escribio otra cosa
-        if not _entendible(text_in):
-            return PIDE_BOLETO_OTRO
-        estado.pop("verif")
+        if estado["verif"].get("paso") == "web":
+            res = _resultado_web(numero)
+            if res:
+                return _cerrar_web(estado, numero, res)
+            if not _entendible(text_in) or clientes.extraer_dni(text_in):
+                link = _link_web(estado)
+                return (DNI_POR_LINK if clientes.extraer_dni(text_in) else VERIF_WEB_RECORDATORIO).format(link=link)
+            estado.pop("verif")   # siguio con otra cosa: seguimos con su lote
+        else:
+            # le pedimos la foto del boleto de otro lote y escribio otra cosa
+            if not _entendible(text_in):
+                return PIDE_BOLETO_OTRO
+            estado.pop("verif")
 
     # Ultimos mensajes juntos: el nombre del titular de otro lote puede venir en un
     # mensaje y el barrio en otro.
@@ -1981,6 +2133,7 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
     if ahora - estado.get("visto", 0) > RESET_FALLOS_GAP:
         estado["fallos"] = 0
     estado["visto"] = ahora
+    estado["_num"] = from_number
     historial[from_number] = estado
 
     no_texto = _NO_TEXTO_RX.match(text_in.strip())
@@ -2183,6 +2336,25 @@ def _tiempo_tipeo(texto: str) -> float:
     return min(3 + len(texto) / 18, 20) * random.uniform(0.8, 1.2)
 
 
+def _partes(respuesta: str) -> list:
+    """Cada parrafo sale como un mensaje aparte, como escribe una persona."""
+    partes = []
+    for m in respuesta.split(MSG_SEP):
+        partes.extend(x.strip() for x in m.split("\n\n") if x.strip())
+    return partes
+
+
+def enviar_partes(numero: str, respuesta: str):
+    for parte in _partes(respuesta):
+        foto = FOTO_RX.match(parte)
+        if foto:
+            time.sleep(random.uniform(1, 2.5))
+            send_whatsapp_image(numero, foto.group(1), foto.group(2))
+            continue
+        time.sleep(_tiempo_tipeo(parte))
+        send_whatsapp_message(numero, parte)
+
+
 def respuestas_del_lote(numero: str, msgs: list) -> list:
     """Procesa en orden los mensajes que el cliente mando mientras esperaba y
     devuelve los mensajes de WhatsApp a enviar. Como una persona que lee todo
@@ -2334,6 +2506,18 @@ def panel_enviar(ticket: str) -> tuple:
     return 200, {"ok": True, "mensaje": "Enviado."}
 
 
+def panel_verificado(ticket: str) -> tuple:
+    """La pagina de verificacion avisa que el cliente termino: el bot le escribe."""
+    pedido = _pedido_panel(ticket, "verificado")
+    numero = str((pedido or {}).get("numero", ""))
+    if not re.fullmatch(r"\d{8,15}", numero):
+        return 404, {"ok": False}
+    respuesta = verificacion_web_lista(numero)
+    if respuesta:
+        threading.Thread(target=enviar_partes, args=(numero, respuesta), daemon=True).start()
+    return 200, {"ok": bool(respuesta)}
+
+
 def panel_foto(ticket: str) -> tuple:
     """(status, tipo, bytes) de una foto que mando el cliente (WhatsApp la guarda ~30 dias)."""
     pedido = _pedido_panel(ticket, "foto")
@@ -2385,6 +2569,10 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", 0))
         crudo = self.rfile.read(length)
         ruta = urlparse(self.path).path
+        if ruta.startswith("/panel/verificado/"):
+            status, datos = panel_verificado(ruta.rsplit("/", 1)[-1])
+            self._responder_panel(status, "application/json", json.dumps(datos).encode())
+            return
         if ruta.startswith("/panel/enviar/"):
             status, datos = panel_enviar(ruta.rsplit("/", 1)[-1])
             self._responder_panel(status, "application/json", json.dumps(datos).encode())
@@ -2450,8 +2638,9 @@ def _ya_conte(r: str) -> bool:
 
 
 def selftest():
-    global VENTANA_HOJAS
+    global VENTANA_HOJAS, VERIFICACION_WEB
     ventana_orig, VENTANA_HOJAS = VENTANA_HOJAS, 0   # las pruebas mandan fotos una tras otra
+    web_orig, VERIFICACION_WEB = VERIFICACION_WEB, False   # la mayoria prueba el flujo por chat
     fake = [
         {"Apellido": "Gomez", "Nombre": "Ana Maria", "Proyecto": "CAMPO MADERO - IBARLUCEA", "Lote": "45",
          "Manzana": "G", "DNI": "11111111"},
@@ -2958,7 +3147,7 @@ def selftest():
         r = build_reply("cuando tengo la escritura?", no)
         assert "convenio eléctrico" in r and "meses" not in r and "10 días" not in r, r
         r = build_reply("como viene?", no)
-        assert "10 días" not in r and "instancias técnicas superadas" in r, r
+        assert "10 días" not in r and "Firmamos el convenio con la Cooperativa" in r, r   # lo ultimo del portal
         assert "no tengo fotos de obra" in build_reply("tenes fotos?", no)   # Origenes no tiene fotos
 
         # Nombro un barrio antes de verificarse, pero el DNI es de otro barrio:
@@ -3093,6 +3282,50 @@ def selftest():
             globals().update(UPSTASH_URL=orig_url, UPSTASH_TOKEN=orig_tok, _redis=orig_redis)
             requests.post, requests.get = orig_post, orig_get
 
+        # --- verificacion en la pagina web (el DNI no va por WhatsApp) ---
+        base3 = {}
+
+        def falso_redis3(*c):
+            if c[0] == "GET":
+                return base3.get(c[1])
+            if c[0] == "SET":
+                base3[c[1]] = c[2]
+                return "OK"
+            if c[0] == "DEL":
+                return int(base3.pop(c[1], None) is not None)
+            return 0
+        nw = "5493410000035"
+        historial.pop(nw, None)
+        VERIFICACION_WEB = True
+        globals().update(UPSTASH_URL="http://x", UPSTASH_TOKEN="x", _redis=falso_redis3)
+        try:
+            r = build_reply("hola, soy de campo madero, como viene mi barrio?", nw)
+            assert "/verificar/" in r and "DNI" in r and "no van por WhatsApp" in r, r
+            token = r.split("/verificar/")[1].split()[0]
+            assert json.loads(base3["vweb:" + token])["numero"] == nw
+            r = build_reply("44444444", nw)                                     # DNI por chat: no se usa
+            assert r.startswith("Por seguridad, el DNI no me lo mandes por acá") and "/verificar/" in r
+            assert "44444444" not in json.dumps(historial[nw])
+            assert build_reply("[[image|B1]]", nw) == FOTOS_POR_LINK            # fotos tampoco
+            # la pagina deja el resultado (sin DNI) y avisa: el bot cierra y contesta lo pendiente
+            fila = _recortar(next(r for r in clientes._padron() if r.get("DNI") == "44444444"))
+            base3["vok:" + nw] = json.dumps({"filas": [fila], "nombre": "Mariano Martinez", "coincide": True})
+            r = verificacion_web_lista(nw)
+            assert r.startswith("¡Listo, Mariano! Ya está todo confirmado. Veo tu lote en CEPE."), r
+            assert "No veo un lote tuyo en Campo Madero" in r and "80%" in r, r   # contesta lo pendiente
+            assert historial[nw]["cliente"]["Lote"] == "9" and "vok:" + nw not in base3
+            assert historial[nw]["_chat_log"][-1]["tipo"] == "bot"
+            assert verificacion_web_lista(nw) is None                           # una sola vez
+            # consultar por el lote de OTRO titular tambien va por la pagina
+            r = build_reply("y como viene campo madero 2?", nw)
+            assert "Para consultar por Campo Madero" in r and "/verificar/" in r, r
+            assert historial[nw]["verif"]["extra"] and historial[nw]["cliente"]["Lote"] == "9"
+            r = build_reply("como viene la obra?", nw)                          # sigue con su lote
+            assert "verif" not in historial[nw] and ("CEPE" in r or r in _SIN_NOVEDAD or _ya_conte(r)), r
+        finally:
+            VERIFICACION_WEB = False
+            globals().update(UPSTASH_URL=orig_url, UPSTASH_TOKEN=orig_tok, _redis=orig_redis)
+
         # envio: la foto se sube una sola vez a WhatsApp y despues se reusa
         llamadas = []
 
@@ -3115,6 +3348,7 @@ def selftest():
         assert envios[0]["image"]["caption"].endswith("(06/10/2026).")
     finally:
         VENTANA_HOJAS = ventana_orig
+        VERIFICACION_WEB = web_orig
         webhooks_procesados.clear()
         clientes._padron = orig_padron
         panel_sync.get_projects = orig_projs

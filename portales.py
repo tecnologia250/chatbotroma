@@ -161,7 +161,9 @@ def selftest():
     assert buscar_faq(cepe, "que pasa con la tgi")["pregunta"] == "¿Qué está frenando hoy el avance?"
     assert etapa_actual(cepe)["nombre"] == "Posesión para construir"
     assert "Escritura" not in pendientes_escritura(cepe)
-    assert ultima_novedad(p["Orígenes"])["titulo"].startswith("Convenio eléctrico")
+    assert ultima_novedad(p["Orígenes"])["titulo"] == "Firmamos el convenio con la Cooperativa"
+    for b in ("Orígenes", "El Naranjo 1", "El Naranjo 2"):
+        assert ultima_novedad(p[b])["fecha"] == "03/11/2026", b
     for nombre, d in p.items():   # toda foto declarada existe y tiene fecha
         for f in d.get("fotos", []):
             assert _fecha(f) != (0, 0, 0) and f.get("texto"), (nombre, f)

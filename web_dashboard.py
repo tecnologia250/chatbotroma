@@ -25,15 +25,19 @@ import os
 import re
 import secrets
 import sys
+import threading
 import time
 
 import requests
 from flask import Flask, Response, jsonify, request, send_from_directory
 
+import clientes
+
 logger = logging.getLogger("dashboard")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-8s | %(message)s")
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 40 * 1024 * 1024   # dos fotos de celular
 
 UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").rstrip("/")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
@@ -58,6 +62,8 @@ _NUMERO_RX = re.compile(r"^\d{8,15}$")
 
 @app.before_request
 def exigir_login():
+    if request.path.startswith("/verificar/"):
+        return None   # pagina publica para clientes: la protege el link personal que vence
     if not (ADMIN_USER and ADMIN_PASSWORD):
         return Response("Dashboard deshabilitado: faltan DASHBOARD_USER / DASHBOARD_PASSWORD.", 503)
     auth = request.authorization
@@ -575,6 +581,192 @@ def foto_obra(archivo):
     return send_from_directory(CARPETA_FOTOS_OBRA, archivo, max_age=86400)
 
 
+# ------------------- verificacion de titular (pagina publica) -------------------
+# El bot manda al cliente un link personal (vweb:<token> en Redis, vence en 1 h).
+# Aca el cliente carga nombre, DNI, la foto de la primera hoja del boleto y una
+# selfie. El DNI se busca en el padron y no se guarda; las fotos solo se revisan
+# (que sean imagenes) y se descartan. En Redis queda solo el resultado (vok:<numero>:
+# titular, barrio, lote) y se le avisa al bot, que le escribe al cliente.
+VERIF_MAX_INTENTOS = 5
+_CAMPOS_TITULAR = ("Apellido", "Nombre", "Proyecto", "Lote", "Manzana")
+_FIRMAS_IMAGEN = (b"\xff\xd8\xff", b"\x89PNG", b"RIFF", b"GIF8")
+
+
+def _es_imagen(archivo) -> bool:
+    if not archivo or not archivo.filename:
+        return False
+    cabeza = archivo.stream.read(64)
+    archivo.stream.seek(0, 2)
+    tam = archivo.stream.tell()
+    archivo.stream.close()   # no se guarda en ningun lado
+    heic = b"ftyp" in cabeza[:16] and any(m in cabeza[:32] for m in (b"heic", b"heix", b"mif1", b"heif"))
+    return tam > 5 * 1024 and (cabeza.startswith(_FIRMAS_IMAGEN) or heic)
+
+
+def _palabras(s: str) -> set:
+    return {w for w in re.findall(r"[a-z]+", clientes._norm(s)) if len(w) > 2}
+
+
+def _buscar_titular(dni: str, nombre: str, barrios: list):
+    """(filas, coincide, error). Las filas solo con los datos del titular, sin DNI."""
+    filas = clientes.buscar_por_dni(dni)
+    if barrios:
+        filas = [f for f in filas if f.get("Proyecto") in barrios] or filas
+    if not filas:
+        return None, False, "Ese DNI no figura entre los titulares. Revisalo: tiene que ser el del titular que figura en el boleto."
+    dicho = _palabras(nombre)
+    coincide = [f for f in filas if dicho & _palabras(f"{f.get('Nombre', '')} {f.get('Apellido', '')}")]
+    if not clientes.misma_persona(filas):
+        if not (coincide and clientes.misma_persona(coincide)):
+            return None, False, "Ese DNI figura con más de un titular. Escribí tu nombre y apellido tal como figuran en el boleto."
+        filas = coincide
+    return [{k: f.get(k, "") for k in _CAMPOS_TITULAR} for f in filas], bool(coincide), None
+
+
+def _avisar_bot(numero: str):
+    t = _ticket({"accion": "verificado", "numero": numero})
+    try:
+        requests.post(f"{BOT_URL}/panel/verificado/{t}", timeout=BOT_TIMEOUT)
+    except Exception as e:
+        logger.error(f"No se pudo avisar al bot de la verificacion de {numero}: {e}")
+
+
+VERIF_HTML = """<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Confirmación de titular · Grupo Roma</title>
+<style>
+  :root { --azul:#0E3672; --texto:#1b2430; --suave:#5d6875; --borde:#d9dee5; --fondo:#f3f5f8; --rojo:#b42318; --verde:#1f7a4d; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; background:var(--fondo);
+         color:var(--texto); line-height:1.45; }
+  main { max-width:480px; margin:0 auto; padding:24px 16px 40px; }
+  .marca { font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:var(--suave); font-weight:600; }
+  h1 { font-size:24px; line-height:1.2; margin:8px 0 6px; color:var(--azul); }
+  p.sub { color:var(--suave); font-size:15px; margin-bottom:18px; }
+  form, .caja { background:#fff; border:1px solid var(--borde); border-radius:14px; padding:18px; }
+  label { display:block; font-weight:600; font-size:15px; margin:14px 0 6px; }
+  label:first-child { margin-top:0; }
+  .ayuda { font-weight:400; color:var(--suave); font-size:13px; display:block; margin-top:2px; }
+  input[type=text], input[type=tel] { width:100%; font:inherit; font-size:16px; padding:11px 12px; border:1px solid var(--borde); border-radius:10px; }
+  input[type=file] { width:100%; font-size:14px; padding:10px; border:1px dashed var(--borde); border-radius:10px; background:#fafbfc; }
+  .ok { display:flex; gap:10px; align-items:flex-start; margin-top:16px; font-size:14px; color:var(--suave); font-weight:400; }
+  .ok input { margin-top:3px; width:18px; height:18px; flex:none; }
+  button { width:100%; margin-top:18px; font:inherit; font-size:16px; font-weight:600; color:#fff; background:var(--azul);
+           border:none; border-radius:10px; padding:13px; cursor:pointer; }
+  button:disabled { opacity:.6; }
+  .error { background:#fdecea; color:var(--rojo); border-radius:10px; padding:10px 12px; font-size:14px; margin-bottom:14px; }
+  .listo h1 { color:var(--verde); }
+  .nota { font-size:12.5px; color:var(--suave); margin-top:16px; }
+</style></head>
+<body><main>__CUERPO__</main>
+<script>
+  const f = document.querySelector('form');
+  if (f) f.addEventListener('submit', () => { const b = f.querySelector('button'); b.disabled = true; b.textContent = 'Enviando…'; });
+</script>
+</body></html>"""
+
+VERIF_FORM = """
+<div class="marca">Grupo Roma · Postventa</div>
+<h1>Confirmá que sos el titular</h1>
+<p class="sub">Es un paso de seguridad para pasarte información de tu lote por WhatsApp. Te lleva un minuto.</p>
+__ERROR__
+<form method="post" enctype="multipart/form-data">
+  <label for="nombre">Nombre y apellido</label>
+  <input type="text" id="nombre" name="nombre" autocomplete="name" required value="__NOMBRE__">
+  <label for="dni">DNI del titular del lote <span class="ayuda">Sin puntos. El que figura en el boleto.</span></label>
+  <input type="tel" id="dni" name="dni" inputmode="numeric" pattern="[0-9. ]{6,12}" required>
+  <label for="boleto">Foto de la primera hoja del boleto <span class="ayuda">Solo esa hoja.</span></label>
+  <input type="file" id="boleto" name="boleto" accept="image/*" required>
+  <label for="selfie">Una selfie</label>
+  <input type="file" id="selfie" name="selfie" accept="image/*" capture="user" required>
+  <label class="ok"><input type="checkbox" name="acepto" required> Acepto que Grupo Roma use estos datos solo para confirmar que soy el titular del lote.</label>
+  <button type="submit">Confirmar</button>
+  <p class="nota">Tu DNI se usa solo para buscarte entre los titulares y no se guarda. Las fotos se revisan en el momento y no se guardan. Ley 25.326 de Protección de Datos Personales.</p>
+</form>"""
+
+VERIF_LISTO = """
+<div class="caja listo">
+  <div class="marca">Grupo Roma · Postventa</div>
+  <h1>¡Listo, ya confirmamos tus datos!</h1>
+  <p class="sub" style="margin:0">Volvé a WhatsApp: en un momento te escribimos por ahí con la información de tu lote.</p>
+</div>"""
+
+VERIF_VENCIDO = """
+<div class="caja">
+  <div class="marca">Grupo Roma · Postventa</div>
+  <h1>Este link ya no está activo</h1>
+  <p class="sub" style="margin:0">Los links duran 1 hora y sirven una sola vez. Volvé a WhatsApp y escribinos: te mandamos uno nuevo.</p>
+</div>"""
+
+VERIF_BLOQUEADO = """
+<div class="caja">
+  <div class="marca">Grupo Roma · Postventa</div>
+  <h1>No pudimos confirmar tus datos</h1>
+  <p class="sub" style="margin:0">Hubo varios intentos sin coincidencia. Volvé a WhatsApp y contanos qué pasó, así lo vemos con el equipo.</p>
+</div>"""
+
+
+def _pagina(cuerpo: str, status: int = 200) -> Response:
+    return Response(VERIF_HTML.replace("__CUERPO__", cuerpo), status,
+                    {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store",
+                     "X-Robots-Tag": "noindex", "Referrer-Policy": "no-referrer"})
+
+
+def _esc(s: str) -> str:
+    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+@app.route('/verificar/<token>', methods=["GET", "POST"])
+def verificar_titular(token):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,64}", token or ""):
+        return _pagina(VERIF_VENCIDO, 404)
+    try:
+        datos = _json(_redis("GET", f"vweb:{token}"), None)
+    except Exception as e:
+        logger.error(f"Verificacion: no se pudo leer el link: {e}")
+        datos = None
+    if not isinstance(datos, dict) or not datos.get("numero"):
+        return _pagina(VERIF_VENCIDO, 404)
+    if request.method == "GET":
+        return _pagina(VERIF_FORM.replace("__ERROR__", "").replace("__NOMBRE__", ""))
+
+    if datos.get("intentos", 0) >= VERIF_MAX_INTENTOS:
+        return _pagina(VERIF_BLOQUEADO, 429)
+    nombre = (request.form.get("nombre") or "").strip()[:80]
+    dni = re.sub(r"\D", "", request.form.get("dni") or "")
+
+    def error(msg):
+        datos["intentos"] = datos.get("intentos", 0) + 1
+        _redis("SET", f"vweb:{token}", json.dumps(datos), "KEEPTTL")
+        if datos["intentos"] >= VERIF_MAX_INTENTOS:
+            return _pagina(VERIF_BLOQUEADO, 429)
+        cuerpo = VERIF_FORM.replace("__ERROR__", f'<div class="error">{_esc(msg)}</div>').replace("__NOMBRE__", _esc(nombre))
+        return _pagina(cuerpo, 400)
+
+    if len(_palabras(nombre)) < 2:
+        return error("Escribí tu nombre y apellido.")
+    if not 6 <= len(dni) <= 9:
+        return error("Revisá el DNI: tiene que tener entre 7 y 8 números.")
+    if not request.form.get("acepto"):
+        return error("Para seguir, marcá que aceptás el uso de tus datos para la confirmación.")
+    if not _es_imagen(request.files.get("boleto")):
+        return error("Falta la foto de la primera hoja del boleto (tiene que ser una imagen).")
+    if not _es_imagen(request.files.get("selfie")):
+        return error("Falta la selfie (tiene que ser una foto).")
+    filas, coincide, msg = _buscar_titular(dni, nombre, datos.get("barrios") or [])
+    if msg:
+        return error(msg)
+    numero = datos["numero"]
+    resultado = {"filas": filas, "nombre": nombre, "coincide": coincide, "extra": bool(datos.get("extra"))}
+    _redis("SET", f"vok:{numero}", json.dumps(resultado, ensure_ascii=False), "EX", "3600")
+    _redis("DEL", f"vweb:{token}")
+    logger.info(f"Verificacion web completa para {numero} ({filas[0].get('Proyecto')})")
+    threading.Thread(target=_avisar_bot, args=(numero,), daemon=True).start()
+    return _pagina(VERIF_LISTO)
+
+
 def selftest():
     global UPSTASH_URL, UPSTASH_TOKEN, ADMIN_USER, ADMIN_PASSWORD, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, _redis
     import base64
@@ -658,6 +850,47 @@ def selftest():
         assert not r["ok"] and "bot no respondió" in r["mensaje"] and "pausa:5493411111111" not in base
         assert "pausa:5493411111111" not in base
         assert c.get("/obra/cepe/2026-10-06-clesape-canos.jpg", headers=auth).status_code == 200
+
+        # --- pagina de verificacion (publica, sin login) ---
+        import io
+        orig_padron = clientes._padron
+        clientes._padron = lambda: [
+            {"Apellido": "Martinez", "Nombre": "Mariano", "Proyecto": "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER",
+             "Lote": "9", "Manzana": "C", "DNI": "44444444", "Email": "x@x.com", "Domicilio": "Calle 1"}]
+        try:
+            WHATSAPP_TOKEN = ""
+            requests.post = lambda url, **kw: (enviados.append((url, kw)), _Resp())[1]
+            assert c.get("/verificar/" + "z" * 30).status_code == 404                # link inexistente
+            tk = "t" * 32
+            base["vweb:" + tk] = json.dumps({"numero": "5493413333333", "extra": False, "barrios": []})
+            r = c.get("/verificar/" + tk)                                              # sin login
+            assert r.status_code == 200 and "Confirmá que sos el titular" in r.get_data(as_text=True)
+            jpg = b"\xff\xd8\xff\xe0" + b"0" * 9000
+
+            def mandar(dni, nombre="Mariano Martinez", fotos=True):
+                d = {"nombre": nombre, "dni": dni, "acepto": "on"}
+                if fotos:
+                    d["boleto"] = (io.BytesIO(jpg), "boleto.jpg")
+                    d["selfie"] = (io.BytesIO(jpg), "selfie.jpg")
+                return c.post("/verificar/" + tk, data=d, content_type="multipart/form-data")
+            r = mandar("12345678")
+            assert r.status_code == 400 and "no figura entre los titulares" in r.get_data(as_text=True)
+            assert mandar("44444444", fotos=False).status_code == 400                 # faltan las fotos
+            r = mandar("44.444.444")
+            assert r.status_code == 200 and "ya confirmamos tus datos" in r.get_data(as_text=True)
+            res = json.loads(base["vok:5493413333333"])
+            assert res["coincide"] and res["filas"][0]["Lote"] == "9"
+            assert "44444444" not in base["vok:5493413333333"] and "Email" not in res["filas"][0]   # sin DNI ni datos de mas
+            assert "vweb:" + tk not in base                                            # el link se usa una vez
+            time.sleep(0.2)
+            assert any(u.startswith(BOT_URL + "/panel/verificado/") for u, _ in enviados)   # avisa al bot
+            assert mandar("44444444").status_code == 404
+            base["vweb:" + tk] = json.dumps({"numero": "5493413333333"})
+            for _ in range(VERIF_MAX_INTENTOS - 1):
+                mandar("11111111")
+            assert mandar("11111111").status_code == 429                               # demasiados intentos
+        finally:
+            clientes._padron = orig_padron
         assert c.get("/obra/../wsp_bot.py", headers=auth).status_code == 404
         assert c.get("/foto/..%2Fx", headers=auth).status_code in (400, 404)
     finally:
