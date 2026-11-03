@@ -74,8 +74,8 @@
   ],
   "contacto": "Postventa Grupo Roma: 341 712-1804",
   "fotos": [
-    {"fecha": "07/10/2026", "rubro": "Relevamiento aéreo", "texto": "Relevamiento aéreo del barrio con drone.", "drive_id": "1YEC7T5N2P1L_6kKGPMAtneRPapvOINja"},
-    {"fecha": "07/10/2026", "rubro": "Relevamiento aéreo", "texto": "Relevamiento aéreo del barrio con drone.", "drive_id": "16AlvEjD1_nO1N61sRZdxbPPhb97NSmoq"},
-    {"fecha": "07/10/2026", "rubro": "Relevamiento aéreo", "texto": "Relevamiento aéreo del barrio con drone.", "drive_id": "1Q3GvcvYvN5IZH8izrZ1pKdbexvx3Sk3b"}
+    {"fecha": "07/10/2026", "rubro": "Relevamiento aéreo", "texto": "Vista aérea del boulevard de acceso, con calzadas y cordones cuneta.", "drive_id": "1YEC7T5N2P1L_6kKGPMAtneRPapvOINja"},
+    {"fecha": "07/10/2026", "rubro": "Relevamiento aéreo", "texto": "Vista aérea general del barrio, con las calles abiertas y los lotes delimitados.", "drive_id": "16AlvEjD1_nO1N61sRZdxbPPhb97NSmoq"},
+    {"fecha": "07/10/2026", "rubro": "Relevamiento aéreo", "texto": "Vista aérea del ingreso y las calles internas del barrio.", "drive_id": "1Q3GvcvYvN5IZH8izrZ1pKdbexvx3Sk3b"}
   ]
 }
