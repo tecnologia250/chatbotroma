@@ -79,7 +79,7 @@
     {"pregunta": "¿Qué falta para el Certificado Hídrico 2?", "claves": ["certificado hidrico 2", "hidrico"], "respuesta": "Los estudios hidráulicos y el punto de vuelco ya están aprobados. Falta un visto bueno administrativo entre ministerios para emitir el certificado definitivo: es un paso formal, lo técnico ya está resuelto."},
     {"pregunta": "¿Cuándo me entregan la posesión?", "claves": ["posesion"], "respuesta": "Con el Certificado Hídrico 2 emitido avanzamos en el acuerdo con la Comuna para habilitar los permisos de obra. No vamos a darte una fecha que no podamos cumplir: apenas la tengamos, te avisamos."},
     {"pregunta": "¿Voy a tener luz y agua?", "claves": ["luz", "agua", "electric"], "respuesta": "Luz: la red eléctrica interna está terminada y el convenio con la Cooperativa está firmado; las bajadas a cada lote se gestionan en la etapa de posesión. Agua: la planta provisoria está ejecutada y la conexión externa se hace según el convenio con la Comuna."},
-    {"pregunta": "¿Qué falta para la escritura?", "claves": ["escritura", "escriturar"], "respuesta": "El Certificado Hídrico 2, la categorización ambiental, los finales de obra comunales, el Certificado Hídrico 3 y la inscripción en Catastro."}
+    {"pregunta": "¿Qué falta para la escritura?", "claves": ["escritura", "escriturar"], "respuesta": "Para la escritura faltan el Certificado Hídrico 2, la categorización ambiental, los finales de obra comunales, el Certificado Hídrico 3 y la inscripción en Catastro."}
   ],
   "contacto": "Postventa Grupo Roma: 341 712-1804"
 }

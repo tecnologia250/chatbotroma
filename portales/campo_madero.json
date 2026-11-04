@@ -89,7 +89,7 @@
     {"pregunta": "¿Puedo vivir en mi casa?", "claves": ["vivir", "habitar", "mudar", "mudarme"],
      "respuesta": "Todavía no. Para habitar hace falta la conexión eléctrica definitiva y la recepción de las obras por la Comuna. Mientras tanto, podés avanzar con la construcción."},
     {"pregunta": "¿Qué falta para la escritura?", "claves": ["escritura", "escriturar"],
-     "respuesta": "La aprobación e inspección de la EPE, la conexión eléctrica, la recepción de las obras por la Comuna, el visado de mensura en Medio Ambiente y la inscripción en Catastro."}
+     "respuesta": "Para la escritura faltan la aprobación e inspección de la EPE, la conexión eléctrica, la recepción de las obras por la Comuna, el visado de mensura en Medio Ambiente y la inscripción en Catastro."}
   ],
   "demora": {
     "texto": "Además de los plazos de los organismos, se sumaron factores externos: la pandemia (2020), con atención restringida en organismos públicos y demoras en materiales; la inflación, con el costo de construcción pasando de USD 600 a USD 1.400 por m², que la empresa absorbió sin trasladarlo al precio de los lotes; el cambio de gestión provincial (fines de 2023), con nuevos criterios técnicos y reorganización de áreas; el requisito de la EPE de tener aprobados los certificados hídricos y el Estudio de Impacto Ambiental para firmar el convenio eléctrico, que recién se completó en 2025; y la nueva exigencia de la EPE en 2026, una obra sobre la línea de alta tensión que no figura en la factibilidad ni en el convenio. Hoy todas las aprobaciones de la Comuna y de la Provincia están obtenidas: lo pendiente es que la EPE cumpla lo pactado y apruebe el proyecto eléctrico.",
