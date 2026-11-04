@@ -60,7 +60,8 @@ CARPETA_FOTOS_OBRA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "p
 _NUMERO_RX = re.compile(r"^\d{8,15}$")
 LOGIN_MAX_FALLOS = 8                 # despues de 8 claves mal, esa conexion espera 15 min
 LOGIN_BLOQUEO = 15 * 60
-VERIF_MAX_POR_IP = 15                # envios del formulario de verificacion por hora y por conexion
+VERIF_MAX_POR_IP = 30                # intentos fallidos de verificacion por hora y por conexion
+# (solo cuentan los fallidos: muchos clientes del mismo celular/proveedor comparten IP)
 # Lo que borra "Borrar la memoria del bot". Quedan la cola de respuestas pendientes
 # (pend:/cola, se vacia sola en minutos), los tickets del panel y la dedup de Meta.
 PREFIJOS_MEMORIA = ("hist:", "mem:", "verificado:", "equipo:", "pausa:", "vweb:", "vok:", "media:", "vip:")
@@ -853,12 +854,13 @@ def verificar_titular(token):
     if request.method == "GET":
         return _pagina(VERIF_FORM.replace("__ERROR__", "").replace("__NOMBRE__", ""))
 
-    if datos.get("intentos", 0) >= VERIF_MAX_INTENTOS or _contar(f"vip:{_ip()}", 3600) > VERIF_MAX_POR_IP:
+    if datos.get("intentos", 0) >= VERIF_MAX_INTENTOS or _cuantos(f"vip:{_ip()}") >= VERIF_MAX_POR_IP:
         return _pagina(VERIF_BLOQUEADO, 429)
     nombre = (request.form.get("nombre") or "").strip()[:80]
     dni = re.sub(r"\D", "", request.form.get("dni") or "")
 
     def error(msg):
+        _contar(f"vip:{_ip()}", 3600)
         datos["intentos"] = datos.get("intentos", 0) + 1
         _redis("SET", f"vweb:{token}", json.dumps(datos), "KEEPTTL")
         if datos["intentos"] >= VERIF_MAX_INTENTOS:
