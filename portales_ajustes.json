@@ -1,0 +1,116 @@
+{
+  "Orígenes": [
+    {
+      "motivo": "Convenio con la Cooperativa eléctrica de Soldini firmado (comunicado de Pablo, 03/11/2026). El panel todavía dice 'en escribanía'.",
+      "vence_si": "bitacora: firm\\w* (el )?convenio|tramite: convenio electrico[^\\n]* = aprobado",
+      "avance": {
+        "gestion_texto": "Todas las aprobaciones de la Comuna y de la Provincia están obtenidas: uso conforme, convenio urbanístico, factibilidades, Certificados Hídricos 1 y 2 y categorización ambiental. El convenio con la Cooperativa eléctrica de Soldini ya está firmado, y el proyecto eléctrico tiene sus firmas y sellados ante el Colegio de Ingenieros.",
+        "obra_texto": "Red de agua, red cloacal, impulsión cloacal, calzadas internas y alumbrado terminados. El proveedor de la obra eléctrica está contratado y los materiales están acopiados. Con el convenio firmado, se coordinan con la Cooperativa las definiciones para organizar el comienzo de la obra eléctrica."
+      },
+      "bitacora_nueva": [
+        {
+          "fecha": "03/11/2026",
+          "titulo": "Firmamos el convenio con la Cooperativa",
+          "texto": "Firmamos ante la Cooperativa eléctrica de Soldini el convenio que nos permite avanzar hacia el comienzo de la obra eléctrica del barrio. Antes se completaron las firmas y los sellados del proyecto ante el Colegio de Ingenieros. Ahora coordinamos con la Cooperativa las definiciones para organizar el inicio de los trabajos, y vamos a informar cómo se organizan apenas esté confirmado."
+        }
+      ],
+      "temas": [
+        {
+          "titulo": "Convenio eléctrico con la Cooperativa",
+          "estado": "Firmado",
+          "texto": "El convenio con la Cooperativa eléctrica de Soldini ya está firmado. Ahora se coordinan las definiciones para organizar el comienzo de la obra eléctrica. El proveedor ya está contratado y los materiales están acopiados.",
+          "impacto": "Habilita el comienzo de la obra eléctrica."
+        }
+      ],
+      "tramites": [
+        {
+          "nombre": "Convenio eléctrico con la Cooperativa",
+          "estado": "aprobado",
+          "nota": "Firmado ante la Cooperativa eléctrica de Soldini. Habilita el inicio de la obra eléctrica.",
+          "fecha": "03/11/2026"
+        }
+      ],
+      "obra": [
+        {
+          "r": "Red eléctrica interna",
+          "p": 0,
+          "nota": "Proveedor contratado y materiales acopiados. Con el convenio firmado, se coordina con la Cooperativa el comienzo de la obra."
+        }
+      ],
+      "pasos": [
+        {
+          "nombre": "Convenio eléctrico",
+          "estado": "hecho",
+          "detalle": "Convenio firmado con la Cooperativa eléctrica de Soldini."
+        },
+        {
+          "nombre": "Obra eléctrica y pluviales",
+          "estado": "actual",
+          "detalle": "Proveedor contratado y materiales acopiados. Se coordina con la Cooperativa el comienzo de la obra."
+        }
+      ],
+      "nota_escritura": "Con el convenio eléctrico firmado, se coordina con la Cooperativa el comienzo de la obra eléctrica.",
+      "faq": [
+        {
+          "pregunta": "¿Por qué el barrio todavía no tiene luz?",
+          "claves": [
+            "luz",
+            "electric",
+            "energia"
+          ],
+          "respuesta": "Todas las aprobaciones de la Comuna y de la Provincia están obtenidas, y las redes de agua, cloaca, calzadas y alumbrado están terminadas. Para la obra eléctrica ya está firmado el convenio con la Cooperativa de Soldini, y el proyecto tiene sus firmas y sellados ante el Colegio de Ingenieros. Ahora se coordinan con la Cooperativa las definiciones para organizar el comienzo de la obra."
+        },
+        {
+          "pregunta": "¿Cuándo empieza la obra eléctrica?",
+          "claves": [
+            "cuando luz",
+            "cuando electric",
+            "obra electrica",
+            "cuando empieza"
+          ],
+          "respuesta": "El convenio con la Cooperativa ya está firmado. El proveedor está contratado y los materiales están acopiados. Ahora se coordinan con la Cooperativa las definiciones para organizar el inicio de los trabajos; apenas esté confirmado, te avisamos."
+        }
+      ],
+      "demora": "Además de los plazos de los organismos, se sumaron factores externos: Pandemia (2020): atención restringida en organismos públicos y demoras en el suministro de materiales. Inflación: el costo de construcción pasó de USD 600 a USD 1.400 por m². La empresa lo absorbió sin trasladarlo al precio de los lotes. Certificados hídricos: se tramitaron entre octubre de 2021 y agosto de 2024, casi tres años de gestión ante la Provincia. Cambio de gestión provincial (fines de 2023): nuevos criterios técnicos, digitalización de expedientes y reorganización de las áreas técnicas. Licitación de obra eléctrica: la obra eléctrica es uno de los rubros más complejos y con más actores (contratista de mano de obra, proveedor de materiales y licitador), lo que extiende los plazos de licitación. Convenio eléctrico: la obra eléctrica requiere un convenio con la Cooperativa de Soldini, que ya está firmado. Hoy todas las aprobaciones de la Comuna y de la Provincia están obtenidas. Con el convenio firmado, se coordina con la Cooperativa el comienzo de la obra eléctrica."
+    }
+  ],
+  "El Naranjo 2": [
+    {
+      "motivo": "Convenio con la Cooperativa firmado (comunicado de Pablo, 03/11/2026; se aplicó a los dos El Naranjo). El panel todavía no lo muestra.",
+      "vence_si": "bitacora: firm\\w* (el )?convenio|tramite: convenio electrico[^\\n]* = aprobado",
+      "bitacora_nueva": [
+        {
+          "fecha": "03/11/2026",
+          "titulo": "Firmamos el convenio con la Cooperativa",
+          "texto": "Firmamos ante la Cooperativa el convenio que nos permite avanzar hacia el comienzo de las obras. Antes se completaron las firmas y los sellados ante el Colegio de Ingenieros. Ahora coordinamos con la Cooperativa las definiciones para organizar el inicio de los trabajos, y vamos a informar cómo se organizan apenas esté confirmado."
+        }
+      ],
+      "temas": [
+        {
+          "titulo": "Proyecto eléctrico",
+          "estado": "En curso",
+          "texto": "El proyecto eléctrico está contratado. Ya firmamos el convenio con la Cooperativa, y ahora se coordinan con ella las definiciones para organizar el comienzo de las obras.",
+          "impacto": "Condición previa para la red eléctrica y el alumbrado público."
+        }
+      ],
+      "tramites": [
+        {
+          "nombre": "Proyecto eléctrico y aprobación de la Cooperativa",
+          "estado": "en_tramite",
+          "nota": "Proyecto contratado. Convenio con la Cooperativa firmado el 03/11/2026; se coordinan las definiciones para el inicio de las obras."
+        }
+      ],
+      "faq": [
+        {
+          "pregunta": "¿Cuándo voy a tener luz y agua en mi lote?",
+          "claves": [
+            "luz",
+            "agua",
+            "electric"
+          ],
+          "respuesta": "Agua: la red está ejecutada en su mayor parte. Luz: el proyecto eléctrico está contratado y ya firmamos el convenio con la Cooperativa; ahora se coordinan las definiciones para organizar el comienzo de las obras."
+        }
+      ]
+    }
+  ]
+}

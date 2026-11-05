@@ -6,11 +6,12 @@ Los portales son la fuente de cara al cliente: porcentajes, textos y respuestas
 ya redactados por la empresa para propietarios. Cuando un barrio tiene portal,
 el bot usa estos datos en lugar del panel interno.
 
-Es una COPIA de los portales (archivos JSON en portales/), tomada a mano: la
-empresa decidio que el bot use solo la informacion de los portales, sin acceso a
-la planilla de origen. Cuando un portal cambia, hay que actualizar su JSON.
-
-Para actualizar un barrio: editar su JSON (mismo formato) y redesplegar.
+El panel es la informacion oficial para el cliente: el bot dice lo mismo.
+- Con PANEL_CLAVE_BOT configurada (y el agregado "datos para el bot" en el Apps
+  Script de cada panel), el bot lee cada panel solo cada 15 minutos
+  (portales_sync convierte el formato y aplica portales_ajustes.json).
+- Si el panel no responde, o falta la clave, usa la ultima copia guardada en
+  portales/<barrio>.json (se actualiza con: python portales_sync.py panel.json cepe).
 
 Uso:
     python portales.py --selftest
@@ -35,6 +36,85 @@ def _norm(s: str) -> str:
 
 _cache = {}
 
+# Panel de propietarios de cada barrio (el link que reciben los clientes). Se puede
+# cambiar con la variable de entorno indicada.
+PANELES = {
+    "CEPE": ("PANEL_URL_CEPE", "https://script.google.com/a/macros/somosgruporoma.com/s/"
+             "AKfycbw2YwjBp92B7P_PbV-ESov_iDvvyNULG2bo-r6eD3Jr9f1jtJim9Y87cMt1Niqvk_iykQ/exec"),
+    "Orígenes": ("PANEL_URL_ORIGENES", "https://script.google.com/a/macros/somosgruporoma.com/s/"
+                 "AKfycbyOR3cyu9g2MVfMZo1l1ZIsgpCx3YTn_AjQAEoGDAdE6qDWBfGmlkAlqGtyb9rd9Uj7ig/exec"),
+    "El Naranjo 2": ("PANEL_URL_EL_NARANJO_2", "https://script.google.com/a/macros/somosgruporoma.com/s/"
+                     "AKfycbyRmaTfBM9HZ9XjVR9SIcWk5f8Amc2e6VRMy9mjr1ftz2IUxfoT7XdGbQY1_NJiDPjB4Q/exec"),
+    "Campo Madero": ("PANEL_URL_CAMPO_MADERO", "https://script.google.com/macros/s/"
+                     "AKfycbw3yTTmW8Uoc754aCQe0xztaIa-Qzn_MnsCTmLXtI9d3pdYIzYWYByzhaXMhuGipVpz/exec"),
+    "El Naranjo 1": ("PANEL_URL_EL_NARANJO_1", ""),
+}
+REFRESCO = 15 * 60
+_vivo = {"t": 0.0, "hilo": None, "ultimo_ok": {}}
+
+
+def _leer_panel(url: str, clave: str):
+    """Datos crudos del panel (el agregado 'datos para el bot' del Apps Script)."""
+    import requests
+    r = requests.get(url, params={"formato": "json", "clave": clave}, timeout=25)
+    r.raise_for_status()
+    d = r.json()
+    if isinstance(d, str):
+        d = json.loads(d)
+    if isinstance(d, dict) and isinstance(d.get("data"), dict):
+        d = d["data"]
+    if not isinstance(d, dict) or not d.get("barrio"):
+        raise ValueError("el panel no devolvio datos (revisar CLAVE_BOT / CODIGO_BOT en el Apps Script)")
+    return d
+
+
+def refrescar(ahora: float | None = None) -> dict:
+    """Trae cada panel configurado y reemplaza su copia en memoria. Devuelve
+    {barrio: 'ok' | 'error: ...'}. Sin PANEL_CLAVE_BOT no hace nada."""
+    import time
+    import portales_sync
+    clave = os.environ.get("PANEL_CLAVE_BOT", "")
+    resultado = {}
+    if not clave:
+        return resultado
+    base = cargar()
+    ajustes = portales_sync.cargar_ajustes()
+    for barrio, (var, defecto) in PANELES.items():
+        url = os.environ.get(var, defecto)
+        if not url or barrio not in base:
+            continue
+        try:
+            nuevo = portales_sync.desde_panel(_leer_panel(url, clave), _archivo.get(barrio) or base[barrio])
+            _cache[barrio] = portales_sync.aplicar_ajustes(nuevo, ajustes)
+            _vivo["ultimo_ok"][barrio] = ahora or time.time()
+            resultado[barrio] = "ok"
+        except Exception as e:
+            resultado[barrio] = f"error: {e}"
+            logger.warning(f"Panel de {barrio} sin respuesta ({e}): sigo con la ultima copia")
+    _vivo["t"] = ahora or time.time()
+    return resultado
+
+
+def _arrancar_refresco():
+    """Un hilo que refresca los paneles cada REFRESCO segundos (solo si hay clave)."""
+    import threading
+    import time
+    if _vivo["hilo"] or not os.environ.get("PANEL_CLAVE_BOT") or os.environ.get("CHATBOT_MODO_PRUEBA"):
+        return
+
+    def ciclo():
+        while True:
+            try:
+                logger.info(f"Paneles de propietarios: {refrescar()}")
+            except Exception as e:
+                logger.error(f"Refresco de paneles fallo: {e}")
+            time.sleep(REFRESCO)
+    _vivo["hilo"] = threading.Thread(target=ciclo, daemon=True, name="paneles")
+    _vivo["hilo"].start()
+
+
+_archivo = {}   # la copia en disco, para las palabras clave y el nombre del barrio
+
 
 def cargar() -> dict:
     """{nombre del barrio en el panel: datos del portal}."""
@@ -45,8 +125,10 @@ def cargar() -> dict:
                     with open(os.path.join(CARPETA, f), encoding="utf-8") as fh:
                         d = json.load(fh)
                     _cache[d["barrio"]] = d
+                    _archivo[d["barrio"]] = d
                 except Exception as e:
                     logger.error(f"Portal {f} invalido: {e}")
+        _arrancar_refresco()
     return _cache
 
 
@@ -93,8 +175,12 @@ DIAS_RECIENTES = 60   # el bot solo manda fotos de hasta 60 dias antes de la mas
 
 
 def _fecha(f: dict) -> tuple:
+    """'24/09/2026' -> (2026, 9, 24); '07/2025' (solo mes, fotos viejas del panel) -> (2025, 7, 1)."""
     try:
-        d, m, a = (int(x) for x in f.get("fecha", "").split("/"))
+        partes = [int(x) for x in f.get("fecha", "").split("/")]
+        if len(partes) == 2:
+            partes = [1] + partes
+        d, m, a = partes
         return (a, m, d)
     except ValueError:
         return (0, 0, 0)
@@ -143,7 +229,60 @@ def etapa_actual(portal: dict):
     return None
 
 
+def _selftest_refresco():
+    import portales_sync
+    crudo = {"barrio": {"nombre": "Orígenes", "localidad": "Soldini, Santa Fe", "fecha_datos": "20/11/2026",
+                        "avance_gestion": "93", "avance_obra": "88", "texto_gestion": "Nuevo."},
+             "Bitacora": [{"fecha": "2026-11-20", "titulo": "Firmamos el convenio con la Cooperativa", "texto": "Listo."}],
+             "Preguntas": [{"pregunta": "¿El barrio está aprobado?", "respuesta": "Sí."}]}
+    pedidos = []
+
+    class R:
+        def __init__(self, d):
+            self.d = d
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return self.d
+    import requests
+    orig_get, orig_env = requests.get, dict(os.environ)
+    cargar()
+    copia = dict(_cache)
+    try:
+        def falso_get(url, params=None, timeout=None):
+            pedidos.append((url, params))
+            if "CEPE" in url:
+                raise requests.ConnectionError("caido")
+            return R(json.dumps({"ok": True, "data": crudo}) if "ORIGENES" in url else {"ok": False})
+        requests.get = falso_get
+        os.environ.pop("PANEL_CLAVE_BOT", None)
+        assert refrescar() == {} and not pedidos                         # sin clave no consulta
+        os.environ.update(PANEL_CLAVE_BOT="k", PANEL_URL_ORIGENES="https://x/ORIGENES",
+                          PANEL_URL_CEPE="https://x/CEPE", PANEL_URL_CAMPO_MADERO="https://x/CM",
+                          PANEL_URL_EL_NARANJO_2="https://x/EN2")
+        res = refrescar(ahora=1.0)
+        assert res["Orígenes"] == "ok" and res["CEPE"].startswith("error") and res["Campo Madero"].startswith("error"), res
+        assert pedidos[0][1] == {"formato": "json", "clave": "k"}
+        o = _cache["Orígenes"]
+        assert o["avance"]["gestion"] == 93 and o["datos_al"] == "20/11/2026" and o["barrio"] == "Orígenes"
+        # el panel ya dice que se firmo: el ajuste no se aplica, manda el panel
+        assert o["bitacora"][0]["fecha"] == "20/11/2026" and len(o["bitacora"]) == 1
+        assert o["faq"][0]["claves"] == next(f["claves"] for f in _archivo["Orígenes"]["faq"]
+                                             if f["pregunta"] == "¿El barrio está aprobado?")
+        assert _cache["CEPE"] is copia["CEPE"]                            # caido: queda la copia
+        assert portales_sync.cargar_ajustes()                             # hay ajustes cargados
+    finally:
+        requests.get = orig_get
+        os.environ.clear()
+        os.environ.update(orig_env)
+        _cache.clear()
+        _cache.update(copia)
+
+
 def selftest():
+    _selftest_refresco()
     p = cargar()
     assert set(p) >= {"Campo Madero", "CEPE", "El Naranjo 1", "El Naranjo 2", "Orígenes"}, set(p)
     for nombre, d in p.items():

@@ -18,6 +18,10 @@ services:
       # Con esto el bot solo acepta mensajes que vengan de verdad de WhatsApp.
       - key: META_APP_SECRET
         sync: false
+      # Clave para leer los paneles de propietarios (la misma que CLAVE_BOT en el
+      # Apps Script de cada panel). Con esto el bot se actualiza solo cada 15 min.
+      - key: PANEL_CLAVE_BOT
+        sync: false
       - key: UPSTASH_REDIS_REST_URL
         sync: false
       - key: UPSTASH_REDIS_REST_TOKEN

@@ -393,9 +393,15 @@ _SIN_OBRA = ("Las obras todavía no arrancaron: por ahora se está avanzando con
              "gestión y los trámites, que son el paso previo.")
 
 
+_DE_OFICIO_NO = re.compile(r"frenad|paraliz|suspen|\btgi\b|cr[ií]tic|juicio|justicia|judicial|reclam", re.I)
+
+
 def _entre_parentesis(det: str) -> str:
-    """' (detalle; segunda frase)' para meter el detalle de una etapa en una oracion."""
-    det = re.sub(r"\.\s+(\w)", lambda m: "; " + m.group(1).lower(), _minuscula(det or "").rstrip("."))
+    """' (detalle; segunda frase)' para meter el detalle de una etapa en una oracion.
+    Las frases sobre conflictos (TGI, paralizacion...) no van en un resumen de oficio."""
+    frases = [f for f in re.split(r"(?<=\.)\s+", (det or "").strip()) if f and not _DE_OFICIO_NO.search(f)]
+    det = " ".join(frases)
+    det = re.sub(r"\.\s+(\w)", lambda m: "; " + m.group(1).lower(), _minuscula(det).rstrip("."))
     return f" ({det})" if det else ""
 
 
@@ -849,6 +855,8 @@ _TEMAS = [
     # Pide hablar o reunirse con una persona: ultimo recurso, ver _pedido_humano.
     ("humano", re.compile(
         r"hablar\s+con\s+(alguien|una\s+persona|un\s+humano|un\s+asesor|un\s+encargado|un\s+responsable)|"
+        r"telefono|\btel\b|celular\s+de\s+(la\s+)?(oficina|empresa)|numero\s+(de|para)\s+(llamar|contacto|la\s+oficina)|"
+        r"\bllamar(los|les)?\b|direccion\s+de\s+la\s+oficina|"
         r"(quiero|necesito|puedo)\s+hablar\s+con|hablar\s+con\s+(pablo|el\s+due[nñ]o|el\s+gerente|el\s+jefe|"
         r"el\s+encargado|el\s+responsable|cofano)|comunicarme\s+con|"
         r"atenci[o]n\s+humana|una\s+persona\s+real|pas[a]me\s+(un|el)\s+(numero|telefono|contacto)|"
@@ -1144,13 +1152,11 @@ def _gestion_reply(cliente: dict, p: dict | None = None) -> str:
             return err
     if p.get("portal"):
         po = p["portal"]
-        partes = [f"La gestión y los trámites de {p['nombre']} están al {p.get('avanceGestion', '?')}% "
-                  f"(actualizado al {po.get('datos_al', '?')})."]
+        partes = [f"La gestión y los trámites de {p['nombre']} están al {p.get('avanceGestion', '?')}%."]
         if po.get("avance", {}).get("gestion_texto"):
             partes.append(po["avance"]["gestion_texto"])
-        criticos = [t for t in po.get("tramites", []) if t.get("estado") == "critico"]
-        for t in criticos:
-            partes.append(f"Punto crítico: {_minuscula(t['nombre'])}." + (f" {t['nota']}" if t.get("nota") and "crítico" not in t["nota"] else ""))
+        # Los tramites "criticos" (ej. el TGI de CEPE) no se cuentan de oficio: si el
+        # cliente pregunta, lo contesta la pregunta frecuente del portal.
         return " ".join(partes)
     pct = p.get("avanceGestion")
     partes = [f"La gestión y los trámites de {p['nombre']} están al {pct}%." if pct is not None
@@ -1235,11 +1241,15 @@ def _que_falta(cliente: dict) -> str:
 # clasificador no los marque (no hay un tema propio para "puedo construir?").
 _PREGUNTA_PORTAL = re.compile(
     r"posesi|constru|edific|vivir|habitar|mud(ar|o)|habilitad|aprobad|segur|legal|"
-    r"\btgi\b|\bepe\b|hidric|demor|frena|tard|escritur|cooperativa|convenio")
+    r"\btgi\b|\bepe\b|hidric|demor|frena|tard|escritur|cooperativa|convenio|"
+    r"clausur|paraliz|suspend|aporte|donac|localidad|ambient|catastro|mensura|vialidad")
+_CLAUSURA = re.compile(r"clausur|paraliz|suspend|esta\s+parad[oa]|estan\s+parad[oa]s")
+_APORTES = re.compile(r"aporte|donac|por\s+(la\s+)?(localidad|comuna|pueblo|comunidad|vecinos)|"
+                      r"(hizo|hicieron|hace|hacen)\s+.*\s(localidad|pueblo|comunidad)")
 
 
 _CLAVES_TEMA = re.compile(r"convenio|cooperativa|clesape|\btgi\b|\bepe\b|hidric|catastro|adenda|vialidad|"
-                          r"ambiental|mensura")
+                          r"ambient|mensura")
 
 
 def _tema_del_portal(portal: dict, t: str):
@@ -1257,12 +1267,60 @@ def _tema_del_portal(portal: dict, t: str):
     return None
 
 
+def _aportes(portal: dict) -> str:
+    items = []
+    for a in portal["aportes"]:
+        txt = a if isinstance(a, str) else (f"{a.get('titulo', '')}: {a.get('texto', '')}".strip(": "))
+        items.append("• " + txt.rstrip(".") + ".")
+    lugar = portal.get("localidad") or "la localidad"
+    return f"Además del barrio, el desarrollo deja estos aportes para {lugar} y sus vecinos:\n" + "\n".join(items)
+
+
+def _clausura(portal: dict) -> str:
+    """'Esta clausurado?': si el portal tiene un tema de paralizacion (CEPE), eso;
+    si no, que no esta clausurado y que aprobaciones tiene."""
+    for tm in portal.get("temas") or []:
+        if re.search(r"paraliz|suspen|clausur", _n(tm.get("titulo", ""))) and tm.get("texto"):
+            return tm["texto"]
+    for f in portal.get("faq") or []:
+        if re.search(r"aprobad|habilitad", _n(f.get("pregunta", ""))):
+            resp = re.sub(r"^\s*S[ií]\.\s*", "", f["respuesta"])
+            return "No, el barrio no está clausurado. " + resp
+    gestion = (portal.get("avance") or {}).get("gestion_texto")
+    if gestion:
+        return "No, el barrio no está clausurado. " + gestion
+    return None
+
+
+def _construir_sin_posesion(portal: dict):
+    """'Que necesito para construir?' en un barrio sin esa pregunta en el portal:
+    primero va la posesion, y se cuenta en que etapa esta el barrio."""
+    for f in portal.get("faq") or []:
+        if "posesi" in _n(f.get("pregunta", "")):
+            return "Para construir, primero se entrega la posesión del lote. " + f["respuesta"]
+    pasos = (portal.get("escritura") or {}).get("pasos") or []
+    actual = next((x for x in pasos if x.get("estado") == "actual"), None)
+    if not any("posesi" in _n(x.get("nombre", "")) for x in pasos) or not actual:
+        return None
+    return (f"Para construir, primero se entrega la posesión del lote. Hoy {portal['barrio']} está en la etapa de "
+            f"{_minuscula(actual['nombre'])}, y la posesión viene después. Cuando se habilite, te avisamos por acá "
+            "y te contamos qué hace falta para empezar tu casa.")
+
+
 def _respuesta_portal(portal: dict, text_in: str, tema):
     """Respuesta desde las preguntas frecuentes del portal, o None."""
     t = _n(text_in)
     if not (tema in ("escritura", "motivo", "fecha", "que_falta") or _PREGUNTA_PORTAL.search(t)):
         return None
+    if _APORTES.search(t) and portal.get("aportes"):
+        return _aportes(portal)
+    if _CLAUSURA.search(t):
+        return _clausura(portal)
     faq = portales.buscar_faq(portal, text_in)
+    if not faq and re.search(r"constru|edific", t):
+        return _construir_sin_posesion(portal)
+    if not faq and re.search(r"aprobad|habilitad|legal", t) and (portal.get("avance") or {}).get("gestion_texto"):
+        return portal["avance"]["gestion_texto"]   # "esta aprobado?" sin esa pregunta en el panel
     if faq:
         resp = faq["respuesta"]
         if "escritur" in _n(faq["pregunta"]):
@@ -1273,7 +1331,7 @@ def _respuesta_portal(portal: dict, text_in: str, tema):
         dem = portal.get("demora") or {}
         if not dem.get("texto"):
             return None
-        resp = dem["texto"] + (" " + dem["plazos"] if dem.get("plazos") else "")
+        resp = dem["texto"]   # "plazos" (cuanto tardo cada tramite) no se manda
     else:
         resp = _tema_del_portal(portal, t)
         if not resp:
@@ -2028,9 +2086,42 @@ def _sin_fechas(texto: str) -> str:
     return t.strip()
 
 
+_DURACION = re.compile(r"\b\d+\s*(meses|a[nñ]os|semanas)\b|\bcasi\s+(dos|tres|cuatro|\d+)\s+a[nñ]os|"
+                       r"\b(un|dos|tres|cuatro)\s+a[nñ]os\s+(de\s+gestion|de\s+gestión)", re.I)
+_SOBRA = [
+    (re.compile(r",?\s*y\s+eso\s+hizo\s+m[aá]s\s+lenta\s+la\s+obra", re.I), ""),
+    (re.compile(r",?\s*cuando\s+tras\s+la\s+clausura\s+del\s+barrio\s+\w+", re.I), ""),
+    (re.compile(r"\s*tras\s+la\s+clausura\s+del\s+barrio\s+\w+,?", re.I), ""),
+    (re.compile(r"\bHubo\s+(dos|tres|cuatro|cinco)\s+causas\s+principales\.", re.I), "Hubo varias causas."),
+    # textos escritos para el panel: por WhatsApp "este panel" no se entiende, y el
+    # bot no ofrece el telefono de Postventa (regla: no ofrece contacto humano)
+    (re.compile(r"\b[Ee]n\s+este\s+panel\b"), "En el panel de propietarios de tu barrio"),
+    (re.compile(r"\beste\s+panel\b"), "el panel de propietarios"),
+    (re.compile(r"\s*[^.]*\b(Postventa|341\s*712)[^.]*\.?", re.I), ""),
+    (re.compile(r"\s*[^.]*\b(final|pie|abajo)\s+de\s+la\s+p[aá]gina[^.]*\.?", re.I), ""),
+    (re.compile(r",?\s*la\s+vas\s+a\s+ver\s+en\s+el\s+panel\s+de\s+propietarios", re.I), ", te avisamos por acá"),
+    # el TGI se explica si lo preguntan, sin dramatizar
+    (re.compile(r",\s*un\s+punto\s+cr[ií]tico\s+que\s+no\s+estaba\s+previsto", re.I), ""),
+    (re.compile(r"Es\s+un\s+punto\s+cr[ií]tico\s+que\s+no\s+estaba\s+previsto,\s+y\s+destrabarlo\s+es\s+la\s+"
+                r"prioridad\s+urgente\.", re.I), "Destrabarlo es nuestra prioridad."),
+]
+
+
+def _sin_duraciones(texto: str) -> str:
+    """Saca las frases que cuentan cuanto tardo algo ("llevo 64 meses"): se leen
+    como demora y el cliente no las necesita para entender que paso."""
+    for rx, nuevo in _SOBRA:
+        texto = rx.sub(nuevo, texto)
+    lineas = []
+    for linea in texto.split("\n"):
+        frases = re.split(r"(?<=[.!?])\s+", linea)
+        lineas.append(" ".join(f for f in frases if not _DURACION.search(f)))
+    return "\n".join(lineas).strip()
+
+
 def _sin_fechas_respuesta(respuesta: str) -> str:
     partes = respuesta.split(MSG_SEP)
-    return MSG_SEP.join(p if FOTO_RX.match(p.strip()) else _sin_fechas(p) for p in partes)
+    return MSG_SEP.join(p if FOTO_RX.match(p.strip()) else _sin_fechas(_sin_duraciones(p)) for p in partes)
 
 
 # Separador de mensajes: una respuesta puede salir en varios mensajes de WhatsApp.
@@ -3433,6 +3524,9 @@ def selftest():
         assert _sin_metadatos(b"PNGdata") == b"PNGdata"
 
         # --- fotos de obra (CEPE) y memoria de la charla ---
+        # Set de fotos fijo (las del repo), asi la prueba no depende de lo que publique el panel.
+        _fotos_reales = portales.cargar()["CEPE"].get("fotos")
+        portales.cargar()["CEPE"]["fotos"] = json.loads('[{"fecha": "06/10/2026", "rubro": "Obras con la Cooperativa CLESAPE", "texto": "Carga y retiro de los caños PEAD de 160 mm entregados a la Cooperativa CLESAPE.", "archivo": "cepe/2026-10-06-clesape-canos.jpg"}, {"fecha": "01/10/2026", "rubro": "Red eléctrica", "texto": "Trabajos en altura sobre la línea eléctrica del barrio.", "archivo": "cepe/2026-10-01-electrica-altura.jpg"}, {"fecha": "01/10/2026", "rubro": "Red cloacal", "texto": "Cámara de la red cloacal terminada.", "archivo": "cepe/2026-10-01-cloaca-camara.jpg"}, {"fecha": "01/10/2026", "rubro": "Red eléctrica", "texto": "Instalación de transformador y accesorios de la red eléctrica interna.", "archivo": "cepe/2026-10-01-electrica-transformador.jpg"}, {"fecha": "24/07/2026", "rubro": "Desagües pluviales", "texto": "Avance en la construcción de alcantarillas del sistema pluvial.", "archivo": "cepe/2026-07-24-pluvial-alcantarillas.jpg"}]')
         nf = "5493410000032"
         r = verificar(nf, "44444444", "Mariano Martinez", "quiero saber de mi lote")
         fid = lambda x: FOTO_MARCA.format(barrio="CEPE", fid=f"cepe/{x}.jpg")   # noqa: E731
@@ -3460,6 +3554,23 @@ def selftest():
         assert _ya_conte(build_reply("y la red electrica como viene?", nf))
         partes = respuestas_del_lote(nf, [{"texto": "tenes fotos?", "ts": time.time()}])
         assert "todas las fotos recientes" in partes[0], partes
+        # --- que se comunica y que no (revision contra los paneles de propietarios) ---
+        assert _sin_duraciones("Hubo tres causas principales. Llevó 64 meses. Hoy está todo aprobado.") == \
+            "Hubo varias causas. Hoy está todo aprobado."
+        assert _sin_duraciones("Absorbió el aumento, y eso hizo más lenta la obra. Fin.") == "Absorbió el aumento. Fin."
+        assert _sin_duraciones("En este panel, que se actualiza. Para consultas, escribí a Postventa Grupo Roma: 341 712-1804.") == \
+            "En el panel de propietarios de tu barrio, que se actualiza."
+        assert _sin_duraciones("Lote de 2000 m² y caños de 160 mm.") == "Lote de 2000 m² y caños de 160 mm."
+        assert _entre_parentesis("Entrega del lote para tu casa. Frenada hasta resolver el TGI.") == " (entrega del lote para tu casa)"
+        _po = {"barrio": "X", "localidad": "Soldini", "aportes": ["Plaza nueva."],
+               "faq": [{"pregunta": "¿El barrio está aprobado?", "claves": ["aprobado"], "respuesta": "Sí. Tiene todo."},
+                       {"pregunta": "¿Cuándo me entregan la posesión?", "claves": ["posesion"], "respuesta": "Sin fecha."}]}
+        assert _clausura(_po) == "No, el barrio no está clausurado. Tiene todo."
+        assert _clausura({"temas": [{"titulo": "Levantamiento de la paralización", "texto": "Se avanza."}]}) == "Se avanza."
+        assert _aportes(_po).endswith("Soldini y sus vecinos:\n• Plaza nueva.")
+        assert _construir_sin_posesion(_po).startswith("Para construir, primero se entrega la posesión")
+        assert _clasificar("me pasas el telefono de la oficina?") == "humano"
+
         # --- errores de comunicacion encontrados en las charlas de prueba ---
         assert _clasificar("quiero hablar con pablo") == "humano"
         assert _clasificar("puedo vender mi lote?") == "venta"
@@ -3643,6 +3754,8 @@ def selftest():
         assert len(envios) == 2 and envios[0]["image"]["id"] == "MEDIA1"
         assert envios[0]["image"]["caption"] == "Carga y retiro de los caños PEAD de 160 mm entregados a la Cooperativa CLESAPE."
     finally:
+        if "_fotos_reales" in locals():
+            portales.cargar()["CEPE"]["fotos"] = _fotos_reales
         VENTANA_HOJAS = ventana_orig
         VERIFICACION_WEB = web_orig
         webhooks_procesados.clear()
