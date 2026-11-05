@@ -17,9 +17,9 @@
     },
     {
       "fecha": "24/09/2026",
-      "critico": true,
       "titulo": "TGI municipal: punto crítico en proceso judicial",
-      "texto": "El convenio urbanístico firmado con la Municipalidad establece una exención de la Tasa General de Inmuebles mientras el campo mantenga su uso rural, hasta que los lotes queden inscriptos en Catastro. La Municipalidad no reconoce esa exención y llevó el reclamo a la Justicia. Hasta llegar a un acuerdo, esto frena el acuerdo de posesión con la Municipalidad y la continuidad de las obras externas planificadas. Resolverlo es hoy nuestra prioridad, y vamos a informar cada avance."
+      "texto": "El convenio urbanístico firmado con la Municipalidad establece una exención de la Tasa General de Inmuebles mientras el campo mantenga su uso rural, hasta que los lotes queden inscriptos en Catastro. La Municipalidad no reconoce esa exención y llevó el reclamo a la Justicia. Hasta llegar a un acuerdo, esto frena el acuerdo de posesión con la Municipalidad y la continuidad de las obras externas planificadas. Resolverlo es hoy nuestra prioridad, y vamos a informar cada avance en esta bitácora.",
+      "tipo": "critico"
     }
   ],
   "obra": [
@@ -42,11 +42,6 @@
       "r": "Red de gas externa",
       "p": 100,
       "nota": "Ejecutada y entregada a Litoral Gas."
-    },
-    {
-      "r": "Señalética",
-      "p": 100,
-      "nota": ""
     },
     {
       "r": "Red eléctrica interna",
@@ -74,11 +69,6 @@
       "nota": "En construcción. Planificación y acopio de materiales."
     },
     {
-      "r": "Alumbrado",
-      "p": 90,
-      "nota": "Resta aplomar columnas y conexión a la red eléctrica una vez finalizada."
-    },
-    {
       "r": "Impulsión externa de agua",
       "p": 0,
       "nota": "Verificación técnica en curso con la Municipalidad."
@@ -92,12 +82,16 @@
       "r": "Red de gas interna",
       "p": 0,
       "nota": "Se ejecuta al terminar las demás redes."
+    },
+    {
+      "r": "Alumbrado",
+      "p": 90,
+      "nota": "Resta aplomar columnas y conexión a la red eléctrica una vez finalizada."
+    },
+    {
+      "r": "Señalética",
+      "p": 100
     }
-  ],
-  "aportes": [
-    "Transformador de 5 MVA entregado a la Cooperativa CLESAPE el 20/11/2025: mejora el servicio eléctrico del barrio y de la comunidad de Pueblo Esther en general.",
-    "Red externa de gas natural ejecutada junto a Litoral Gas: extiende el gas natural no solo a Comunidad Evolutiva, sino también a barrios existentes y a futuros desarrollos del sector.",
-    "8.812 m² de adoquines donados a la Municipalidad como obra complementaria del convenio urbanístico."
   ],
   "tramites": [
     {
@@ -144,7 +138,7 @@
       "estado": "aprobado"
     },
     {
-      "nombre": "Gestiones ante Vialidad Provincial",
+      "nombre": "Gestiones ante Vialidad Provincial (DPV)",
       "estado": "aprobado"
     },
     {
@@ -153,14 +147,8 @@
       "nota": "La Municipalidad recibe las obras terminadas y emite los finales de obra."
     },
     {
-      "nombre": "Levantamiento de la paralización municipal",
-      "estado": "en_tramite",
-      "nota": "La Provincia ya levantó su suspensión en noviembre de 2025. Falta que la Municipalidad emita el levantamiento de la paralización preventiva que dispuso en abril de 2024. Ya se presentó toda la documentación pedida y se avanza en un acuerdo entre las partes."
-    },
-    {
       "nombre": "TGI municipal para posesión",
-      "estado": "critico",
-      "nota": "Punto legal crítico a resolver."
+      "estado": "critico"
     },
     {
       "nombre": "Certificado Hídrico 3",
@@ -170,35 +158,44 @@
     {
       "nombre": "Inscripción en Catastro",
       "estado": "proxima",
-      "nota": "Incluye el visado de mensura, el cambio de zona y la donación de calles y espacios verdes. Es el último paso para poder escriturar."
+      "nota": "La realiza el SCIT e incluye el visado de mensura, el cambio de zona y la donación de calles y espacios verdes. Es el último paso para poder escriturar."
     },
     {
       "nombre": "Final del convenio urbanístico",
       "estado": "proxima"
+    },
+    {
+      "nombre": "Levantamiento de la paralización municipal",
+      "estado": "en_tramite",
+      "nota": "La Provincia ya levantó su suspensión en noviembre de 2025. Falta que la Municipalidad emita el levantamiento de la paralización preventiva que dispuso en abril de 2024. Ya se presentó toda la documentación pedida y se avanza en un acuerdo entre las partes."
     }
   ],
   "escritura": {
     "pasos": [
       {
-        "nombre": "Aprobación local (Municipalidad y CLESAPE)",
-        "estado": "hecho"
+        "nombre": "Aprobación local: Municipalidad y CLESAPE",
+        "estado": "hecho",
+        "detalle": "Uso de suelo, convenio urbanístico, convenio con cooperativa, factibilidad de servicio, visados de proyectos, cambio de uso de suelo"
       },
       {
-        "nombre": "Aprobación del Ministerio de Obras Públicas",
-        "estado": "hecho"
+        "nombre": "Aprobación Miniterio de Obras Públicas",
+        "estado": "hecho",
+        "detalle": "Certificado hídrico etapa 1y certificado hídrico etapa 2."
       },
       {
-        "nombre": "Aprobación del Ministerio de Ambiente",
-        "estado": "hecho"
+        "nombre": "Aprobación Ministerio de Ambiente y Cambio Climático",
+        "estado": "hecho",
+        "detalle": "Categorización y factibilidad ambiental (estudio impacto ambiental y plan de gestión ambiental)"
       },
       {
-        "nombre": "Aprobación del Ministerio de Gobierno (CUR)",
-        "estado": "hecho"
+        "nombre": "Aprobación Ministerio de Gobierno e Innovación Pública",
+        "estado": "hecho",
+        "detalle": "Certificado Único de Radicación (CUR)"
       },
       {
         "nombre": "Obras de infraestructura",
         "estado": "en_ejecucion",
-        "detalle": "Agua, cloaca, electricidad y calzadas: 80% ejecutado."
+        "detalle": "Agua, cloaca, electricidad y calzadas. 80% ejecutado."
       },
       {
         "nombre": "Posesión para construir",
@@ -207,28 +204,32 @@
       },
       {
         "nombre": "Finales de obra",
-        "estado": "pendiente"
+        "estado": "pendiente",
+        "detalle": "La Municipalidad recibe las obras y emite los finales."
       },
       {
         "nombre": "Certificado Hídrico 3",
-        "estado": "pendiente"
+        "estado": "pendiente",
+        "detalle": "Recursos Hídricos verifica las obras pluviales aprobadas."
       },
       {
         "nombre": "Inscripción en Catastro",
-        "estado": "pendiente"
+        "estado": "pendiente",
+        "detalle": "Incluye visado de mensura por provincia, cambio de zona y donación de calles y espacios verdes. El SCIT inscribe los lotes: último paso antes de escriturar."
       },
       {
         "nombre": "Escritura",
-        "estado": "pendiente"
+        "estado": "pendiente",
+        "detalle": "Firma de la escritura de tu lote."
       }
     ],
-    "nota": "Con la posesión ya vas a poder construir, mientras avanzan los trámites para la escritura."
+    "nota": "Con la posesión ya podés construir, mientras avanzan los trámites para la escritura."
   },
   "temas": [
     {
       "titulo": "Posesión de lotes",
       "estado": "En curso",
-      "texto": "La entrega efectiva para construir está demorada por el reclamo de TGI de la Municipalidad. Es un punto crítico que no estaba previsto, y destrabarlo es la prioridad urgente. En paralelo se define con el municipio el instrumento y la secuencia de las actas de posesión.",
+      "texto": "La entrega efectiva para construir está demorada por el reclamo de TGI que lleva a cabo la Municipalidad (la disyuntiva se basa en que es un tributo que cobra limpieza, barrido, alumbrado y recolección de residuos en un barrio que todavía no está habitado y por ende no se han prestado dichos servicios). Es un punto crítico que no estaba previsto, y destrabarlo es la prioridad urgente. En paralelo se define con el municipio el instrumento y la secuencia de las actas de posesión.",
       "impacto": "Define cuándo y cómo se entregan las posesiones."
     },
     {
@@ -258,7 +259,7 @@
         "tard",
         "por que"
       ],
-      "respuesta": "Sabemos que los plazos no se cumplieron y te pedimos disculpas. Hubo tres causas principales. Pandemia e inflación: el costo de construcción pasó de USD 600 a USD 1.400 por m²; la empresa absorbió ese aumento sin trasladarlo al precio de tu lote, y eso hizo más lenta la obra. Paralización provincial y cambio en la forma de producir un barrio: en 2024 la Provincia frenó y revisó todos los desarrollos de la región, se generaron nuevas normas y se aplicaron también a expedientes en curso; antes, con el permiso municipal ya se podían iniciar las obras mientras se gestionaban los trámites provinciales, y ahora sin las aprobaciones provinciales no se puede ejecutar ningún rubro. Plazos de los organismos: solo la revisión técnica del Ministerio fue de 7 meses en el Certificado Hídrico 1 y de 12 meses en el Certificado Hídrico 2. Hoy CEPE tiene todas las aprobaciones provinciales."
+      "respuesta": "Sabemos que los plazos no se cumplieron y te pedimos disculpas. Hubo tres causas principales: Pandemia e inflación. El costo de construcción pasó de USD 600 a USD 1.400 por m². La empresa absorbió ese aumento sin trasladarlo al precio de tu lote, y eso hizo más lenta la obra. Paralización provincial y cambio en la forma de producción de un barrio. En 2024 la Provincia frenó y revisó todos los desarrollos de la región. El análisis de expedientes hídricos se extendieron meses adicionales, se generaron nuevas normas y se aplicaron también a expedientes en curso generando reprocesos. Este cambio de aplicación de normativas, modificó por completo la forma de producir de un barrio, cuando antes con solo el permiso municipal ya se podía iniciar las obras y en paralelo gestionar las trámites provinciales, ahora sin las aprobaciones provinciales no se puede ejecutar ningún rubro. Plazos de los organismos. Solo el tiempo de espera para revisión técnica del expediente del Ministerio fue de 7 meses en el Certificado Hídrico 1 y de 12 meses en el Certificado Hídrico 2. Esto duplicó los plazos de gestión. Hoy CEPE tiene todas las aprobaciones provinciales. Al final de la página está la cronología completa."
     },
     {
       "pregunta": "¿El barrio está habilitado? ¿Mi lote es seguro?",
@@ -267,9 +268,9 @@
         "seguro",
         "legal",
         "revocad",
-        "clausur"
+        "aprobado"
       ],
-      "respuesta": "Sí. CEPE tiene aprobados el cambio de uso de suelo, el convenio urbanístico, los certificados hídricos 1 y 2, la categorización y el Estudio de Impacto Ambiental, y el CUR, que unifica las aprobaciones provinciales. Grupo Roma no tuvo ninguna aprobación revocada. La Provincia levantó su suspensión de obra en noviembre de 2025; la Municipalidad todavía tiene que emitir el levantamiento de su paralización preventiva y se avanza en un acuerdo entre las partes. Si en la Municipalidad te dan otra respuesta, avisá a Postventa con quién hablaste y lo aclaramos."
+      "respuesta": "Sí. CEPE tiene aprobados el cambio de uso de suelo, el convenio urbanístico, los certificados hídricos 1 y 2, la categorización y el Estudio de Impacto Ambiental, y el CUR, que unifica las aprobaciones provinciales. Grupo Roma no tuvo ninguna aprobación revocada. La Provincia levantó su suspensión de obra en noviembre de 2025. La Municipalidad todavía tiene que emitir el levantamiento de su paralización preventiva; se avanza en un acuerdo entre las partes. Si en la Municipalidad te dan otra respuesta, avisale a Postventa con quién hablaste y lo aclaramos."
     },
     {
       "pregunta": "¿Qué está frenando hoy el avance?",
@@ -279,7 +280,7 @@
         "tgi",
         "paraliz"
       ],
-      "respuesta": "Lo principal hoy es el TGI municipal, un punto crítico que no estaba previsto. La Municipalidad reclama la Tasa General de Inmuebles calculada como si el predio fuera urbano, cuando el terreno no estaba habitado y no se brindaron esos servicios; además, el convenio urbanístico preveía una exención. La Municipalidad llevó el reclamo a la Justicia en 2026 y, hasta que se resuelva, no emite el libre deuda: eso posterga parte de la obra y la entrega de posesiones. Destrabarlo es hoy nuestra prioridad urgente. También falta que la Municipalidad levante la paralización preventiva de obra que dispuso en abril de 2024; ya presentamos toda la documentación pedida y se avanza en un acuerdo."
+      "respuesta": "El TGI municipal, un punto crítico que no estaba previsto. La Municipalidad reclama montos de Tasa General de Inmuebles (tributo que cobra limpieza, barrido, alumbrado y recolección de residuos) calculados como si el predio fuera urbano, cuando el terreno no estaba habitado y no se brindaron estos servicios, además que el convenio urbanístico preveía una exención y no debía cobrarse. La Municipalidad llevó el reclamo a la Justicia en 2026. Hasta que se resuelva, no emite el libre deuda, eso posterga parte de la obra y la entrega de posesiones. Destrabarlo es hoy nuestra prioridad urgente. También falta que la Municipalidad emita el levantamiento de la paralización preventiva de obra que dispuso en abril de 2024. Ya presentamos toda la documentación pedida y se avanza en un acuerdo entre las partes."
     },
     {
       "pregunta": "¿Cuándo me entregan la posesión?",
@@ -288,7 +289,7 @@
         "entregan el lote",
         "entrega del lote"
       ],
-      "respuesta": "Hoy la entrega efectiva de la posesión para construir está condicionada por la resolución del TGI: sin el libre deuda municipal no se puede avanzar, y estamos trabajando con urgencia para resolverlo con la Municipalidad. Cuando se destrabe, las posesiones se van a dar por etapas, empezando por quienes van a construir de inmediato. No vamos a dar una fecha que no podamos cumplir: apenas la tengamos, te avisamos."
+      "respuesta": "Hoy la entrega efectiva de la posesión para construir está condicionada por la resolución del TGI. Sin el libre deuda municipal no se puede avanzar, y estamos trabajando con urgencia para resolverlo con la Municipalidad. Cuando se destrabe, las posesiones se darán por etapas, empezando por quienes van a construir de inmediato. No vamos a dar una fecha que no podamos cumplir: apenas la tengamos, la vas a ver en este panel."
     },
     {
       "pregunta": "¿Me conviene tomar la posesión ahora?",
@@ -300,7 +301,7 @@
         "cuanto sale la posesion",
         "cuanto cuesta la posesion"
       ],
-      "respuesta": "Mientras se resuelve el TGI, la posesión para construir no puede hacerse efectiva. Cuando se habilite, te conviene tomarla si vas a construir pronto, porque desde ese momento empezás a pagar: agrimensura (amojonamiento y relevamiento), aproximadamente $1.200.000; medidores de CLESAPE, luz $200.000 y agua $151.311; firma del acta, $150.000; y TGI, unos $25.000 por mes. Son valores de referencia y pueden cambiar. Si tu plan es construir más adelante, podés esperar sin cargar esos costos y, mientras tanto, adelantar el proyecto con los visados previos de Grupo Roma."
+      "respuesta": "Mientras se resuelve el TGI, la posesión para construir no puede hacerse efectiva. Cuando se habilite, te conviene tomarla si vas a construir pronto, porque desde ese momento empezás a pagar: Agrimensura (amojonamiento y relevamiento): aproximadamente $1.200.000 · Medidores CLESAPE: luz $200.000 y agua $151.311 · Firma del acta: $150.000 · TGI: unos $25.000 por mes. Son valores de referencia y pueden cambiar. Si tu plan es construir más adelante, podés esperar sin cargar esos costos. Mientras tanto, adelantá el proyecto con los visados previos de Grupo Roma."
     },
     {
       "pregunta": "¿Cuándo voy a tener luz y agua en mi lote?",
@@ -309,7 +310,7 @@
         "agua",
         "electric"
       ],
-      "respuesta": "Luz: la red interna está al 90%. Se están entregando caños y materiales a la Cooperativa CLESAPE para cerrar el convenio, con cierre proyectado para fines de octubre; en paralelo, la Cooperativa inspecciona y habilita las bajadas a cada lote. Agua: la red interna está terminada; faltan las pruebas, la recepción y la impulsión externa que conecta el barrio con la red."
+      "respuesta": "Luz: la red interna está al 90%. Se están entregando caños y materiales a la Cooperativa CLESAPE para cerrar el convenio, con cierre proyectado para fines de octubre. En paralelo, la Cooperativa inspecciona y habilita las bajadas a cada lote. Agua: la red interna está terminada. Faltan las pruebas y la recepción, y la impulsión externa que conecta el barrio con la red."
     },
     {
       "pregunta": "¿Qué necesito para empezar a construir?",
@@ -319,7 +320,7 @@
         "planos",
         "permiso de edificacion"
       ],
-      "respuesta": "Para empezar a construir necesitás tres cosas: la posesión, un profesional matriculado y el permiso de edificación. Grupo Roma avanza con los visados previos de tu proyecto por email, según el procedimiento y el Manual del Vecino, para que el expediente llegue completo a la Municipalidad y no haya reprocesos."
+      "respuesta": "La posesión, un profesional matriculado y el permiso de edificación. Grupo Roma avanza con los visados previos de tu proyecto por email, según el procedimiento y el Manual del Vecino, para que el expediente llegue completo a la Municipalidad y no haya reprocesos."
     },
     {
       "pregunta": "¿Qué falta para la escritura?",
@@ -327,47 +328,179 @@
         "escritura",
         "escriturar"
       ],
-      "respuesta": "Para la escritura faltan los finales de obra municipales, el Certificado Hídrico 3 y la inscripción en Catastro. Para construir no hace falta esperar la escritura: alcanza con la posesión."
+      "respuesta": "Los finales de obra municipales, el Certificado Hídrico 3 y la inscripción en Catastro. Los detalles están en Camino a la escritura. Para construir no hace falta esperar la escritura: alcanza con la posesión."
+    },
+    {
+      "pregunta": "¿Cómo me entero de las novedades?",
+      "claves": [
+        "entero",
+        "noveda"
+      ],
+      "respuesta": "En este panel, que se actualiza periódicamente. Para consultas sobre tu lote, escribí a Postventa Grupo Roma: 341 712-1804."
     }
   ],
+  "aportes": [
+    "Transformador de 5 MVA: entregado a la Cooperativa CLESAPE el 20/11/2025. Mejora el servicio eléctrico del barrio y de la comunidad de Pueblo Esther en general.",
+    "Red externa de gas natural: obra ejecutada junto a Litoral Gas. Extiende el gas natural no solo a Comunidad Evolutiva, sino también a barrios existentes y a futuros desarrollos del sector.",
+    "Donación de adoquines (8.812 m²): entregados a la Municipalidad como obra complementaria del convenio urbanístico."
+  ],
   "demora": {
-    "texto": "Además de los plazos de los organismos, se sumaron factores externos: la pandemia (2020); la inflación, con el costo de construcción pasando de USD 600 a USD 1.400 por m², que la empresa absorbió sin trasladarlo al precio de los lotes; el cambio de gestión provincial (fines de 2023); la revisión de todos los proyectos en 2024, cuando tras la clausura del barrio Damfield la Provincia revisó los desarrollos de la región y suspendió obras, entre ellas las de CEPE; y nuevas normas: en un año y medio se emitieron 11 memorándums hídricos, contra 5 en los 23 años anteriores, aplicados también a expedientes ya iniciados. Hoy todas las aprobaciones provinciales están obtenidas y el Ministerio levantó su suspensión de obra en noviembre de 2025. Falta que la Municipalidad emita el levantamiento de su paralización preventiva, en la que se avanza mediante un acuerdo entre las partes, junto con el tema del TGI.",
-    "plazos": "La categorización ambiental llevó 34 meses (el plazo habitual es de 2) y el Certificado Hídrico 2, 29 meses (el promedio es de 24)."
+    "texto": "Además de los plazos de los organismos, se sumaron factores externos: Pandemia (2020): atención restringida en organismos públicos y demoras en el suministro de materiales. Inflación: el costo de construcción pasó de USD 600 a USD 1.400 por m². La empresa lo absorbió sin trasladarlo al precio de los lotes. Cambio de gestión provincial (fines de 2023): nuevos criterios técnicos, digitalización de expedientes y reorganización de las áreas técnicas. Revisión de todos los proyectos (2024): tras la clausura del barrio Damfield, la Provincia revisó los desarrollos de la región y suspendió obras, entre ellas la de CEPE. Nuevas normas: en un año y medio se emitieron 11 memorándums hídricos, contra 5 en los 23 años anteriores, y se aplicaron también a expedientes ya iniciados. Hoy todas las aprobaciones provinciales están obtenidas y el Ministerio levantó su suspensión de obra en noviembre de 2025. Falta que la Municipalidad emita el levantamiento de su paralización preventiva, en la que se avanza mediante un acuerdo entre las partes, junto con el tema del TGI."
   },
   "que_hacer": {
-    "texto": "Mientras se destraba la posesión podés adelantar el proyecto de tu casa: 1) tu profesional envía el proyecto por email y Grupo Roma lo revisa según el procedimiento y el Manual del Vecino, para que el expediente entre completo a la Municipalidad sin reprocesos; 2) trabajá con un profesional matriculado, que es condición para presentar los planos y obtener el permiso de edificación; 3) leé el Código de Convivencia y el Manual del Vecino, que recibís por email: definen FOS y FOT, alturas, retiros, ochavas y el procedimiento de obra del barrio."
+    "texto": "Mientras tanto podés adelantar el proyecto de tu casa: 1) Grupo Roma avanza con los visados previos de tu proyecto: tu profesional envía el proyecto por email y lo revisamos según el procedimiento y el Manual del Vecino. Ajustamos cada proyecto a la normativa y a la nomenclatura requerida, para que el expediente entre completo a la Municipalidad y no haya reprocesos en documentación, correcciones ni aranceles. 2) trabajá con un profesional matriculado: es condición para presentar los planos ante la empresa, el colegio profesional y la Municipalidad, y obtener el permiso de edificación. 3) leé el Código de Convivencia y el Manual del Vecino: los recibís por email. Definen FOS y FOT, alturas, retiros, ochavas y el procedimiento de obra del barrio."
   },
-  "contacto": "Postventa Grupo Roma: 341 712-1804",
   "fotos": [
     {
-      "fecha": "06/10/2026",
-      "rubro": "Obras con la Cooperativa CLESAPE",
-      "texto": "Carga y retiro de los caños PEAD de 160 mm entregados a la Cooperativa CLESAPE.",
-      "archivo": "cepe/2026-10-06-clesape-canos.jpg"
-    },
-    {
-      "fecha": "01/10/2026",
+      "fecha": "19/08/2026",
       "rubro": "Red eléctrica",
-      "texto": "Trabajos en altura sobre la línea eléctrica del barrio.",
-      "archivo": "cepe/2026-10-01-electrica-altura.jpg"
+      "texto": "Avance en la estructura de soporte de los transformadores internos del barrio.",
+      "drive_id": "18bWd2L4IY0rrG3yknpDA7HAal3tTQUVo"
     },
     {
-      "fecha": "01/10/2026",
-      "rubro": "Red cloacal",
-      "texto": "Cámara de la red cloacal terminada.",
-      "archivo": "cepe/2026-10-01-cloaca-camara.jpg"
-    },
-    {
-      "fecha": "01/10/2026",
+      "fecha": "13/08/2026",
       "rubro": "Red eléctrica",
-      "texto": "Instalación de transformador y accesorios de la red eléctrica interna.",
-      "archivo": "cepe/2026-10-01-electrica-transformador.jpg"
+      "texto": "Instalación de accesorios en la estructura de soporte del transformador de la red eléctrica interna.",
+      "drive_id": "1CvsGYiYkKEWNNAuvzM7ftGQbjkmuXDEw"
     },
     {
       "fecha": "24/07/2026",
       "rubro": "Desagües pluviales",
       "texto": "Avance en la construcción de alcantarillas del sistema pluvial.",
-      "archivo": "cepe/2026-07-24-pluvial-alcantarillas.jpg"
+      "drive_id": "17vdOBDHUpEChZ85I1nZquEMSWgCmaLNN"
+    },
+    {
+      "fecha": "01/2021",
+      "rubro": "Antes",
+      "texto": "Inicio de obra",
+      "drive_id": "1vxeIvUqBN38jTX8FWJtGFj62fF2-SrY7"
+    },
+    {
+      "fecha": "07/2025",
+      "rubro": "Después",
+      "texto": "El barrio hoy",
+      "drive_id": "1tiwBSzdk8376Oh2O6H8AH3RnMuGBcZF2"
+    },
+    {
+      "fecha": "07/2026",
+      "rubro": "Red eléctrica",
+      "texto": "Montaje de los transformadores de la red eléctrica interna.",
+      "drive_id": "1LGgDaWUB_mKB2OvzvPyUKjFqy_VllB_q"
+    },
+    {
+      "fecha": "06/2026",
+      "rubro": "Red eléctrica",
+      "texto": "Tendido de cable de la red eléctrica.",
+      "drive_id": "1hCspFFcNQ0ztseJ5UO47BGJqJIo8Kj_9"
+    },
+    {
+      "fecha": "06/2026",
+      "rubro": "Red eléctrica",
+      "texto": "Colocación de columnas de media tensión.",
+      "drive_id": "1myy71yxUuEb9PCbFVj1EiZJfIXhVca9j"
+    },
+    {
+      "fecha": "06/2026",
+      "rubro": "Red eléctrica",
+      "texto": "Estructura de la red eléctrica sobre una calle del barrio.",
+      "drive_id": "15IWUCAG9RxD6Yn_4kU2GjufllKizOCYV"
+    },
+    {
+      "fecha": "09/2022",
+      "rubro": "Calzadas",
+      "texto": "Trabajos de calzada en ejecución.",
+      "drive_id": "1VVyOZes7mqWupfl-VegJJlCbUkAPhc6C"
+    },
+    {
+      "fecha": "07/2022",
+      "rubro": "Calzadas",
+      "texto": "Hormigonado de cordón cuneta.",
+      "drive_id": "1EuHCXQFrbfLHjaUIDt4pqeof8J8_qlob"
+    },
+    {
+      "fecha": "02/2023",
+      "rubro": "Calzadas",
+      "texto": "Colocación de adoquines.",
+      "drive_id": "1crVYeHiGKvmd-jT39vlZkX93Z_39IyY7"
+    },
+    {
+      "fecha": "04/2024",
+      "rubro": "Ingreso",
+      "texto": "Rotonda de ingreso adoquinada.",
+      "drive_id": "10qemcmBO5KkrNsMGr99okTKQnrb1UJoa"
+    },
+    {
+      "fecha": "08/2024",
+      "rubro": "Forestación",
+      "texto": "Rotonda de ingreso con forestación.",
+      "drive_id": "1JiTqRPZCpsSuYILo0VYjzCgUxt1ixrTL"
+    },
+    {
+      "fecha": "03/2023",
+      "rubro": "Red de gas externa",
+      "texto": "Obra externa de gas natural, ejecutada junto a Litoral Gas.",
+      "drive_id": "1c3dLjqnKk9lcmN0HE8osYMcdz5dAPFcX"
+    },
+    {
+      "fecha": "20/11/2025",
+      "rubro": "Red eléctrica",
+      "texto": "Entrega del transformador de 5 MVA a la Cooperativa CLESAPE, para mejorar el servicio del barrio y de la comunidad.",
+      "drive_id": "1yD0ibLrOwuPsWpZwBWrYYRPVwQrTZMr5"
+    },
+    {
+      "fecha": "01/10/2026",
+      "rubro": "Red eléctrica",
+      "texto": "Trabajos en altura sobre la línea eléctrica del barrio.",
+      "drive_id": "1fmND0__1XUjvJqfcXaRvNba3yBuJuM4W"
+    },
+    {
+      "fecha": "01/10/2026",
+      "rubro": "Red cloacal",
+      "texto": "Construcción de la última cámara de inspección de la red cloacal.",
+      "drive_id": "1CekgrOPVc6kwKajGqi-kBFOxOfx_vAic"
+    },
+    {
+      "fecha": "01/10/2026",
+      "rubro": "Red cloacal",
+      "texto": "Construcción de una cámara de inspección de la red cloacal.",
+      "drive_id": "1s096oVzRaBlPpoqeri8KNMWL0tW2t3Pb"
+    },
+    {
+      "fecha": "01/10/2026",
+      "rubro": "Red cloacal",
+      "texto": "Prueba de escurrimiento del sistema cloacal.",
+      "drive_id": "1UW7ULPa4QMKe0U8o6e41mpbJTM3Oj6yz"
+    },
+    {
+      "fecha": "01/10/2026",
+      "rubro": "Red cloacal",
+      "texto": "Cámara de la red cloacal terminada.",
+      "drive_id": "1exvLnbHK_Nx89ZTlH0qA0jZqixuKqVdz"
+    },
+    {
+      "fecha": "01/10/2026",
+      "rubro": "Red eléctrica",
+      "texto": "Instalación de transformador y accesorios de la red eléctrica interna.",
+      "drive_id": "1myTizN44e67U4mneOZ9eRLjJANAHe_Vm"
+    },
+    {
+      "fecha": "06/10/2026",
+      "rubro": "Obras con la Cooperativa CLESAPE",
+      "texto": "Entrega de caños PEAD de 160 mm con cuplas a la Cooperativa CLESAPE, según los convenios de energía y agua.",
+      "drive_id": "1HoqBdsLn7dnU7-KodKiuu7TMr5cBRXNa"
+    },
+    {
+      "fecha": "06/10/2026",
+      "rubro": "Obras con la Cooperativa CLESAPE",
+      "texto": "Carga y retiro de los caños PEAD de 160 mm entregados a la Cooperativa CLESAPE.",
+      "drive_id": "19-SCFN_vgOHu2YDPVajdZtlQE1n7htlY"
+    },
+    {
+      "fecha": "06/10/2026",
+      "rubro": "Obras con la Cooperativa CLESAPE",
+      "texto": "Caños PEAD de 160 mm con cuplas listos para su traslado a la Cooperativa CLESAPE.",
+      "drive_id": "1ZbXT_kttfvpH6YkQFqLEeeuNm8pItXNe"
     }
-  ]
+  ],
+  "contacto": "Postventa Grupo Roma: 341 712-1804"
 }
