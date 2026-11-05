@@ -112,7 +112,7 @@ def webhook() -> list:
     enviados = []
     w.send_whatsapp_message = lambda to, t: enviados.append((to, t))
     w.demora.programar_despertar = lambda ts: True
-    srv = w.ThreadingHTTPServer(("127.0.0.1", 0), w.Handler)
+    srv = w._Servidor(("127.0.0.1", 0), w.Handler)
     # un error adentro del handler no cambia el 200 (ya se respondio): lo registramos
     srv.handle_error = lambda req, addr: problemas.append(
         "webhook: error procesando un pedido\n" + traceback.format_exc(limit=3))
@@ -125,6 +125,32 @@ def webhook() -> list:
                     problemas.append(f"webhook {body[:40]!r}: status {r.status}")
         except Exception as e:
             problemas.append(f"webhook {body[:40]!r}: {e}")
+    # rafaga: 300 pedidos a la vez (mensajes de 150 clientes, repetidos y estados
+    # de entrega mezclados), como cuando muchos contestan una difusion juntos
+    rafaga = []
+    for i in range(150):
+        msg = {"from": str(5493499000000 + i), "id": f"rafaga{i}", "timestamp": "1700000000",
+               "type": "text", "text": {"body": "hola"}}
+        rafaga += [{"entry": [{"changes": [{"value": {"messages": [msg]}}]}]},
+                   {"entry": [{"changes": [{"value": {"statuses": [{"id": f"x{i}", "status": "read"}]}}]}]}]
+    random.shuffle(rafaga)
+    caidos = []
+
+    def pegar(b):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url + "/", data=json.dumps(b).encode()),
+                                        timeout=30) as r:
+                if r.status != 200:
+                    caidos.append(r.status)
+        except Exception as e:
+            caidos.append(repr(e)[:80])
+    hilos = [threading.Thread(target=pegar, args=(b,)) for b in rafaga]
+    for h in hilos:
+        h.start()
+    for h in hilos:
+        h.join()
+    if caidos:
+        problemas.append(f"rafaga: {len(caidos)} de {len(rafaga)} pedidos fallaron ({caidos[0]})")
     for ruta in ("/despertar", "/despertar/", "/otra"):
         try:
             urllib.request.urlopen(urllib.request.Request(url + ruta, data=b"{}"), timeout=10).read()
@@ -150,7 +176,7 @@ def main() -> int:
         for p in unicos[:15]:
             print("  -", p)
         return 1
-    print(f"prueba de estres OK ({2 * n} charlas + {len(WEBHOOKS) + 4} pedidos al webhook)")
+    print(f"prueba de estres OK ({2 * n} charlas + {len(WEBHOOKS) + 4} pedidos al webhook y una rafaga de 300 a la vez)")
     return 0
 
 

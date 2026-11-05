@@ -32,6 +32,7 @@ import requests
 from flask import Flask, Response, jsonify, request, send_from_directory
 
 import clientes
+import envios
 
 logger = logging.getLogger("dashboard")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-8s | %(message)s")
@@ -301,6 +302,161 @@ def enviar(numero: str, texto: str, quien: str) -> tuple:
     return True, "Enviado."
 
 
+# ------------------------------------------------------------ envios fuera de la IA
+# Plantillas aprobadas por Meta: a un cliente (aunque hayan pasado 24 h) o a todos
+# los clientes verificados de uno o varios barrios (difusion). La difusion la manda
+# el bot de a poco, con tope diario y pausa sola si la calidad del numero baja.
+
+envios.configurar(redis=lambda *c: _redis(*c), token=WHATSAPP_TOKEN, phone_id=WHATSAPP_PHONE_ID,
+                  waba_id=os.environ.get("WHATSAPP_WABA_ID", ""))
+
+
+def _directo() -> bool:
+    """Este servicio tiene el token de WhatsApp (si no, se le pide al bot)."""
+    return bool(WHATSAPP_TOKEN and WHATSAPP_PHONE_ID)
+
+
+def _al_bot(accion: str, extra: dict | None = None, metodo: str = "GET") -> dict:
+    """Le pide algo al bot con un ticket de un solo uso. Nunca tira error."""
+    try:
+        t = _ticket({"accion": accion, **(extra or {})})
+        llamar = requests.post if metodo == "POST" else requests.get
+        r = llamar(f"{BOT_URL}/panel/{accion}/{t}", timeout=BOT_TIMEOUT)
+        return r.json()
+    except Exception as e:
+        logger.error(f"El bot no respondio '{accion}': {e}")
+        return {"ok": False, "error": "El bot no respondió. Probá de nuevo en un minuto.",
+                "mensaje": "El bot no respondió. Probá de nuevo en un minuto."}
+
+
+def _despertar_difusion():
+    """Avisa al bot que hay una difusion para mandar (en segundo plano: si el bot
+    esta dormido tarda en despertar; igual la retoma solo cuando arranca)."""
+    threading.Thread(target=_al_bot, args=("difusion", None, "POST"), daemon=True).start()
+
+
+def estado_whatsapp() -> dict:
+    est = envios.estado_numero(forzar=True) if _directo() else _al_bot("estado")
+    if _directo():
+        est.update(envios_hoy=int(_redis("GET", f"envios_dia:{envios._hoy()}") or 0), tope_dia=envios.MAX_DIA)
+    return est
+
+
+def lista_plantillas() -> dict:
+    return envios.plantillas() if _directo() and envios._cfg.get("waba_id") else _al_bot("plantillas")
+
+
+def _barrio_de(fila: dict) -> str:
+    proyecto = (fila or {}).get("Proyecto") or ""
+    return clientes.panel_nombre(proyecto) or proyecto.split(" - ")[0].strip().title() or "Sin barrio"
+
+
+def contactos_verificados() -> list:
+    """[{numero, nombre, barrios}] de los clientes que se verificaron con el bot
+    (son los unicos numeros que tenemos: el padron no trae telefonos)."""
+    claves = _redis("KEYS", "verificado:*") or []
+    salida = []
+    for i in range(0, len(claves), 200):
+        tanda = claves[i:i + 200]
+        for k, raw in zip(tanda, _redis("MGET", *tanda) or [], strict=False):
+            d = _json(raw, None)
+            if not isinstance(d, dict):
+                continue
+            filas = [d.get("cliente") or {}] + list(d.get("mis_lotes") or [])
+            barrios = sorted({_barrio_de(f) for f in filas if f.get("Proyecto")})
+            cli = d.get("cliente") or {}
+            salida.append({"numero": k.split(":", 1)[1], "nombre": cli.get("Nombre") or d.get("nombre") or "",
+                           "barrios": barrios})
+    return salida
+
+
+def destinatarios_por_barrio() -> dict:
+    fuera = envios.bajas()
+    cuenta = {}
+    for c in contactos_verificados():
+        if c["numero"] in fuera:
+            continue
+        for b in c["barrios"]:
+            cuenta[b] = cuenta.get(b, 0) + 1
+    return {"barrios": [{"barrio": b, "cantidad": n} for b, n in sorted(cuenta.items())], "bajas": len(fuera)}
+
+
+def _numeros_sueltos(texto: str) -> tuple:
+    """Numeros pegados a mano (uno por linea o separados por coma). (validos, invalidos)."""
+    ok, mal = [], []
+    for parte in re.split(r"[\n,;]+", texto or ""):
+        if not parte.strip():
+            continue
+        n = re.sub(r"\D", "", parte)
+        if len(n) == 10:          # 341 555 1234 -> 549 341 555 1234
+            n = "549" + n
+        (ok if re.fullmatch(r"\d{11,15}", n) else mal).append(n or parte.strip())
+    return ok, mal
+
+
+def armar_destinatarios(barrios: list, sueltos: str) -> tuple:
+    """(lista para crear_difusion, cuantos se descartan por baja, numeros invalidos)."""
+    fuera = envios.bajas()
+    elegidos, vistos, de_baja = [], set(), 0
+    for c in contactos_verificados():
+        comunes = [b for b in c["barrios"] if b in barrios]
+        if not comunes or c["numero"] in vistos:
+            continue
+        vistos.add(c["numero"])
+        if c["numero"] in fuera:
+            de_baja += 1
+            continue
+        elegidos.append({"numero": c["numero"], "nombre": c["nombre"], "barrio": comunes[0]})
+    validos, invalidos = _numeros_sueltos(sueltos)
+    for n in validos:
+        if n in vistos:
+            continue
+        vistos.add(n)
+        if n in fuera:
+            de_baja += 1
+            continue
+        elegidos.append({"numero": n, "nombre": "", "barrio": ""})
+    return elegidos, de_baja, invalidos
+
+
+def _texto_plantilla(texto: str, valores: list) -> str:
+    for i, v in enumerate(valores, 1):
+        texto = texto.replace("{{%d}}" % i, v)
+    return texto
+
+
+def mandar_plantilla(numero: str, nombre: str, idioma: str, valores: list, texto: str,
+                     pausar: bool, quien: str) -> tuple:
+    """(ok, mensaje). Una plantilla a un cliente; queda en su charla del panel."""
+    numero = re.sub(r"\D", "", numero or "")
+    if len(numero) == 10:
+        numero = "549" + numero
+    if not re.fullmatch(r"\d{11,15}", numero):
+        return False, "Número inválido. Escribilo con código de país, por ejemplo 5493415551234."
+    if not nombre:
+        return False, "Elegí una plantilla."
+    if any(not str(v).strip() for v in valores):
+        return False, "Completá todos los datos de la plantilla."
+    if numero in envios.bajas():
+        return False, "Ese cliente pidió la baja: no se le puede mandar avisos."
+    if _directo():
+        ok, res = envios.plantilla(numero, nombre, idioma, valores)
+        msg = "" if ok else res
+    else:
+        r = _al_bot("plantilla", {"numero": numero, "nombre": nombre, "idioma": idioma, "valores": valores}, "POST")
+        ok, msg = bool(r.get("ok")), r.get("mensaje") or ""
+    if not ok:
+        return False, msg or "WhatsApp no aceptó el mensaje."
+    if pausar:
+        _pausar(numero, quien)
+    equipo = _json(_redis("GET", f"equipo:{numero}"), [])
+    equipo.append({"tipo": "equipo", "texto": _texto_plantilla(texto or f"(plantilla {nombre})", valores)[:4000],
+                   "ts": int(time.time()), "quien": f"{quien} · plantilla"})
+    _redis("SET", f"equipo:{numero}", json.dumps(equipo[-MENSAJES_EQUIPO_MAX:], ensure_ascii=False),
+           "EX", str(CHARLA_TTL))
+    return True, "Enviado." + (" El bot queda pausado con este cliente: si contesta, le respondés vos." if pausar else "")
+
+
 HTML_TEMPLATE = r'''<!DOCTYPE html>
 <html lang="es">
 <head>
@@ -379,6 +535,32 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
   .verif .no { color: var(--rojo); font-weight: 600; }
   .bienvenida { margin: auto; text-align: center; color: var(--suave); padding: 20px; max-width: 420px; }
   .bienvenida h2 { color: var(--texto); font-weight: 400; margin-bottom: 8px; }
+  .envios { flex: 1; overflow-y: auto; padding: 18px 5% 40px; display: flex; flex-direction: column; gap: 14px; }
+  .tarjeta { background: #fff; border-radius: 10px; padding: 16px 18px; box-shadow: 0 1px .5px rgba(0,0,0,.13); }
+  .tarjeta h3 { font-size: 15px; margin-bottom: 4px; }
+  .tarjeta .sub { font-size: 13px; color: var(--suave); margin-bottom: 12px; }
+  .tarjeta label { display: block; font-size: 13px; font-weight: 600; margin: 10px 0 4px; }
+  .tarjeta input[type=text], .tarjeta select, .tarjeta textarea { width: 100%; padding: 8px 10px; font: inherit;
+      border: 1px solid #d1d7db; border-radius: 8px; background: #fff; }
+  .tarjeta textarea { resize: vertical; min-height: 60px; }
+  .datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .dato { background: var(--bot); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+  .dato b { display: block; font-size: 15px; margin-top: 2px; }
+  .ok { color: #1f6f3f; } .mal { color: var(--rojo); } .ojo { color: #8a6d00; }
+  .vista { white-space: pre-wrap; background: var(--mio); border-radius: 8px; padding: 10px 12px; font-size: 14px;
+           margin-top: 10px; }
+  .barrios { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+  .barrios label { font-weight: 400; margin: 0; display: flex; gap: 6px; align-items: center; }
+  .acciones { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+  .resultado { font-size: 13px; margin-top: 8px; }
+  .reglas { font-size: 13px; color: var(--suave); line-height: 1.5; }
+  .reglas li { margin-left: 18px; }
+  .dif { border-top: 1px solid var(--borde); padding: 10px 0; font-size: 13px; }
+  .dif:first-child { border-top: none; }
+  .progreso { height: 6px; background: var(--bot); border-radius: 3px; margin: 6px 0; overflow: hidden; }
+  .progreso div { height: 100%; background: var(--verde); }
+  .lado-envios { padding: 16px; font-size: 13px; color: var(--suave); line-height: 1.5; }
+  .lado-envios button { margin-top: 10px; }
   @media (max-width: 760px) {
     .app { grid-template-columns: 1fr; }
     .app.abierta .lado { display: none; }
@@ -399,10 +581,17 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
     <div class="pestanas">
       <button type="button" class="activa" data-tab="chats">Charlas</button>
       <button type="button" data-tab="verif">Verificaciones</button>
+      <button type="button" data-tab="envios">Envíos</button>
     </div>
     <div class="buscar" id="buscarBox"><input id="buscar" placeholder="Buscar por nombre, número o barrio"></div>
     <div class="lista" id="lista"><div class="vacio">Cargando…</div></div>
     <div class="lista" id="verifs" hidden><div class="vacio">Cargando…</div></div>
+    <div class="lista lado-envios" id="enviosLado" hidden>
+      <p>Mensajes que mandás vos, sin el bot: a un cliente o a todos los clientes de un barrio.</p>
+      <p style="margin-top:8px">Se usan <b>plantillas aprobadas por WhatsApp</b>, así se pueden mandar aunque el cliente
+         no haya escrito en las últimas 24 h.</p>
+      <button type="button" id="abrirEnvios">Abrir envíos</button>
+    </div>
   </aside>
   <main class="charla" id="charla">
     <div class="bienvenida" id="bienvenida">
@@ -502,7 +691,7 @@ function pintarCharla(alFinal) {
   const info = [('+' + c.numero), c.proyecto ? barrio(c) : 'Sin identificar', c.lote ? 'Lote ' + c.lote + (c.manzana ? ' mz ' + c.manzana : '') : '']
                .filter(Boolean).join(' · ');
   const aviso = !c.puede_escribir
-      ? '<div class="aviso">Pasaron más de 24 h desde el último mensaje del cliente: WhatsApp no deja escribirle hasta que vuelva a escribir.</div>'
+      ? '<div class="aviso">Pasaron más de 24 h desde el último mensaje del cliente: WhatsApp no deja escribirle texto libre. Podés mandarle una plantilla aprobada.</div>'
       : c.pausa ? `<div class="aviso">El bot está pausado con este cliente (hasta las ${esc(hora(c.pausa.hasta))}). Contestás vos.</div>` : '';
   main.innerHTML = `
     <div class="barra">
@@ -513,8 +702,9 @@ function pintarCharla(alFinal) {
     ${aviso}
     <div class="mensajes" id="mensajes">${html || '<div class="vacio">Sin mensajes.</div>'}</div>
     <div class="escribir">
-      <textarea id="texto" rows="1" title="Enter envía · Shift+Enter baja de línea" placeholder="${c.puede_escribir ? 'Escribí un mensaje' : 'No se puede escribir por ahora'}" ${c.puede_escribir ? '' : 'disabled'}></textarea>
-      <button type="button" id="enviar" ${c.puede_escribir ? '' : 'disabled'}>Enviar</button>
+      ${c.puede_escribir
+        ? '<textarea id="texto" rows="1" title="Enter envía · Shift+Enter baja de línea" placeholder="Escribí un mensaje"></textarea><button type="button" id="enviar">Enviar</button>'
+        : '<button type="button" id="usarPlantilla" style="margin-left:auto">Mandar una plantilla</button>'}
     </div>
     <div class="estado-envio" id="estadoEnvio"></div>`;
   const nb = document.getElementById('mensajes');
@@ -524,10 +714,14 @@ function pintarCharla(alFinal) {
     nb.querySelectorAll('img').forEach(i => i.addEventListener('load', () => { nb.scrollTop = nb.scrollHeight; }));
   }
   const ta = document.getElementById('texto');
-  ta.value = borrador;
-  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); mandar(); } });
-  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; });
-  document.getElementById('enviar').onclick = mandar;
+  if (ta) {
+    ta.value = borrador;
+    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); mandar(); } });
+    ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; });
+    document.getElementById('enviar').onclick = mandar;
+  } else {
+    document.getElementById('usarPlantilla').onclick = () => irAEnvios(c.numero);
+  }
   document.getElementById('pausa').onclick = () => cambiarPausa(c);
   document.getElementById('volver').onclick = () => { abierto = null; document.getElementById('app').classList.remove('abierta'); pintarLista(); };
 }
@@ -573,14 +767,271 @@ document.getElementById('actualizar').addEventListener('click', () => {
   ultimoJson = ''; cargar();
   if (!document.getElementById('verifs').hidden) cargarVerifs();
 });
+function pestana(tab) {
+  document.querySelectorAll('.pestanas button').forEach(x => x.classList.toggle('activa', x.dataset.tab === tab));
+  document.getElementById('verifs').hidden = tab !== 'verif';
+  document.getElementById('lista').hidden = tab !== 'chats';
+  document.getElementById('buscarBox').hidden = tab !== 'chats';
+  document.getElementById('enviosLado').hidden = tab !== 'envios';
+  if (tab === 'verif') cargarVerifs();
+}
 document.querySelectorAll('.pestanas button').forEach(b => b.addEventListener('click', () => {
-  document.querySelectorAll('.pestanas button').forEach(x => x.classList.toggle('activa', x === b));
-  const v = b.dataset.tab === 'verif';
-  document.getElementById('verifs').hidden = !v;
-  document.getElementById('lista').hidden = v;
-  document.getElementById('buscarBox').hidden = v;
-  if (v) cargarVerifs();
+  pestana(b.dataset.tab);
+  if (b.dataset.tab === 'envios' && window.innerWidth > 760) irAEnvios('');
 }));
+document.getElementById('abrirEnvios').addEventListener('click', () => irAEnvios(''));
+
+// ---------------------------------------------------------------- Envíos
+let plantillas = [], plantillasError = '', difusiones = [], refrescoDif = null;
+const CALIDAD = {GREEN: ['Buena', 'ok'], YELLOW: ['Media: cuidado', 'ojo'], RED: ['Baja: se frenan las difusiones', 'mal']};
+const LIMITE = {TIER_50: '50', TIER_250: '250', TIER_1K: '1.000', TIER_2K: '2.000', TIER_10K: '10.000',
+                TIER_100K: '100.000', TIER_UNLIMITED: 'sin límite'};
+
+function opcionesPlantilla() {
+  if (!plantillas.length) return '<option value="">' + esc(plantillasError || 'No hay plantillas aprobadas todavía') + '</option>';
+  return '<option value="">Elegí una plantilla…</option>' +
+    plantillas.map((p, i) => `<option value="${i}">${esc(p.nombre)} (${esc(p.idioma)})</option>`).join('');
+}
+
+function camposVariables(p, pre, ayuda) {
+  if (!p || !p.variables) return '';
+  let h = '';
+  for (let i = 1; i <= p.variables; i++)
+    h += `<label for="${pre}v${i}">Dato {{${i}}}</label><input type="text" id="${pre}v${i}" data-v="${i}" maxlength="300" placeholder="${esc(ayuda)}">`;
+  return h;
+}
+
+function leerValores(pre, p) {
+  const v = [];
+  for (let i = 1; i <= (p ? p.variables : 0); i++) v.push(document.getElementById(pre + 'v' + i).value.trim());
+  return v;
+}
+
+function vistaPrevia(pre, p, ejemplo) {
+  const box = document.getElementById(pre + 'vista');
+  if (!p) { box.hidden = true; return; }
+  let t = p.texto;
+  leerValores(pre, p).forEach((v, i) => {
+    if (ejemplo) v = v.replaceAll('{nombre}', 'Juan').replaceAll('{barrio}', 'CEPE');
+    t = t.replaceAll('{{' + (i + 1) + '}}', v || '{{' + (i + 1) + '}}');
+  });
+  box.hidden = false; box.textContent = (ejemplo ? 'Ejemplo de cómo le llega a un cliente:\n\n' : '') + t;
+}
+
+async function irAEnvios(numero) {
+  abierto = null;
+  pestana('envios');
+  document.getElementById('app').classList.add('abierta');
+  pintarLista();
+  const main = document.getElementById('charla');
+  main.innerHTML = `
+    <div class="barra">
+      <button class="volver" id="volver" type="button" aria-label="Volver">‹</button>
+      <div class="quien"><b>Envíos</b><span>Mensajes a clientes fuera del bot</span></div>
+      <button type="button" class="gris" id="refrescarEnvios">Actualizar</button>
+    </div>
+    <div class="envios">
+      <div class="tarjeta" id="estadoWsp"><h3>Número de WhatsApp</h3><p class="sub">Consultando…</p></div>
+
+      <div class="tarjeta">
+        <h3>Mensaje a un cliente</h3>
+        <p class="sub">Para escribirle a alguien aunque no haya hablado en las últimas 24 h. Si contesta, lo ves en Charlas.</p>
+        <label for="iNumero">Número (con código de área)</label>
+        <input type="text" id="iNumero" inputmode="tel" placeholder="Ej: 341 555 1234" value="${esc(numero)}">
+        <label for="iPlantilla">Plantilla</label>
+        <select id="iPlantilla">${opcionesPlantilla()}</select>
+        <div id="iVars"></div>
+        <div class="vista" id="ivista" hidden></div>
+        <label style="font-weight:400;display:flex;gap:6px;align-items:center"><input type="checkbox" id="iPausar" checked>
+          Pausar el bot con este cliente ${HORAS} h (si contesta, le respondés vos)</label>
+        <div class="acciones"><button type="button" id="iEnviar">Enviar</button></div>
+        <div class="resultado" id="iRes"></div>
+      </div>
+
+      <div class="tarjeta">
+        <h3>Difusión por barrio</h3>
+        <p class="sub">Un aviso a todos los clientes verificados de los barrios que elijas. Sale de a uno, sin trabar el bot.</p>
+        <label>Barrios</label>
+        <div class="barrios" id="dBarrios"><span class="sub">Cargando…</span></div>
+        <label for="dNumeros">Números extra (opcional, uno por línea)</label>
+        <textarea id="dNumeros" placeholder="341 555 1234"></textarea>
+        <label for="dPlantilla">Plantilla</label>
+        <select id="dPlantilla">${opcionesPlantilla()}</select>
+        <div id="dVars"></div>
+        <p class="sub" style="margin-top:6px">En los datos podés usar {nombre} y {barrio}: se completan con los de cada cliente.</p>
+        <div class="vista" id="dvista" hidden></div>
+        <div class="acciones"><button type="button" id="dProbar">Ver a cuántos les llega</button></div>
+        <div id="dConfirmar" hidden>
+          <div class="resultado" id="dResumen"></div>
+          <div class="acciones">
+            <input type="text" id="dCuantos" placeholder="Escribí la cantidad" style="max-width:180px" autocomplete="off">
+            <button type="button" id="dEnviar">Enviar difusión</button>
+          </div>
+        </div>
+        <div class="resultado" id="dRes"></div>
+      </div>
+
+      <div class="tarjeta">
+        <h3>Difusiones</h3>
+        <div id="difLista"><p class="sub">Cargando…</p></div>
+      </div>
+
+      <div class="tarjeta reglas">
+        <h3 style="color:var(--texto)">Reglas de WhatsApp</h3>
+        <ul>
+          <li>Texto libre solo dentro de las 24 h del último mensaje del cliente. Después, solo plantillas aprobadas.</li>
+          <li>Las plantillas se crean y se aprueban en el Administrador de WhatsApp de Meta (tarda de minutos a un día).</li>
+          <li>Los estados de WhatsApp no se pueden publicar desde acá: Meta no lo permite para cuentas de empresa.</li>
+          <li>Si un cliente responde BAJA no le llegan más avisos; si vuelve a escribir, se reactiva.</li>
+          <li>Hay un tope diario de avisos para cuidar el número: lo que sobra sale al día siguiente.</li>
+        </ul>
+      </div>
+    </div>`;
+  document.getElementById('volver').onclick = () => { document.getElementById('app').classList.remove('abierta'); };
+  document.getElementById('refrescarEnvios').onclick = () => irAEnvios(document.getElementById('iNumero').value);
+  const sel = (pre, ayuda, ejemplo) => {
+    const s = document.getElementById(pre + 'Plantilla');
+    s.onchange = () => {
+      const p = plantillas[s.value];
+      document.getElementById(pre + 'Vars').innerHTML = camposVariables(p, pre.toLowerCase(), ayuda);
+      document.getElementById(pre + 'Vars').oninput = () => vistaPrevia(pre.toLowerCase(), p, ejemplo);
+      vistaPrevia(pre.toLowerCase(), p, ejemplo);
+      if (pre === 'd') document.getElementById('dConfirmar').hidden = true;
+    };
+  };
+  sel('i', 'Lo que va en ese lugar', false);
+  sel('d', 'Ej: {nombre}', true);
+  ['dNumeros', 'dBarrios'].forEach(id => document.getElementById(id).addEventListener('input', () => { document.getElementById('dConfirmar').hidden = true; }));
+  document.getElementById('dBarrios').addEventListener('change', () => { document.getElementById('dConfirmar').hidden = true; });
+  document.getElementById('iEnviar').onclick = mandarPlantilla;
+  document.getElementById('dProbar').onclick = () => difundir(true);
+  document.getElementById('dEnviar').onclick = () => difundir(false);
+  if (numero) document.getElementById('iPlantilla').focus();
+  cargarEstado(); cargarPlantillas(); cargarBarrios(); cargarDifusiones();
+}
+
+async function cargarEstado() {
+  const box = document.getElementById('estadoWsp');
+  let e;
+  try { e = await api('/api/envios/estado'); } catch (err) { e = {ok: false, error: 'Sin conexión.'}; }
+  if (!box) return;
+  if (!e.ok) { box.innerHTML = `<h3>Número de WhatsApp</h3><p class="sub mal">${esc(e.error || 'No se pudo consultar.')}</p>`; return; }
+  const [cal, cls] = CALIDAD[e.calidad] || ['Sin dato', ''];
+  box.innerHTML = `<h3>Número de WhatsApp</h3><p class="sub">${esc(e.nombre || '')} ${esc(e.numero || '')}</p>
+    <div class="datos">
+      <div class="dato">Calidad<b class="${cls}">${esc(cal)}</b></div>
+      <div class="dato">Clientes nuevos por día (Meta)<b>${esc(LIMITE[e.limite] || e.limite || '—')}</b></div>
+      <div class="dato">Avisos de hoy<b>${esc(e.envios_hoy ?? 0)} de ${esc(e.tope_dia ?? '—')}</b></div>
+      <div class="dato">Difusión<b>${e.difusion_activa ? 'Enviando ahora' : 'En espera'}</b></div>
+    </div>`;
+}
+
+async function cargarPlantillas() {
+  let r;
+  try { r = await api('/api/plantillas'); } catch (err) { r = {ok: false, plantillas: [], error: 'Sin conexión.'}; }
+  plantillas = r.plantillas || []; plantillasError = r.ok ? '' : (r.error || 'No se pudieron traer las plantillas');
+  for (const id of ['iPlantilla', 'dPlantilla']) {
+    const s = document.getElementById(id);
+    if (s) { s.innerHTML = opcionesPlantilla(); s.onchange && s.onchange(); }
+  }
+  if (plantillasError) {
+    const box = document.getElementById('iRes'); if (box) box.innerHTML = `<span class="mal">${esc(plantillasError)}</span>`;
+  }
+}
+
+async function cargarBarrios() {
+  const r = await api('/api/destinatarios');
+  const box = document.getElementById('dBarrios');
+  if (!box) return;
+  box.innerHTML = r.barrios.length
+    ? r.barrios.map(b => `<label><input type="checkbox" value="${esc(b.barrio)}"> ${esc(b.barrio)} <span class="sub" style="margin:0">(${b.cantidad})</span></label>`).join('')
+    : '<span class="sub" style="margin:0">Todavía no hay clientes verificados. Podés pegar números abajo.</span>';
+  if (r.bajas) box.insertAdjacentHTML('beforeend', `<span class="sub" style="margin:0;width:100%">${r.bajas === 1 ? '1 cliente pidió' : r.bajas + ' clientes pidieron'} la baja y no reciben avisos.</span>`);
+}
+
+async function mandarPlantilla() {
+  const btn = document.getElementById('iEnviar'), res = document.getElementById('iRes');
+  const p = plantillas[document.getElementById('iPlantilla').value];
+  if (!p) { res.innerHTML = '<span class="mal">Elegí una plantilla.</span>'; return; }
+  btn.disabled = true; res.textContent = 'Enviando…';
+  try {
+    const r = await api('/api/plantilla', {numero: document.getElementById('iNumero').value, nombre: p.nombre,
+      idioma: p.idioma, valores: leerValores('i', p), texto: p.texto, pausar: document.getElementById('iPausar').checked});
+    res.innerHTML = `<span class="${r.ok ? 'ok' : 'mal'}">${esc(r.mensaje)}</span>`;
+    if (r.ok) { ultimoJson = ''; cargar(); cargarEstado(); }
+  } catch (e) { res.innerHTML = '<span class="mal">No se pudo enviar. Revisá la conexión.</span>'; }
+  btn.disabled = false;
+}
+
+async function difundir(probar) {
+  const res = document.getElementById('dRes'), conf = document.getElementById('dConfirmar');
+  const p = plantillas[document.getElementById('dPlantilla').value];
+  if (!p) { res.innerHTML = '<span class="mal">Elegí una plantilla.</span>'; return; }
+  const barrios = [...document.querySelectorAll('#dBarrios input:checked')].map(i => i.value);
+  const datos = {nombre: p.nombre, idioma: p.idioma, valores: leerValores('d', p), barrios,
+                 numeros: document.getElementById('dNumeros').value, probar,
+                 confirmar: document.getElementById('dCuantos').value};
+  const btn = document.getElementById(probar ? 'dProbar' : 'dEnviar');
+  btn.disabled = true; res.textContent = probar ? 'Contando…' : 'Guardando…';
+  try {
+    const r = await api('/api/difusion', datos);
+    res.textContent = '';
+    if (probar && r.ok) {
+      let t = `Le llega a <b>${r.total}</b> ${r.total === 1 ? 'cliente' : 'clientes'}.`;
+      if (r.de_baja) t += r.de_baja === 1 ? ' 1 queda afuera porque pidió la baja.' : ` ${r.de_baja} quedan afuera porque pidieron la baja.`;
+      if (r.invalidos.length) t += ` <span class="mal">Números que no entiendo: ${esc(r.invalidos.join(', '))}.</span>`;
+      if (r.dias > 1) t += ` <span class="ojo">Por el tope diario sale en ${r.dias} días.</span>`;
+      t += ` Para confirmar, escribí <b>${r.total}</b>.`;
+      document.getElementById('dResumen').innerHTML = t;
+      document.getElementById('dCuantos').value = '';
+      conf.hidden = false; document.getElementById('dCuantos').focus();
+    } else if (r.ok) {
+      conf.hidden = true;
+      res.innerHTML = `<span class="ok">${esc(r.mensaje)}</span>`;
+      cargarDifusiones(); setTimeout(cargarEstado, 4000);
+    } else {
+      res.innerHTML = `<span class="mal">${esc(r.mensaje)}</span>`;
+    }
+  } catch (e) { res.innerHTML = '<span class="mal">No se pudo. Revisá la conexión.</span>'; }
+  btn.disabled = false;
+}
+
+const ESTADO_DIF = {en_curso: ['Enviando', 'ok'], pausada: ['Pausada', 'ojo'], cancelada: ['Cancelada', 'mal'], terminada: ['Terminada', '']};
+
+async function cargarDifusiones() {
+  try { difusiones = await api('/api/difusiones'); } catch (e) { return; }
+  const box = document.getElementById('difLista');
+  if (!box) { clearInterval(refrescoDif); refrescoDif = null; return; }
+  box.innerHTML = difusiones.length ? difusiones.map(d => {
+    const [est, cls] = ESTADO_DIF[d.estado] || [d.estado, ''];
+    const pct = d.total ? Math.round(100 * (d.enviados + d.fallidos) / d.total) : 0;
+    const botones = d.estado === 'en_curso' ? `<button class="gris" data-id="${esc(d.id)}" data-a="pausar">Pausar</button>`
+                  : d.estado === 'pausada' ? `<button data-id="${esc(d.id)}" data-a="reanudar">Seguir</button>` : '';
+    const cancelar = ['en_curso', 'pausada'].includes(d.estado) ? `<button class="gris" data-id="${esc(d.id)}" data-a="cancelar">Cancelar</button>` : '';
+    return `<div class="dif"><b>${esc(d.plantilla)}</b> · ${esc((d.barrios || []).join(', ') || 'números sueltos')}
+      · <span class="${cls}">${esc(est)}</span> <span class="sub">(${esc(cuando(d.creada))}, ${esc(d.por)})</span>
+      <div class="progreso"><div style="width:${pct}%"></div></div>
+      ${d.enviados} enviados de ${d.total} · ${d.entregados} entregados · ${d.leidos} leídos${d.fallidos ? ` · <span class="mal">${d.fallidos} con error</span>` : ''}
+      ${d.motivo || d.ultimo_error ? `<div class="sub ojo" style="margin:4px 0 0">${esc(d.motivo || d.ultimo_error)}</div>` : ''}
+      ${botones || cancelar ? `<div class="acciones" style="margin-top:6px">${botones}${cancelar}</div>` : ''}</div>`;
+  }).join('') : '<p class="sub">Todavía no se mandó ninguna.</p>';
+  if (difusiones.some(d => d.estado === 'en_curso') && !refrescoDif)
+    refrescoDif = setInterval(() => { if (document.visibilityState === 'visible') cargarDifusiones(); }, 15000);
+  if (!difusiones.some(d => d.estado === 'en_curso') && refrescoDif) { clearInterval(refrescoDif); refrescoDif = null; }
+}
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('#difLista button');
+  if (!b) return;
+  if (b.dataset.a === 'cancelar' && !b.dataset.seguro) {
+    b.dataset.seguro = '1'; b.textContent = '¿Seguro? Los que faltan no la reciben. Tocá de nuevo';
+    return;
+  }
+  b.disabled = true;
+  const r = await api('/api/difusion/estado', {id: b.dataset.id, accion: b.dataset.a});
+  await cargarDifusiones();
+  if (!r.ok) { const box = document.getElementById('difLista'); box.insertAdjacentHTML('afterbegin', `<p class="mal">${esc(r.mensaje)}</p>`); }
+});
 document.addEventListener('click', async e => {
   if (e.target.id !== 'borrarMemoria') return;
   const est = document.getElementById('estadoBorrar'), conf = document.getElementById('confirmaBorrar').value;
@@ -665,6 +1116,106 @@ def api_reiniciar():
     if not bot:
         msg += " El bot no respondió; si estaba despierto, se limpia solo en 2 h o al reiniciarlo en Render."
     return jsonify({"ok": True, "mensaje": msg})
+
+
+def _protegido(fn, defecto):
+    try:
+        return fn()
+    except Exception as e:
+        logger.error(f"Envios: {e}")
+        return defecto
+
+
+@app.route('/api/envios/estado')
+def api_envios_estado():
+    return jsonify(_protegido(estado_whatsapp, {"ok": False, "error": "No se pudo consultar a WhatsApp."}))
+
+
+@app.route('/api/plantillas')
+def api_plantillas():
+    return jsonify(_protegido(lista_plantillas, {"ok": False, "plantillas": [], "error": "No se pudieron traer."}))
+
+
+@app.route('/api/destinatarios')
+def api_destinatarios():
+    return jsonify(_protegido(destinatarios_por_barrio, {"barrios": [], "bajas": 0}))
+
+
+@app.route('/api/difusiones')
+def api_difusiones():
+    return jsonify(_protegido(envios.listar_difusiones, []))
+
+
+def _valores(datos: dict) -> list:
+    return [str(v).strip()[:300] for v in (datos.get("valores") or [])][:10]
+
+
+@app.route('/api/plantilla', methods=["POST"])
+def api_plantilla():
+    d = request.get_json(silent=True) or {}
+    try:
+        ok, msg = mandar_plantilla(str(d.get("numero", "")), str(d.get("nombre", "")),
+                                   str(d.get("idioma") or "es_AR"), _valores(d), str(d.get("texto", "")),
+                                   bool(d.get("pausar")), _quien())
+    except Exception as e:
+        logger.error(f"No se pudo mandar la plantilla: {e}")
+        ok, msg = False, "No se pudo enviar. Probá de nuevo en un rato."
+    return jsonify({"ok": ok, "mensaje": msg})
+
+
+@app.route('/api/difusion', methods=["POST"])
+def api_difusion():
+    """Dos pasos: primero 'probar' (cuenta destinatarios), despues se confirma
+    escribiendo esa cantidad. Asi nadie la manda por error."""
+    d = request.get_json(silent=True) or {}
+    barrios = [str(b) for b in d.get("barrios") or []]
+    nombre, idioma, valores = str(d.get("nombre", "")), str(d.get("idioma") or "es_AR"), _valores(d)
+    if not nombre:
+        return jsonify({"ok": False, "mensaje": "Elegí una plantilla."})
+    if any(not v for v in valores):
+        return jsonify({"ok": False, "mensaje": "Completá todos los datos de la plantilla."})
+    try:
+        lista, de_baja, invalidos = armar_destinatarios(barrios, str(d.get("numeros", "")))
+    except Exception as e:
+        logger.error(f"No se pudieron armar los destinatarios: {e}")
+        return jsonify({"ok": False, "mensaje": "No se pudo leer la lista de clientes. Probá de nuevo."})
+    if not lista:
+        return jsonify({"ok": False, "mensaje": "No hay a quién mandarle: elegí un barrio o pegá números.",
+                        "de_baja": de_baja, "invalidos": invalidos})
+    resumen = {"total": len(lista), "de_baja": de_baja, "invalidos": invalidos[:20],
+               "dias": -(-len(lista) // max(envios.MAX_DIA, 1))}
+    if d.get("probar"):
+        return jsonify({"ok": True, "probar": True, **resumen})
+    if str(d.get("confirmar", "")).strip() != str(len(lista)):
+        return jsonify({"ok": False, "mensaje": f"Para confirmar escribí {len(lista)} (la cantidad de destinatarios).",
+                        **resumen})
+    try:
+        res = envios.crear_difusion(nombre, idioma, valores, lista, barrios, _quien())
+    except Exception as e:
+        logger.error(f"No se pudo crear la difusion: {e}")
+        return jsonify({"ok": False, "mensaje": "No se pudo guardar la difusión. Probá de nuevo."})
+    if not res.get("ok"):
+        return jsonify(res)
+    _despertar_difusion()
+    logger.warning(f"Difusion {res['id']} creada por {_quien()}: {res['total']} destinatarios, plantilla {nombre}")
+    return jsonify({"ok": True, "mensaje": f"Listo: {res['total']} avisos en camino. El bot los manda de a uno.",
+                    **resumen})
+
+
+@app.route('/api/difusion/estado', methods=["POST"])
+def api_difusion_estado():
+    d = request.get_json(silent=True) or {}
+    did, accion = str(d.get("id", "")), str(d.get("accion", ""))
+    estado = {"pausar": "pausada", "reanudar": "en_curso", "cancelar": "cancelada"}.get(accion)
+    if not re.fullmatch(r"[0-9a-f]{14,24}", did) or not estado:
+        return jsonify({"ok": False, "mensaje": "Pedido inválido."})
+    motivo = f"La pausó {_quien()}." if accion == "pausar" else ""
+    if not _protegido(lambda: envios.cambiar_estado(did, estado, motivo), False):
+        return jsonify({"ok": False, "mensaje": "Esa difusión ya terminó o fue cancelada."})
+    if estado == "en_curso":
+        _redis("DEL", f"dif:{did}:error")
+        _despertar_difusion()
+    return jsonify({"ok": True})
 
 
 @app.route('/foto/<media_id>')
@@ -893,7 +1444,7 @@ def verificar_titular(token):
 def selftest():
     global UPSTASH_URL, UPSTASH_TOKEN, ADMIN_USER, ADMIN_PASSWORD, WHATSAPP_TOKEN, WHATSAPP_PHONE_ID, _redis
     import base64
-    base, enviados = {}, []
+    base, enviados, listas = {}, [], {}
     ahora = int(time.time())
 
     def falso_redis(*c):
@@ -909,14 +1460,21 @@ def selftest():
             base[c[1]] = c[2]
             return "OK"
         if op == "DEL":
-            return sum(int(base.pop(k, None) is not None) for k in c[1:])
+            return sum(int(base.pop(k, None) is not None or listas.pop(k, None) is not None) for k in c[1:])
         if op == "INCR":
             base[c[1]] = str(int(base.get(c[1], 0)) + 1)
             return int(base[c[1]])
         if op == "EXPIRE":
             return 1
+        if op == "RPUSH":
+            listas.setdefault(c[1], []).extend(c[2:])
+            return len(listas[c[1]])
+        if op == "LTRIM":
+            return "OK"
         if op == "LRANGE":
-            return []
+            return listas.get(c[1], [])[int(c[2]):] if c[1] in listas else []
+        if op == "LPOP":
+            return listas.get(c[1], []).pop(0) if listas.get(c[1]) else None
         raise AssertionError(c)
 
     class _Resp:
@@ -1029,6 +1587,101 @@ def selftest():
             assert mandar("11111111").status_code == 429                               # demasiados intentos
         finally:
             clientes._padron = orig_padron
+        # --- envios: plantillas y difusion (sin token aca: todo por el bot) ---
+        h = dict(auth, **{"X-Panel": "1"})
+        WHATSAPP_TOKEN = ""
+        respuestas = {"/panel/plantillas/": {"ok": True, "error": "", "plantillas": [
+                          {"nombre": "aviso_obra", "idioma": "es_AR", "categoria": "UTILITY",
+                           "texto": "Hola {{1}}, hay novedades de {{2}} en el panel.", "variables": 2}]},
+                      "/panel/estado/": {"ok": True, "calidad": "GREEN", "limite": "TIER_250", "envios_hoy": 3,
+                                         "tope_dia": 200, "numero": "+54 341", "nombre": "Grupo Roma"},
+                      "/panel/plantilla/": {"ok": True, "mensaje": ""}, "/panel/difusion/": {"ok": True}}
+        pedidos = []
+
+        class _R2:
+            def __init__(self, d):
+                self.d = d
+
+            def json(self):
+                return self.d
+
+        def al_bot(url, **kw):
+            ruta = url[len(BOT_URL):]
+            pedidos.append((ruta, json.loads(base.get("panel:" + ruta.rsplit("/", 1)[-1]) or "{}")))
+            return _R2(next(v for k, v in respuestas.items() if ruta.startswith(k)))
+        orig_get = requests.get
+        requests.post, requests.get = al_bot, al_bot
+        try:
+            assert c.get("/api/plantillas", headers=auth).get_json()["plantillas"][0]["variables"] == 2
+            est = c.get("/api/envios/estado", headers=auth).get_json()
+            assert est["calidad"] == "GREEN" and est["tope_dia"] == 200
+            # sin el encabezado del panel no se puede mandar nada
+            assert c.post("/api/plantilla", json={}, headers=auth).status_code == 403
+            assert c.post("/api/difusion", json={}, headers=auth).status_code == 403
+            # una plantilla a un cliente: numero de 10 cifras -> se le agrega 549
+            r = c.post("/api/plantilla", headers=h, json={
+                "numero": "341 222-2222", "nombre": "aviso_obra", "idioma": "es_AR", "valores": ["Juan", "CEPE"],
+                "texto": "Hola {{1}}, hay novedades de {{2}} en el panel.", "pausar": True}).get_json()
+            assert r["ok"], r
+            ruta, ped = pedidos[-1]
+            assert ruta.startswith("/panel/plantilla/") and ped["numero"] == "5493412222222"
+            assert ped["valores"] == ["Juan", "CEPE"] and "pausa:5493412222222" in base
+            eq = json.loads(base["equipo:5493412222222"])[-1]
+            assert eq["texto"] == "Hola Juan, hay novedades de CEPE en el panel." and "plantilla" in eq["quien"]
+            r = c.post("/api/plantilla", headers=h, json={"numero": "5493412222222", "nombre": "aviso_obra",
+                                                          "valores": ["", "x"]}).get_json()
+            assert not r["ok"] and "Completá" in r["mensaje"]                      # dato vacio
+            assert not c.post("/api/plantilla", headers=h, json={"numero": "12", "nombre": "x"}).get_json()["ok"]
+            base["optout:5493415555555"] = "1"
+            n_antes = len(pedidos)
+            r = c.post("/api/plantilla", headers=h, json={"numero": "5493415555555", "nombre": "aviso_obra"}).get_json()
+            assert not r["ok"] and "baja" in r["mensaje"] and len(pedidos) == n_antes   # pidio la baja
+            # difusion: clientes verificados agrupados por barrio, sin los de baja
+            cepe = {"Nombre": "Ana", "Proyecto": "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER"}
+            base["verificado:5493416666666"] = json.dumps({"cliente": cepe, "mis_lotes": [cepe]})
+            base["verificado:5493417777777"] = json.dumps({"cliente": {"Nombre": "Luis", "Proyecto": "ORIGENES - SOLDINI"},
+                                                           "mis_lotes": [{"Proyecto": "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER"}]})
+            base["verificado:5493415555555"] = json.dumps({"cliente": cepe})
+            base["verificado:roto"] = "x"
+            dest = c.get("/api/destinatarios", headers=auth).get_json()
+            assert dest["barrios"] == [{"barrio": "CEPE", "cantidad": 2}, {"barrio": "Orígenes", "cantidad": 1}], dest
+            assert dest["bajas"] == 1
+            dif = {"nombre": "aviso_obra", "idioma": "es_AR", "valores": ["{nombre}", "{barrio}"], "barrios": ["CEPE"],
+                   "numeros": "3413334444\n5493416666666\nabc"}
+            r = c.post("/api/difusion", headers=h, json=dict(dif, probar=True)).get_json()
+            assert r["ok"] and r["total"] == 3 and r["de_baja"] == 1 and r["invalidos"] == ["abc"], r
+            assert not listas.get("difusiones")                                     # probar no manda nada
+            r = c.post("/api/difusion", headers=h, json=dict(dif, confirmar="2")).get_json()
+            assert not r["ok"] and "escribí 3" in r["mensaje"] and not listas.get("difusiones")
+            r = c.post("/api/difusion", headers=h, json=dict(dif, confirmar="3")).get_json()
+            assert r["ok"], r
+            did = listas["difusiones"][-1]
+            cola = [json.loads(x) for x in listas[f"dif:{did}:cola"]]
+            assert {x["numero"] for x in cola} == {"5493416666666", "5493417777777", "5493413334444"}
+            assert next(x for x in cola if x["numero"] == "5493417777777")["barrio"] == "CEPE"
+            time.sleep(0.2)
+            assert any(r.startswith("/panel/difusion/") and p == {"accion": "difusion"} for r, p in pedidos)
+            lista_dif = c.get("/api/difusiones", headers=auth).get_json()
+            assert lista_dif[0]["id"] == did and lista_dif[0]["total"] == 3 and lista_dif[0]["estado"] == "en_curso"
+            # pausar, seguir y cancelar
+            assert c.post("/api/difusion/estado", headers=h, json={"id": did, "accion": "pausar"}).get_json()["ok"]
+            assert json.loads(base[f"dif:{did}"])["estado"] == "pausada"
+            assert c.post("/api/difusion/estado", headers=h, json={"id": did, "accion": "reanudar"}).get_json()["ok"]
+            assert c.post("/api/difusion/estado", headers=h, json={"id": did, "accion": "cancelar"}).get_json()["ok"]
+            assert f"dif:{did}:cola" not in listas or not listas[f"dif:{did}:cola"]
+            assert not c.post("/api/difusion/estado", headers=h, json={"id": did, "accion": "reanudar"}).get_json()["ok"]
+            assert not c.post("/api/difusion/estado", headers=h, json={"id": "../x", "accion": "pausar"}).get_json()["ok"]
+            r = c.post("/api/difusion", headers=h, json=dict(dif, barrios=[], numeros="")).get_json()
+            assert not r["ok"]                                                       # nadie elegido
+            # el bot no responde: el panel avisa sin romperse
+            requests.post = requests.get = lambda url, **kw: (_ for _ in ()).throw(TimeoutError("dormido"))
+            assert not c.get("/api/plantillas", headers=auth).get_json()["ok"]
+            r = c.post("/api/plantilla", headers=h, json={"numero": "5493416666666", "nombre": "aviso_obra",
+                                                          "valores": ["a", "b"]}).get_json()
+            assert not r["ok"] and "bot no respondió" in r["mensaje"]
+            assert "Envíos" in c.get("/", headers=auth).get_data(as_text=True)
+        finally:
+            requests.get = orig_get
         # --- borrar la memoria del bot ---
         h = dict(auth, **{"X-Panel": "1"})
         base.update({"mem:5493411111111": "{}", "verificado:5493411111111": "{}", "verificaciones": "[]",

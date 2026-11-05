@@ -50,6 +50,7 @@ import requests
 
 import clientes
 import demora
+import envios
 import panel_sync
 import portales
 
@@ -124,6 +125,10 @@ def _estado_nuevo() -> dict:
         "ofreci_detalle": False,  # ya le ofrecimos "te paso el detalle completo?"
         "baja": False,         # pidio no ser contactado
     }
+
+
+def _redis_envios(*cmd):
+    return _redis(*cmd)
 
 
 def _redis(*cmd) -> object:
@@ -2235,11 +2240,13 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
         return _RESPUESTA_SI_ES_BOT
     if _BAJA.search(_n(text_in)):
         estado["baja"] = True
+        envios.baja(numero)          # tampoco le llegan avisos de difusion
         return "Listo, no te escribo más. Si más adelante necesitás algo, escribime y seguimos."
     if estado.get("baja"):
         if not _VUELVE.search(_n(text_in)):
             return None  # pidio no ser contactado: silencio total
         estado["baja"] = False
+        envios.alta(numero)
         reengancha = bool(estado.get("cliente"))  # lo tratamos como que vuelve
 
     if estado["cliente"] is None:   # nombre, DNI, foto del boleto y selfie
@@ -2621,17 +2628,35 @@ def send_whatsapp_image(to: str, barrio: str, fid: str):
         logger.error(f"No se pudo mandar la foto {fid}: {e}")
 
 
-def send_whatsapp_message(to: str, text: str):
-    resp = requests.post(
-        GRAPH_URL,
-        headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
-        json={"messaging_product": "whatsapp", "to": to, "text": {"body": text}},
-        timeout=15,
-    )
-    if resp.status_code >= 400:
-        logger.error(f"ERROR al enviar a WhatsApp ({resp.status_code}): {resp.text}")
-    else:
+REINTENTOS_ENVIO = (2, 6, 15)   # segundos entre intentos ante un corte o un error de Meta
+
+
+def send_whatsapp_message(to: str, text: str) -> bool:
+    """Manda un texto. Si WhatsApp no responde o devuelve un error pasajero (429,
+    5xx), reintenta; nunca tira una excepcion que corte el resto de la respuesta."""
+    for i, espera in enumerate((0,) + REINTENTOS_ENVIO):
+        if espera:
+            time.sleep(espera)
+        try:
+            resp = requests.post(
+                GRAPH_URL,
+                headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
+                json={"messaging_product": "whatsapp", "to": to, "text": {"body": text}},
+                timeout=15,
+            )
+        except requests.RequestException as e:
+            logger.warning(f"WhatsApp no respondio al enviar a {to} ({e}); intento {i + 1}")
+            continue
+        if resp.status_code == 429 or resp.status_code >= 500:
+            logger.warning(f"WhatsApp respondio {resp.status_code} al enviar a {to}; intento {i + 1}")
+            continue
+        if resp.status_code >= 400:
+            logger.error(f"ERROR al enviar a WhatsApp ({resp.status_code}): {resp.text}")
+            return False
         logger.info(f"Mensaje enviado a {to}")
+        return True
+    logger.error(f"No se pudo enviar a {to} despues de {len(REINTENTOS_ENVIO) + 1} intentos")
+    return False
 
 
 def marcar_leido(msg_id: str, escribiendo: bool = True):
@@ -2843,6 +2868,46 @@ def panel_verificado(ticket: str) -> tuple:
     return 200, {"ok": bool(respuesta)}
 
 
+def panel_plantillas(ticket: str) -> tuple:
+    if not _pedido_panel(ticket, "plantillas"):
+        return 404, {"ok": False, "error": "Pedido inválido o vencido."}
+    return 200, envios.plantillas()
+
+
+def panel_estado(ticket: str) -> tuple:
+    if not _pedido_panel(ticket, "estado"):
+        return 404, {"ok": False, "error": "Pedido inválido o vencido."}
+    est = envios.estado_numero(forzar=True)
+    try:
+        hoy = int(_redis("GET", f"envios_dia:{envios._hoy()}") or 0)
+    except Exception:
+        hoy = 0
+    est.update(envios_hoy=hoy, tope_dia=envios.MAX_DIA, difusion_activa=_difusion["activo"])
+    return 200, est
+
+
+def panel_plantilla(ticket: str) -> tuple:
+    """Manda una plantilla aprobada a un cliente (para escribirle despues de 24 h)."""
+    p = _pedido_panel(ticket, "plantilla")
+    if not p:
+        return 404, {"ok": False, "mensaje": "Pedido inválido o vencido."}
+    numero = str(p.get("numero", ""))
+    if not re.fullmatch(r"\d{10,15}", numero) or not p.get("nombre"):
+        return 400, {"ok": False, "mensaje": "Faltan datos."}
+    if numero in envios.bajas():
+        return 200, {"ok": False, "mensaje": "Ese cliente pidió no recibir mensajes."}
+    ok, res = envios.plantilla(numero, str(p["nombre"]), str(p.get("idioma") or "es_AR"),
+                               [str(v) for v in p.get("valores") or []])
+    return 200, {"ok": ok, "mensaje": "" if ok else res}
+
+
+def panel_difusion(ticket: str) -> tuple:
+    if not _pedido_panel(ticket, "difusion"):
+        return 404, {"ok": False}
+    _arrancar_difusion()
+    return 200, {"ok": True}
+
+
 def panel_reiniciar(ticket: str) -> tuple:
     """El panel borro la memoria en Redis: aca se vacia la copia en RAM."""
     if not _pedido_panel(ticket, "reiniciar"):
@@ -2882,6 +2947,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         ruta = urlparse(self.path).path
+        for prefijo, fn in (("/panel/plantillas/", panel_plantillas), ("/panel/estado/", panel_estado)):
+            if ruta.startswith(prefijo):
+                status, datos = fn(ruta.rsplit("/", 1)[-1])
+                self._responder_panel(status, "application/json", json.dumps(datos, ensure_ascii=False).encode())
+                return
         if ruta.startswith("/panel/foto/"):
             self._responder_panel(*panel_foto(ruta.rsplit("/", 1)[-1]))
             return
@@ -2908,6 +2978,11 @@ class Handler(BaseHTTPRequestHandler):
             status, datos = panel_verificado(ruta.rsplit("/", 1)[-1])
             self._responder_panel(status, "application/json", json.dumps(datos).encode())
             return
+        for prefijo, fn in (("/panel/plantilla/", panel_plantilla), ("/panel/difusion/", panel_difusion)):
+            if ruta.startswith(prefijo):
+                status, datos = fn(ruta.rsplit("/", 1)[-1])
+                self._responder_panel(status, "application/json", json.dumps(datos, ensure_ascii=False).encode())
+                return
         if ruta.startswith("/panel/reiniciar/"):
             status, datos = panel_reiniciar(ruta.rsplit("/", 1)[-1])
             self._responder_panel(status, "application/json", json.dumps(datos).encode())
@@ -2923,6 +2998,7 @@ class Handler(BaseHTTPRequestHandler):
         # hace falta autenticarlo: solo manda lo que ya estaba programado y vencido.
         if urlparse(self.path).path.rstrip("/") == "/despertar":
             threading.Thread(target=procesar_vencidos, daemon=True).start()
+            _arrancar_difusion()    # una difusion que llego al tope ayer sigue hoy
             return
 
         if not firma_valida(crudo, self.headers.get("X-Hub-Signature-256", "")):
@@ -2936,7 +3012,9 @@ class Handler(BaseHTTPRequestHandler):
 
         parsed = parse_incoming(body)
         if parsed is None:
-            return  # eventos que no son mensajes de texto (status, entregado, etc.)
+            # estados de entrega (entregado, leido): cuentan para las difusiones
+            threading.Thread(target=envios.registrar_estados, args=(body,), daemon=True).start()
+            return
         from_number, text_in, msg_id = parsed
 
         if _ya_procesado(msg_id):
@@ -2960,6 +3038,33 @@ class Handler(BaseHTTPRequestHandler):
         pass  # silencia el log de acceso por request
 
 
+envios.configurar(redis=_redis_envios if (UPSTASH_URL and UPSTASH_TOKEN) else None,
+                  token=WHATSAPP_TOKEN, phone_id=WHATSAPP_PHONE_ID,
+                  waba_id=os.environ.get("WHATSAPP_WABA_ID", ""))
+_difusion = {"lock": threading.Lock(), "activo": False}
+
+
+def _trabajador_difusion():
+    """Manda las difusiones en curso, de a tandas, hasta que no quede ninguna."""
+    if not _difusion["lock"].acquire(blocking=False):
+        return                      # ya hay uno trabajando
+    try:
+        _difusion["activo"] = True
+        while envios.hay_activas():
+            if envios.trabajar() == 0:
+                break               # tope del dia, pausa por calidad o nada para mandar
+    except Exception as e:
+        logger.error(f"Difusion: {e}")
+    finally:
+        _difusion["activo"] = False
+        _difusion["lock"].release()
+
+
+def _arrancar_difusion():
+    if UPSTASH_URL and UPSTASH_TOKEN and WHATSAPP_TOKEN:
+        threading.Thread(target=_trabajador_difusion, daemon=True, name="difusion").start()
+
+
 def run(port: int | None = None):
     port = port or int(os.environ.get("PORT", 8000))  # Render/Railway asignan el puerto via $PORT
     logger.info(f"Escuchando en el puerto {port}... (Ctrl+C para cortar)")
@@ -2972,7 +3077,15 @@ def run(port: int | None = None):
         logger.warning("Sin QSTASH_TOKEN: el bot se mantiene despierto mientras tenga respuestas "
                        "cerca y el despertador de GitHub cubre las esperas largas")
     threading.Thread(target=_vigilar_cola, daemon=True).start()
-    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+    _arrancar_difusion()            # si quedo una difusion a medias, sigue
+    _Servidor(("0.0.0.0", port), Handler).serve_forever()
+
+
+class _Servidor(ThreadingHTTPServer):
+    # Fila de espera de conexiones: con la de fabrica (5) una rafaga de mensajes
+    # (por ejemplo, muchos clientes contestando una difusion) cortaba conexiones.
+    request_queue_size = 128
+    daemon_threads = True
 
 
 def _ya_conte(r: str) -> bool:
@@ -3554,6 +3667,29 @@ def selftest():
         assert _ya_conte(build_reply("y la red electrica como viene?", nf))
         partes = respuestas_del_lote(nf, [{"texto": "tenes fotos?", "ts": time.time()}])
         assert "todas las fotos recientes" in partes[0], partes
+        # --- un corte de WhatsApp no pierde el mensaje: reintenta ---
+        orig_post, orig_sleep, orig_rein = requests.post, time.sleep, globals()["REINTENTOS_ENVIO"]
+        intentos = []
+
+        class _R:
+            def __init__(self, c):
+                self.status_code, self.text = c, ""
+
+        def _post(*a, **k):
+            intentos.append(1)
+            if len(intentos) == 1:
+                raise requests.ConnectionError("corte")
+            return _R(503 if len(intentos) == 2 else 200)
+        try:
+            requests.post, time.sleep = _post, (lambda s: None)
+            assert send_whatsapp_message("549341", "hola") is True and len(intentos) == 3
+            intentos.clear()
+            requests.post = lambda *a, **k: (_ for _ in ()).throw(requests.ConnectionError("x"))
+            assert send_whatsapp_message("549341", "hola") is False             # no tira excepcion
+        finally:
+            requests.post, time.sleep = orig_post, orig_sleep
+            globals()["REINTENTOS_ENVIO"] = orig_rein
+
         # --- que se comunica y que no (revision contra los paneles de propietarios) ---
         assert _sin_duraciones("Hubo tres causas principales. Llevó 64 meses. Hoy está todo aprobado.") == \
             "Hubo varias causas. Hoy está todo aprobado."
@@ -3685,6 +3821,29 @@ def selftest():
             assert panel_reiniciar(tk)[0] == 404 and historial            # sin ticket no borra nada
             base2["panel:" + tk] = json.dumps({"accion": "reiniciar"})
             assert panel_reiniciar(tk) == (200, {"ok": True}) and not historial and not _media_cache
+            # plantillas y difusion desde el panel (con ticket de un uso)
+            _env = sys.modules["envios"]   # (en esta funcion "envios" es otra variable)
+            orig_pl, orig_bajas, orig_arr = _env.plantilla, _env.bajas, _arrancar_difusion
+            mandadas = []
+            _env.plantilla = lambda n, nom, idi, val: (mandadas.append((n, nom, idi, val)), (True, "wamid.1"))[1]
+            _env.bajas = lambda: {"5493410000099"}
+            arrancadas = []
+            globals()["_arrancar_difusion"] = lambda: arrancadas.append(1)
+            try:
+                base2["panel:" + tk] = json.dumps({"accion": "plantilla", "numero": "5493410000001",
+                                                   "nombre": "novedad_barrio", "idioma": "es_AR", "valores": ["Ana"]})
+                assert panel_plantilla(tk) == (200, {"ok": True, "mensaje": ""})
+                assert mandadas == [("5493410000001", "novedad_barrio", "es_AR", ["Ana"])]
+                assert panel_plantilla(tk)[0] == 404                                   # un solo uso
+                base2["panel:" + tk] = json.dumps({"accion": "plantilla", "numero": "5493410000099", "nombre": "x"})
+                assert "no recibir" in panel_plantilla(tk)[1]["mensaje"] and len(mandadas) == 1  # pidio la baja
+                base2["panel:" + tk] = json.dumps({"accion": "enviar", "numero": "5493410000001", "nombre": "x"})
+                assert panel_plantilla(tk)[0] == 404                                   # otra accion
+                base2["panel:" + tk] = json.dumps({"accion": "difusion"})
+                assert panel_difusion(tk) == (200, {"ok": True}) and arrancadas == [1]
+            finally:
+                _env.plantilla, _env.bajas = orig_pl, orig_bajas
+                globals()["_arrancar_difusion"] = orig_arr
         finally:
             globals().update(UPSTASH_URL=orig_url, UPSTASH_TOKEN=orig_tok, _redis=orig_redis)
             requests.post, requests.get = orig_post, orig_get

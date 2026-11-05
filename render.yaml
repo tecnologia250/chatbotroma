@@ -22,6 +22,12 @@ services:
       # Apps Script de cada panel). Con esto el bot se actualiza solo cada 15 min.
       - key: PANEL_CLAVE_BOT
         sync: false
+      # ID de la cuenta de WhatsApp Business (WhatsApp Manager > Configuracion de la cuenta).
+      # Hace falta para listar las plantillas aprobadas en el panel (Envios).
+      - key: WHATSAPP_WABA_ID
+        sync: false
+      - key: DIFUSION_MAX_DIA  # tope de avisos de difusion por dia (cuida la calidad del numero)
+        value: 200
       - key: UPSTASH_REDIS_REST_URL
         sync: false
       - key: UPSTASH_REDIS_REST_TOKEN
@@ -57,3 +63,5 @@ services:
         value: https://chatbotroma.onrender.com
       - key: PAUSA_HORAS       # horas que el bot queda en silencio cuando contesta una persona
         value: 12
+      - key: DIFUSION_MAX_DIA  # mismo tope que el bot (solo para calcular en cuantos dias sale)
+        value: 200
