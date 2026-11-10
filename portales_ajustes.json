@@ -2,7 +2,7 @@
   "Orígenes": [
     {
       "motivo": "Convenio con la Cooperativa eléctrica de Soldini firmado (comunicado de Pablo, 03/11/2026). El panel todavía dice 'en escribanía'.",
-      "vence_si": "bitacora: firm\\w* (el )?convenio|tramite: convenio electrico[^\\n]* = aprobado",
+      "vence_si": "bitacora: firm\\w* (el )?convenio|bitacora: convenio electrico firmad|tramite: convenio electrico[^\\n]* = aprobado",
       "avance": {
         "gestion_texto": "Todas las aprobaciones de la Comuna y de la Provincia están obtenidas: uso conforme, convenio urbanístico, factibilidades, Certificados Hídricos 1 y 2 y categorización ambiental. El convenio con la Cooperativa eléctrica de Soldini ya está firmado, y el proyecto eléctrico tiene sus firmas y sellados ante el Colegio de Ingenieros.",
         "obra_texto": "Red de agua, red cloacal, impulsión cloacal, calzadas internas y alumbrado terminados. El proveedor de la obra eléctrica está contratado y los materiales están acopiados. Con el convenio firmado, se coordinan con la Cooperativa las definiciones para organizar el comienzo de la obra eléctrica."
@@ -77,7 +77,7 @@
   "El Naranjo 2": [
     {
       "motivo": "Convenio con la Cooperativa firmado (comunicado de Pablo, 03/11/2026; se aplicó a los dos El Naranjo). El panel todavía no lo muestra.",
-      "vence_si": "bitacora: firm\\w* (el )?convenio|tramite: convenio electrico[^\\n]* = aprobado",
+      "vence_si": "bitacora: firm\\w* (el )?convenio|bitacora: convenio electrico firmad|tramite: convenio electrico[^\\n]* = aprobado",
       "bitacora_nueva": [
         {
           "fecha": "03/11/2026",

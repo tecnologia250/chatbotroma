@@ -92,6 +92,8 @@ def refrescar(ahora: float | None = None) -> dict:
             resultado[barrio] = f"error: {e}"
             logger.warning(f"Panel de {barrio} sin respuesta ({e}): sigo con la ultima copia")
     _vivo["t"] = ahora or time.time()
+    if any(v == "ok" for v in resultado.values()):
+        _avisar()
     return resultado
 
 
@@ -229,6 +231,76 @@ def etapa_actual(portal: dict):
     return None
 
 
+# ------------------- resumen para el panel del equipo -------------------
+# El panel (otro servicio) no tiene los paneles de propietarios en vivo: el bot le
+# deja este resumen en Redis ("barrios:resumen") cada vez que refresca.
+DIAS_SIN_NOVEDAD = 30
+al_actualizar = []   # funciones que reciben el resumen cuando cambian los datos
+
+
+def _dias(fecha: str, hoy: datetime.date) -> int | None:
+    a, m, d = _fecha({"fecha": fecha or ""})
+    try:
+        return (hoy - datetime.date(a, m, d)).days
+    except ValueError:
+        return None
+
+
+def resumen(portal: dict, hoy: datetime.date | None = None) -> dict:
+    """Lo ultimo que se sabe de un barrio (con fechas: es para el equipo, no para el cliente)."""
+    hoy = hoy or datetime.date.today()
+    bit = sorted(portal.get("bitacora") or [], key=_fecha, reverse=True)
+    nv = bit[0] if bit else {}
+    et = etapa_actual(portal) or {}
+    fs = sorted([f for f in portal.get("fotos") or [] if f.get("archivo") or f.get("drive_id")], key=_fecha,
+                reverse=True)
+    barrio = portal.get("barrio", "")
+    var, url = PANELES.get(barrio, ("", ""))
+    dias_nv = _dias(nv.get("fecha", ""), hoy) if nv else None
+    alertas = []
+    if dias_nv is None:
+        alertas.append("No tiene ninguna novedad cargada")
+    elif dias_nv > DIAS_SIN_NOVEDAD:
+        alertas.append(f"Sin novedades hace {dias_nv} días")
+    dias_datos = _dias(portal.get("datos_al", ""), hoy)
+    if dias_datos is not None and dias_datos > DIAS_SIN_NOVEDAD:
+        alertas.append(f"Los datos del panel son de hace {dias_datos} días")
+    if not fs:
+        alertas.append("Sin fotos de obra")
+    elif (_dias(fs[0].get("fecha", ""), hoy) or 0) > DIAS_RECIENTES:
+        alertas.append(f"La última foto es de hace {_dias(fs[0].get('fecha', ''), hoy)} días")
+    if not (url or os.environ.get(var or "-")):
+        alertas.append("No tiene panel de propietarios conectado")
+    av = portal.get("avance") or {}
+    return {
+        "barrio": barrio, "nombre": portal.get("nombre_portal") or barrio, "localidad": portal.get("localidad", ""),
+        "datos_al": portal.get("datos_al", ""), "gestion": av.get("gestion"), "obra": av.get("obra"),
+        "gestion_texto": av.get("gestion_texto", ""), "obra_texto": av.get("obra_texto", ""),
+        "etapa": et.get("nombre", ""), "etapa_detalle": et.get("detalle", ""),
+        "novedad": {k: nv.get(k, "") for k in ("fecha", "titulo", "texto")} if nv else None,
+        "dias_novedad": dias_nv, "novedades": [{"fecha": b.get("fecha", ""), "titulo": b.get("titulo", "")}
+                                               for b in bit[:5]],
+        "temas": [{"titulo": t.get("titulo", ""), "estado": t.get("estado", "")} for t in portal.get("temas") or []],
+        "fotos": len(fs), "ultima_foto": fs[0].get("fecha", "") if fs else "",
+        "en_vivo": _vivo["ultimo_ok"].get(barrio), "alertas": alertas,
+    }
+
+
+def resumenes(hoy: datetime.date | None = None) -> list:
+    return [resumen(p, hoy) for _, p in sorted(cargar().items())]
+
+
+def _avisar():
+    if not al_actualizar:
+        return
+    datos = resumenes()
+    for fn in al_actualizar:
+        try:
+            fn(datos)
+        except Exception as e:
+            logger.error(f"No se pudo publicar el resumen de barrios: {e}")
+
+
 def _selftest_refresco():
     import portales_sync
     crudo = {"barrio": {"nombre": "Orígenes", "localidad": "Soldini, Santa Fe", "fecha_datos": "20/11/2026",
@@ -283,6 +355,20 @@ def _selftest_refresco():
 
 def selftest():
     _selftest_refresco()
+    r = {x["barrio"]: x for x in resumenes(datetime.date(2026, 11, 10))}
+    assert r["CEPE"]["fotos"] and r["CEPE"]["novedad"]["titulo"] and r["CEPE"]["etapa"]
+    assert any(a.startswith("Sin novedades hace") for a in r["Campo Madero"]["alertas"]), r["Campo Madero"]
+    assert "Sin fotos de obra" in r["Campo Madero"]["alertas"]
+    assert "No tiene panel de propietarios conectado" in r["El Naranjo 1"]["alertas"]
+    assert resumen({"barrio": "X", "bitacora": []}, datetime.date(2026, 11, 10))["alertas"][0] == \
+        "No tiene ninguna novedad cargada"
+    publicados = []
+    al_actualizar.append(publicados.append)
+    try:
+        _avisar()
+    finally:
+        al_actualizar.remove(publicados.append)
+    assert publicados and len(publicados[0]) == len(cargar())
     p = cargar()
     assert set(p) >= {"Campo Madero", "CEPE", "El Naranjo 1", "El Naranjo 2", "Orígenes"}, set(p)
     for nombre, d in p.items():
@@ -300,9 +386,9 @@ def selftest():
     assert buscar_faq(cepe, "que pasa con la tgi")["pregunta"] == "¿Qué está frenando hoy el avance?"
     assert etapa_actual(cepe)["nombre"] == "Posesión para construir"
     assert "Escritura" not in pendientes_escritura(cepe)
-    assert ultima_novedad(p["Orígenes"])["titulo"] == "Firmamos el convenio con la Cooperativa"
-    for b in ("Orígenes", "El Naranjo 1", "El Naranjo 2"):
-        assert ultima_novedad(p[b])["fecha"] == "03/11/2026", b
+    assert "convenio" in _norm(" ".join(x["titulo"] for x in p["Orígenes"]["bitacora"][:2]))
+    for b in ("Orígenes", "El Naranjo 1", "El Naranjo 2"):   # convenio firmado (o algo posterior)
+        assert _fecha(ultima_novedad(p[b])) >= (2026, 11, 3), b
     for nombre, d in p.items():   # toda foto declarada existe y tiene fecha
         for f in d.get("fotos", []):
             assert _fecha(f) != (0, 0, 0) and f.get("texto"), (nombre, f)

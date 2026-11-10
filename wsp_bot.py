@@ -51,6 +51,7 @@ import requests
 import clientes
 import demora
 import envios
+import registro
 import panel_sync
 import portales
 
@@ -1775,6 +1776,9 @@ def verificacion_web_lista(numero: str):
         estado.setdefault("_chat_log", []).append(
             {"tipo": "bot", "texto": _para_log(respuesta)[:CHAT_LOG_LARGO], "ts": int(estado["respondido"])})
         del estado["_chat_log"][:-CHAT_LOG_MAX]
+        if UPSTASH_URL and UPSTASH_TOKEN:
+            registro.anotar(numero, None, _para_log(respuesta), cliente=estado.get("cliente") or {},
+                            extra={"barrio": clientes.panel_nombre((estado.get("cliente") or {}).get("Proyecto"))})
     guardar_memoria(numero, estado)
     guardar_estado(numero, estado)
     return respuesta
@@ -2508,6 +2512,7 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
 
     no_texto = _NO_TEXTO_RX.match(text_in.strip())
     etiqueta = None
+    baja_antes = bool(estado.get("baja"))
     pausa = pausado(from_number)
     if pausa:
         # Una persona del equipo tomo la charla desde el panel: el bot no contesta
@@ -2549,12 +2554,37 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
         if obra:
             salida["obra"] = obra   # fotos de obra enviadas (el panel las muestra)
         estado["_chat_log"].append(salida)
+    previo = estado["_chat_log"][:-2 if respuesta else -1]
     del estado["_chat_log"][:-CHAT_LOG_MAX]
+    _al_registro(from_number, estado, texto_log, respuesta, no_texto, baja_antes, previo, ahora)
 
     guardar_memoria(from_number, estado)   # antes, asi la firma queda en la charla
     guardar_estado(from_number, estado)
     _limpiar_ram(ahora)
     return respuesta
+
+
+def _al_registro(numero, estado, texto_log, respuesta, no_texto, baja_antes, previo, ahora):
+    """Guarda el intercambio para siempre (registro.py) con lo que el semaforo
+    del panel necesita: tema, si pidio una persona, si insiste, si no se entendio."""
+    if not (UPSTASH_URL and UPSTASH_TOKEN):
+        return
+    try:
+        cliente = estado.get("cliente") or {}
+        tema = None if no_texto else (_clasificar(texto_log) or ("avance" if _PIDE_AVANCE.search(_n(texto_log))
+                                                                 else None))
+        primera = (respuesta or "").split(MSG_SEP)[0]
+        extra = {
+            "barrio": clientes.panel_nombre(cliente.get("Proyecto")) or "",
+            "agenda": bool(respuesta and CALENDLY_URL in respuesta),
+            "sin_novedad": estado.get("sin_novedad", 0) if _es_sin_novedad(primera.split("\n\n")[-1]) else 0,
+            "no_entendido": bool(respuesta) and primera in _NO_ENTENDI,
+            "baja": bool(estado.get("baja")) and not baja_antes,
+        }
+        registro.anotar(numero, texto_log, _para_log(respuesta) if respuesta else None, cliente=cliente,
+                        tema=tema, extra=extra, ts=ahora, previo=previo)
+    except Exception as e:
+        logger.error(f"Registro de la charla fallo: {e}")
 
 
 # ------------------- charla tomada por una persona -------------------
@@ -3098,6 +3128,7 @@ class Handler(BaseHTTPRequestHandler):
         pass  # silencia el log de acceso por request
 
 
+registro.configurar(redis=_redis_envios if (UPSTASH_URL and UPSTASH_TOKEN) else None)
 envios.configurar(redis=_redis_envios if (UPSTASH_URL and UPSTASH_TOKEN) else None,
                   token=WHATSAPP_TOKEN, phone_id=WHATSAPP_PHONE_ID,
                   waba_id=os.environ.get("WHATSAPP_WABA_ID", ""))
@@ -3138,7 +3169,14 @@ def run(port: int | None = None):
                        "cerca y el despertador de GitHub cubre las esperas largas")
     threading.Thread(target=_vigilar_cola, daemon=True).start()
     _arrancar_difusion()            # si quedo una difusion a medias, sigue
+    if UPSTASH_URL and UPSTASH_TOKEN:   # el panel del equipo muestra lo ultimo de cada barrio
+        portales.al_actualizar.append(_publicar_barrios)
+        threading.Thread(target=portales._avisar, daemon=True).start()
     _Servidor(("0.0.0.0", port), Handler).serve_forever()
+
+
+def _publicar_barrios(datos: list):
+    _redis("SET", "barrios:resumen", json.dumps({"t": int(time.time()), "barrios": datos}, ensure_ascii=False))
 
 
 class _Servidor(ThreadingHTTPServer):
@@ -3662,7 +3700,7 @@ def selftest():
         r = build_reply("cuando tengo la escritura?", no)
         assert "convenio eléctrico" in r and "meses" not in r and "10 días" not in r, r
         r = build_reply("como viene?", no)
-        assert "10 días" not in r and "Firmamos el convenio con la Cooperativa" in r, r   # lo ultimo del portal
+        assert "10 días" not in r and portales.ultima_novedad(portales.portal_de("Orígenes"))["titulo"] in r, r   # lo ultimo del portal
         assert "no tengo fotos de obra" in build_reply("tenes fotos?", no)   # Origenes no tiene fotos
 
         # Nombro un barrio antes de verificarse, pero el DNI es de otro barrio:
@@ -3844,6 +3882,49 @@ def selftest():
         for _ in range(CHAT_LOG_MAX):
             build_reply("gracias!", nm)
         assert len(historial[nm]["_chat_log"]) == CHAT_LOG_MAX
+
+        # --- registro permanente: toda la charla queda guardada, con señales para el semaforo ---
+        base_r, listas_r = {}, {}
+
+        def falso_redis_r(*c):
+            op, a = c[0], c[1:]
+            if op == "GET":
+                return base_r.get(a[0])
+            if op == "SET":
+                base_r[a[0]] = a[1]
+                return "OK"
+            if op == "RPUSH":
+                listas_r.setdefault(a[0], []).extend(a[1:])
+                return len(listas_r[a[0]])
+            if op == "LTRIM":
+                listas_r[a[0]] = listas_r.get(a[0], [])[int(a[1]):]
+                return "OK"
+            if op == "LRANGE":
+                return listas_r.get(a[0], [])[int(a[1]):]
+            return 0
+        nr = "5493410000077"
+        historial.pop(nr, None)
+        verificar(nr, "22222222")                         # sin Redis: charla de antes del registro
+        orig_url, orig_tok, orig_redis = UPSTASH_URL, UPSTASH_TOKEN, _redis
+        globals().update(UPSTASH_URL="http://x", UPSTASH_TOKEN="x", _redis=falso_redis_r)
+        registro.configurar(falso_redis_r)
+        try:
+            build_reply("como viene la obra?", nr)
+            build_reply("hay novedades?", nr)
+            build_reply("y? nada todavia?", nr)
+            build_reply("es la primera vez que hablo", nr)
+            build_reply("esto es una verguenza", nr)
+            f = json.loads(base_r["ficha:" + nr])
+            assert f["n"] == 5 and f["barrio"] == "Campo Madero" and f["lote"], f
+            assert {"enojo", "insiste", "no_entendido"} <= set(f["senales"]), f["senales"]
+            assert registro.semaforo(f)["color"] == "rojo"
+            log = registro.historial(nr)
+            assert log[0]["tipo"] == "cliente" and len(log) > 10              # se sumo la charla de antes
+            assert "22222222" not in json.dumps(listas_r) + json.dumps(base_r)  # el DNI nunca se guarda
+            assert any("primera vez" in x for x in listas_r["no_entendidas"])
+        finally:
+            globals().update(UPSTASH_URL=orig_url, UPSTASH_TOKEN=orig_tok, _redis=orig_redis)
+            registro.configurar(None)
 
         # --- charla tomada desde el panel: el bot no contesta, pero registra ---
         orig_pausado = pausado

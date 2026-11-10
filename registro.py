@@ -1,0 +1,332 @@
+"""Registro permanente de las charlas y semaforo de clientes.
+
+La charla del bot (hist:<num>) vence a los 3 dias. Aca queda todo lo que se
+hablo, para siempre (se renueva con cada mensaje, vence a los 2 años sin
+actividad), y una ficha por cliente con lo que el panel necesita para el
+semaforo sin leer cada charla entera:
+
+  log:<num>    lista JSON de mensajes {t, q: c|b|e, x, tm}  (cliente, bot, equipo)
+  ficha:<num>  JSON {nombre, barrio, lote, mz, primera, ultima, n, temas, senales}
+  deleg:<num>  JSON {a, nota, estado, por, ts}            (lo escribe el panel)
+  no_entendidas  lista de lo que el bot no supo contestar (ultimas 200)
+
+El DNI nunca se guarda (se enmascara antes de llegar aca).
+"""
+import json
+import logging
+import re
+import time
+
+logger = logging.getLogger("registro")
+
+LOG_MAX = 2000                  # mensajes por cliente
+TTL = 2 * 365 * 24 * 3600       # se renueva con cada mensaje
+LARGO = 1500
+NO_ENTENDIDAS_MAX = 200
+VENTANA = 14 * 24 * 3600        # el semaforo mira las ultimas 2 semanas
+SENALES_MAX = 20                # marcas por tipo de señal
+
+_cfg = {"redis": None}
+
+
+def configurar(redis=None):
+    _cfg["redis"] = redis
+
+
+def _r(*cmd):
+    if not _cfg["redis"]:
+        raise RuntimeError("sin Redis")
+    return _cfg["redis"](*cmd)
+
+
+def _json(raw, defecto):
+    try:
+        v = json.loads(raw) if raw else defecto
+        return v if isinstance(v, type(defecto)) else defecto
+    except (TypeError, ValueError):
+        return defecto
+
+
+# ------------------------------------------------------------------ señales
+# Lo que dice el cliente y como le fue con el bot. Las etiquetas salen de lo que
+# el bot ya entiende (temas) y de como contesto.
+_ENOJO = re.compile(r"verguenza|estafa|ladron|chant|mentir|mienten|abogad|denunci|defensa del consumidor|"
+                    r"hart[oa]|cansad[oa]|podrid[oa]|indignad|inaceptable|basta\b|una burla|nadie (me )?"
+                    r"(contesta|responde|hace nada)|devuelv|devoluci|rescind|rescision|carta documento|"
+                    r"no puede ser|increible|un desastre|\bhdp\b|la puta|mierda|carajo", re.I)
+_CONFORME = re.compile(r"\b(gracias|genial|excelente|buenisimo|perfecto|joya|barbaro|de diez|"
+                       r"muy amable|re bien|que bueno|me encanto)\b", re.I)
+_REUNION = re.compile(r"reunion|reunirme|llamad[oa]|llamame|llamen|hablar con (alguien|una persona|un humano|"
+                      r"alguno|el due|pablo|el ceo|gerente|encargad)|atencion personal|persona real|humano|"
+                      r"turno|cita\b|visitar(los|las)? (la )?oficina|ir a la oficina|que me (llamen|contacten)", re.I)
+
+NOMBRES = {
+    "enojo": "Molesto o con una queja",
+    "reunion": "Quiere hablar con una persona",
+    "agenda": "Se le pasó la agenda para una reunión",
+    "insiste": "Insiste con los avances",
+    "no_entendido": "El bot no le supo contestar",
+    "pagos": "Consulta de pagos o cuotas",
+    "escritura": "Consulta por la escritura",
+    "baja": "Pidió no recibir más mensajes",
+    "conforme": "Conforme con la respuesta",
+}
+ROJAS = {"enojo", "agenda"}
+AMARILLAS = {"reunion", "insiste", "no_entendido", "pagos", "escritura", "baja"}
+
+
+def _norm(s: str) -> str:
+    s = (s or "").lower()
+    for a, b in zip("áéíóúüñ", "aeiouun", strict=False):
+        s = s.replace(a, b)
+    return s
+
+
+def senales(texto_cliente: str, tema: str | None, respuesta: str, extra: dict | None = None) -> list:
+    """Señales de un mensaje del cliente, segun lo que escribio y lo que contesto el bot."""
+    t, extra = _norm(texto_cliente), extra or {}
+    s = []
+    if tema == "inquietud" or _ENOJO.search(t):
+        s.append("enojo")
+    if tema in ("humano", "equipo") or _REUNION.search(t):
+        s.append("reunion")
+    if extra.get("agenda"):
+        s.append("agenda")
+    if extra.get("sin_novedad", 0) >= 2:
+        s.append("insiste")
+    if extra.get("no_entendido"):
+        s.append("no_entendido")
+    if tema in ("pagos", "escritura"):
+        s.append(tema)
+    if extra.get("baja"):
+        s.append("baja")
+    if _CONFORME.search(t) and "enojo" not in s:
+        s.append("conforme")
+    return s
+
+
+# ------------------------------------------------------------------ escribir
+def _entrada(quien: str, texto: str, ts: float, tema: str | None = None) -> str:
+    e = {"t": int(ts), "q": quien, "x": (texto or "")[:LARGO]}
+    if tema:
+        e["tm"] = tema
+    return json.dumps(e, ensure_ascii=False)
+
+
+def anotar(numero: str, texto_cliente: str | None, respuesta: str | None, *, cliente: dict | None = None,
+           tema: str | None = None, extra: dict | None = None, ts: float | None = None,
+           previo: list | None = None) -> None:
+    """Guarda un intercambio (mensaje del cliente y/o respuesta del bot) y
+    actualiza la ficha. Nunca tira error: el registro no puede trabar al bot.
+    `previo`: la charla que ya habia (se suma la primera vez que se anota)."""
+    if not _cfg["redis"] or not numero:
+        return
+    ts = ts or time.time()
+    try:
+        ficha = _json(_r("GET", f"ficha:{numero}"), {})
+        nuevas = []
+        if not ficha and previo:    # cliente de antes del registro: se suma lo que habia
+            for m in previo[-LOG_MAX:]:
+                q = {"cliente": "c", "bot": "b", "equipo": "e"}.get(m.get("tipo"), "b")
+                nuevas.append(_entrada(q, m.get("texto", ""), m.get("ts") or ts))
+            ficha["primera"] = int(min((m.get("ts") or ts) for m in previo))
+        if texto_cliente is not None:
+            nuevas.append(_entrada("c", texto_cliente, ts, tema))
+        if respuesta:
+            nuevas.append(_entrada("b", respuesta, ts + 1))
+        if nuevas:
+            _r("RPUSH", f"log:{numero}", *nuevas)
+            _r("LTRIM", f"log:{numero}", str(-LOG_MAX), "-1")
+            _r("EXPIRE", f"log:{numero}", str(TTL))
+        _actualizar_ficha(ficha, numero, texto_cliente, respuesta, cliente, tema, extra, ts)
+        _r("SET", f"ficha:{numero}", json.dumps(ficha, ensure_ascii=False), "EX", str(TTL))
+        if extra and extra.get("no_entendido") and texto_cliente:
+            barrio = ficha.get("barrio") or ""
+            _r("RPUSH", "no_entendidas", json.dumps({"t": int(ts), "b": barrio, "x": texto_cliente[:300]},
+                                                     ensure_ascii=False))
+            _r("LTRIM", "no_entendidas", str(-NO_ENTENDIDAS_MAX), "-1")
+    except Exception as e:
+        logger.error(f"No se pudo guardar la charla de {numero[-4:]}: {e}")
+
+
+def anotar_equipo(numero: str, texto: str, quien: str, ts: float | None = None) -> None:
+    """Mensaje que mando una persona del equipo desde el panel."""
+    if not _cfg["redis"] or not numero:
+        return
+    ts = ts or time.time()
+    try:
+        _r("RPUSH", f"log:{numero}", _entrada("e", f"{texto}", ts, quien[:40] or None))
+        _r("LTRIM", f"log:{numero}", str(-LOG_MAX), "-1")
+        _r("EXPIRE", f"log:{numero}", str(TTL))
+        ficha = _json(_r("GET", f"ficha:{numero}"), {})
+        ficha["ultima"] = int(ts)
+        ficha["ult_equipo"] = int(ts)
+        _r("SET", f"ficha:{numero}", json.dumps(ficha, ensure_ascii=False), "EX", str(TTL))
+    except Exception as e:
+        logger.error(f"No se pudo guardar el mensaje del equipo: {e}")
+
+
+def _actualizar_ficha(f: dict, numero, texto, respuesta, cliente, tema, extra, ts):
+    cliente = cliente or {}
+    if cliente.get("Proyecto"):
+        f["nombre"] = f"{cliente.get('Nombre', '')} {cliente.get('Apellido', '')}".strip() or f.get("nombre", "")
+        f["proyecto"] = cliente.get("Proyecto")
+        f["barrio"] = (extra or {}).get("barrio") or f.get("barrio") or cliente.get("Proyecto")
+        f["lote"], f["mz"] = cliente.get("Lote", ""), cliente.get("Manzana", "")
+    f.setdefault("primera", int(ts))
+    f["ultima"] = int(ts)
+    if texto is not None:
+        f["n"] = f.get("n", 0) + 1
+        f["ult_cli"] = int(ts)
+        f["ult_txt"] = texto[:200]
+        if tema:
+            temas = f.setdefault("temas", {})
+            temas[tema] = temas.get(tema, 0) + 1
+        marcas = f.setdefault("senales", {})
+        for s in senales(texto, tema, respuesta or "", extra):
+            lista = marcas.setdefault(s, [])
+            lista.append(int(ts))
+            del lista[:-SENALES_MAX]
+    if respuesta:
+        f["nb"] = f.get("nb", 0) + 1
+
+
+# ------------------------------------------------------------------ semaforo
+def semaforo(ficha: dict, deleg: dict | None = None, ahora: float | None = None) -> dict:
+    """{color: rojo|amarillo|verde|gris, motivos: [...], animo, reunion}. Lo que se
+    resolvio (delegacion 'resuelto') despues de la ultima señal no cuenta."""
+    ahora = ahora or time.time()
+    desde = ahora - VENTANA
+    deleg = deleg or {}
+    if deleg.get("estado") == "resuelto":
+        desde = max(desde, deleg.get("ts", 0))
+    if ficha.get("ult_equipo"):     # alguien del equipo ya le escribio: lo de antes queda atendido
+        desde = max(desde, ficha["ult_equipo"])
+    recientes = {}
+    for s, marcas in (ficha.get("senales") or {}).items():
+        n = sum(1 for t in marcas if t > desde)
+        if n:
+            recientes[s] = n
+    motivos = []
+    for s in ("enojo", "agenda", "reunion", "insiste", "no_entendido", "pagos", "escritura", "baja"):
+        if s in recientes:
+            veces = recientes[s]
+            motivos.append(NOMBRES[s] + (f" ({veces} veces)" if veces > 1 else ""))
+    rojo = bool(ROJAS & set(recientes)) or recientes.get("reunion", 0) >= 2 or recientes.get("no_entendido", 0) >= 3
+    amarillo = bool(AMARILLAS & set(recientes))
+    if not ficha.get("ult_cli"):
+        color = "gris"
+    elif rojo:
+        color = "rojo"
+    elif amarillo:
+        color = "amarillo"
+    else:
+        color = "verde"
+    if deleg.get("estado") in ("pendiente", "en_curso") and color == "verde":
+        color = "amarillo"
+        motivos.append("Delegado, sin resolver")
+    malos = recientes.get("enojo", 0) * 2 + recientes.get("no_entendido", 0) + recientes.get("insiste", 0)
+    buenos = recientes.get("conforme", 0)
+    animo = "molesto" if recientes.get("enojo") else ("conforme" if buenos > malos else "neutral")
+    return {"color": color, "motivos": motivos, "animo": animo,
+            "reunion": bool({"reunion", "agenda"} & set(recientes))}
+
+
+def historial(numero: str, cuantos: int = 300) -> list:
+    """Ultimos mensajes guardados de un cliente, en el formato del panel."""
+    raw = _r("LRANGE", f"log:{numero}", str(-cuantos), "-1") or []
+    tipo = {"c": "cliente", "b": "bot", "e": "equipo"}
+    salida = []
+    for x in raw:
+        e = _json(x, {})
+        if e:
+            m = {"tipo": tipo.get(e.get("q"), "bot"), "texto": e.get("x", ""), "ts": e.get("t", 0)}
+            if e.get("q") == "e" and e.get("tm"):
+                m["quien"] = e["tm"]
+            salida.append(m)
+    return salida
+
+
+# ------------------------------------------------------------------ pruebas
+def selftest():
+    base, listas = {}, {}
+
+    def falso(*c):
+        op, a = c[0], c[1:]
+        if op == "GET":
+            return base.get(a[0])
+        if op == "SET":
+            base[a[0]] = a[1]
+            return "OK"
+        if op == "RPUSH":
+            listas.setdefault(a[0], []).extend(a[1:])
+            return len(listas[a[0]])
+        if op == "LTRIM":
+            listas[a[0]] = listas.get(a[0], [])[int(a[1]):]
+            return "OK"
+        if op == "LRANGE":
+            return listas.get(a[0], [])[int(a[1]):]
+        if op == "EXPIRE":
+            return 1
+        raise AssertionError(c)
+    configurar(falso)
+    t0 = 1_800_000_000
+    cli = {"Nombre": "Ana", "Apellido": "Paz", "Proyecto": "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER", "Lote": "9",
+           "Manzana": "C"}
+    # cliente de antes: se suma la charla que ya tenia
+    previo = [{"tipo": "cliente", "texto": "hola", "ts": t0 - 100}, {"tipo": "bot", "texto": "¡Hola!", "ts": t0 - 99}]
+    anotar("549341", "como va la obra?", "Te cuento cómo viene CEPE…", cliente=cli, tema=None,
+           extra={"barrio": "CEPE"}, ts=t0, previo=previo)
+    h = historial("549341")
+    assert [m["tipo"] for m in h] == ["cliente", "bot", "cliente", "bot"] and h[0]["texto"] == "hola"
+    f = json.loads(base["ficha:549341"])
+    assert f["barrio"] == "CEPE" and f["primera"] == t0 - 100 and f["n"] == 1 and f["lote"] == "9"
+    assert semaforo(f, ahora=t0 + 10)["color"] == "verde"
+    # insiste sin novedades y despues se enoja
+    anotar("549341", "y? nada todavia?", "Todavía no…", cliente=cli, extra={"sin_novedad": 2}, ts=t0 + 50)
+    s = semaforo(json.loads(base["ficha:549341"]), ahora=t0 + 60)
+    assert s["color"] == "amarillo" and s["motivos"] == ["Insiste con los avances"], s
+    anotar("549341", "esto es una verguenza, nadie contesta", "Te entiendo…", cliente=cli, tema="inquietud",
+           ts=t0 + 70)
+    s = semaforo(json.loads(base["ficha:549341"]), ahora=t0 + 80)
+    assert s["color"] == "rojo" and s["animo"] == "molesto" and s["motivos"][0] == "Molesto o con una queja", s
+    # lo resolvio alguien del equipo: vuelve a verde
+    assert semaforo(json.loads(base["ficha:549341"]), {"estado": "resuelto", "ts": t0 + 90}, ahora=t0 + 95)["color"] == \
+        "verde"
+    # dos semanas despues, lo viejo ya no cuenta
+    assert semaforo(json.loads(base["ficha:549341"]), ahora=t0 + 15 * 86400)["color"] == "verde"
+    # pide una persona dos veces -> rojo; con agenda -> rojo
+    anotar("549342", "quiero hablar con una persona", "…", tema="humano", ts=t0)
+    assert semaforo(json.loads(base["ficha:549342"]), ahora=t0)["color"] == "amarillo"
+    anotar("549342", "necesito una reunion", "https://calendly…", tema="humano", extra={"agenda": True}, ts=t0 + 5)
+    s = semaforo(json.loads(base["ficha:549342"]), ahora=t0 + 6)
+    assert s["color"] == "rojo" and s["reunion"], s
+    # lo que el bot no entendio queda en una lista para mejorarlo
+    anotar("549343", "tienen cochera?", "No te terminé de entender", extra={"no_entendido": True, "barrio": "CEPE"},
+           ts=t0)
+    assert json.loads(listas["no_entendidas"][-1])["x"] == "tienen cochera?"
+    # mensaje del equipo
+    anotar_equipo("549342", "Hola, te llamo mañana", "ana", ts=t0 + 7)
+    assert historial("549342")[-1] == {"tipo": "equipo", "texto": "Hola, te llamo mañana", "ts": t0 + 7, "quien": "ana"}
+    assert semaforo(json.loads(base["ficha:549342"]), ahora=t0 + 8)["color"] == "verde"   # ya lo atendieron
+    # conforme
+    anotar("549344", "genial, muchas gracias!", "¡De nada!", ts=t0)
+    assert semaforo(json.loads(base["ficha:549344"]), ahora=t0)["animo"] == "conforme"
+    # tope de mensajes
+    for i in range(LOG_MAX + 10):
+        listas.setdefault("log:549345", []).append(_entrada("c", str(i), t0))
+    anotar("549345", "ultimo", None, ts=t0)
+    assert len(listas["log:549345"]) == LOG_MAX
+    # sin Redis o con Redis caido: no rompe
+    configurar(lambda *c: (_ for _ in ()).throw(ConnectionError("caido")))
+    anotar("549346", "hola", "hola", ts=t0)
+    configurar(None)
+    anotar("549346", "hola", "hola", ts=t0)
+    logger.info("registro selftest OK")
+
+
+if __name__ == "__main__":
+    import sys
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-8s | %(message)s")
+    if "--selftest" in sys.argv:
+        selftest()
