@@ -551,14 +551,68 @@ def _cliente_de(filas: list) -> dict:
     return cliente
 
 
-# Variantes del "no hubo novedades" para que no sea siempre el mismo renglon.
-# Neutras a proposito: nada de "sigue todo igual" ni "no se movio nada", que se lee
-# como que la obra esta parada.
+# "No hubo novedades": siempre en positivo. Nunca "sigue todo igual", "no se movio
+# nada", demoras, culpas ni nada que deje mal parada a la empresa. Dice que todavia
+# no hubo un avance concreto nuevo y en que se esta trabajando (sale del panel).
+# La primera vez, tono informativo; si insiste, tono mas cercano.
 _SIN_NOVEDAD = [
-    "Desde la última vez que hablamos no tengo novedades nuevas para sumarte. Si querés, te paso el resumen completo.",
-    "Por ahora no tengo nada nuevo para agregarte a lo que te conté. Si querés que te lo detalle de nuevo, decime.",
-    "Todavía no tengo novedades nuevas para contarte; apenas haya algo, te aviso por acá. Si querés, te paso el resumen.",
+    "Todavía no hubo un avance concreto nuevo desde lo último que te conté.{foco} "
+    "Apenas haya algo para contarte, te lo paso. Si querés, te mando el resumen completo.",
+    "Por ahora no hay un paso concreto nuevo para sumarte a lo que te conté.{foco} "
+    "Si querés, te paso el resumen completo.",
+    "Desde la última vez que hablamos no hay un avance concreto nuevo para contarte.{foco} "
+    "Apenas haya novedades, te las cuento por acá. Si querés, te paso el resumen.",
 ]
+_SIN_NOVEDAD_INSISTE = [
+    "Te entiendo, es lógico que quieras ver avances. Por ahora no hay un paso concreto nuevo para "
+    "contarte.{foco} Cuando se concrete, lo vas a ver en el panel de propietarios y te lo cuento por acá.",
+    "Estoy atento a cualquier novedad del barrio. Por ahora no hay un avance concreto nuevo.{foco} "
+    "Apenas haya algo, sos de los primeros en enterarte.",
+    "Lo tengo presente. Todavía no hay un avance concreto nuevo para pasarte.{foco} "
+    "En cuanto se concrete el próximo paso, te lo cuento.",
+]
+_FOCO = [" Hoy el foco está puesto en: {x}.", " El equipo sigue trabajando en: {x}.",
+         " Lo que se está trabajando ahora: {x}."]
+# Etapas o rubros que no se nombran como "foco" porque su detalle habla de un freno
+_FOCO_NO = re.compile(r"fren|paraliz|demor|reclam|conflict|critic|judicial|deuda|multa|deten")
+_RX_SIN_NOVEDAD = re.compile(r"^(Todavía no hubo un avance concreto|Por ahora no hay un paso concreto|"
+                             r"Desde la última vez que hablamos no hay un avance concreto|Te entiendo, es lógico|"
+                             r"Estoy atento a cualquier novedad|Lo tengo presente\. Todavía no hay)")
+
+
+def _es_sin_novedad(r: str) -> bool:
+    return bool(r) and bool(_RX_SIN_NOVEDAD.match(r))
+
+
+def _foco(p: dict) -> str:
+    """En que se esta trabajando, en positivo: la etapa actual del camino a la
+    escritura (si no habla de un freno) o los rubros de obra en marcha."""
+    portal = p.get("portal")
+    if portal:
+        et = portales.etapa_actual(portal)
+        if et and et.get("nombre") and not _FOCO_NO.search(_n(f"{et['nombre']} {et.get('detalle', '')}")):
+            return et["nombre"].rstrip(".")
+    rubros = [r for r in (p.get("obra") or []) if 0 < (r.get("p") or 0) < 100
+              and not _FOCO_NO.search(_n(f"{r.get('r', '')} {r.get('nota') or ''}"))]
+    rubros = sorted(rubros, key=lambda r: -(r.get("p") or 0))[:2]
+    if not rubros:
+        return ""
+    nombres = [r["r"] for r in rubros]
+    nombres = [nombres[0]] + [x[0].lower() + x[1:] if x[1:2].islower() else x for x in nombres[1:]]
+    return " y ".join(nombres)
+
+
+def _sin_novedad(p: dict, estado: dict) -> str:
+    veces = estado["sin_novedad"] = estado.get("sin_novedad", 0) + 1
+    foco = _foco(p)
+    lista = _SIN_NOVEDAD if veces == 1 else _SIN_NOVEDAD_INSISTE
+    opciones = [t for t in lista if t != estado.get("ult_sin_novedad")] or lista   # no repetir la misma
+    texto = estado["ult_sin_novedad"] = random.choice(opciones)
+    var, url = portales.PANELES.get(p.get("nombre"), ("", ""))
+    if not (url or os.environ.get(var or "-")):   # el barrio no tiene panel de propietarios
+        texto = texto.replace("lo vas a ver en el panel de propietarios y te lo cuento por acá", "te lo cuento por acá")
+    return texto.format(foco=random.choice(_FOCO).format(x=foco) if foco else "")
+
 
 # Cuando ya ofrecimos "te paso el detalle?", un "dale/si/porfa" alcanza para forzarlo.
 # A proposito NO incluye "quiero"/"contame" y demas: son pedidos nuevos, no un "si".
@@ -687,10 +741,13 @@ def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
     hace_mucho = viejo is not None and hoy - viejo.get("t", hoy) > MEMORIA_DICHOS_DIAS
     if forzar or viejo is None or (hace_mucho and not _cambios(viejo, nuevo)):
         estado["ofreci_detalle"] = False
+        estado["sin_novedad"] = 0
         return format_postventa_reply(p)
 
     ch = _cambios(viejo, nuevo)
     nueva_bitacora = nuevo.get("bitacora") and viejo.get("bitacora") != nuevo.get("bitacora")
+    if nueva_bitacora or ch:
+        estado["sin_novedad"] = 0
     if nueva_bitacora:
         nv = portales.ultima_novedad(p["portal"])
         extra = f"\n\nNovedad: {nv['titulo']}. {nv['texto']}"
@@ -701,7 +758,7 @@ def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
                 + extra)
     if not ch:
         estado["ofreci_detalle"] = True
-        return random.choice(_SIN_NOVEDAD)
+        return _sin_novedad(p, estado)
     estado["ofreci_detalle"] = False
     return "Desde la última vez que hablamos: " + "; ".join(ch) + "."
 
@@ -1402,6 +1459,9 @@ _TEXTOS_DERIVA = {t for lista in _DERIVA.values() for t in lista} | {_NO_LO_TENG
 _PIDE_AVANCE = re.compile(
     r"novedad|avance|avanz|como\s+(viene|va|anda|esta|estan|sigue|siguen|vamos)|\bobras?\b|"
     r"\bestado\b|que\s+hay|contame|actualiz|progreso|\binfo|quiero\s+saber|saber\s+(de|del|como)|"
+    # insiste: "nada todavia?", "y ahora?", "algo nuevo?", "seguimos igual?"
+    r"nada\s+(todavia|aun|nuevo)|(todavia|aun)\s+nada|algo\s+nuevo|^\W*y\s+ahora\W*$|^\W*y\W*$|"
+    r"seguimos\s+igual|sigue\s+(todo\s+)?igual|se\s+movio\s+algo|"
     r"para\s+mi\s+lote|en\s+que\s+me\s+(afecta|cambia|beneficia)")
 
 # Cliente ya identificado que quiere consultar por otro lote suyo.
@@ -3198,10 +3258,10 @@ def selftest():
         assert "22222222" not in json.dumps(historial[n])               # el DNI no se guarda
         r = build_reply("como viene la obra?", n)
         assert "97" in r and "Cloacas" not in r                         # rubro marcado "no comunicar"
-        assert build_reply("hay alguna novedad?", n) in _SIN_NOVEDAD
+        assert _es_sin_novedad(build_reply("hay alguna novedad?", n))
         # tras el "te paso el detalle?", un "dale" solo alcanza para forzarlo
         assert "97" in build_reply("dale porfa", n)
-        assert build_reply("y, como viene?", n) in _SIN_NOVEDAD
+        assert _es_sin_novedad(build_reply("y, como viene?", n))
         assert "97" in build_reply("me pasas el detalle completo?", n)  # palabra clave
 
         # lo que pregunto al principio se contesta apenas termina la verificacion
@@ -3285,7 +3345,7 @@ def selftest():
         verificar(n, "22222222")
         revivido = json.loads(json.dumps(historial[n]))
         historial[n] = revivido
-        assert build_reply("novedades?", n) in _SIN_NOVEDAD
+        assert _es_sin_novedad(build_reply("novedades?", n))
 
         # Reenganche SIN cambios: se re-presenta y dice que no hubo novedades,
         # NO repite todo el detalle.
@@ -3301,7 +3361,7 @@ def selftest():
             globals()["cargar_estado"] = orig_cargar
         assert r.startswith(("¡Hola", "¡Buenas")) and "Campo Madero" in r
         assert "lote" not in r.lower()
-        assert r.split("\n\n", 1)[1] in _SIN_NOVEDAD   # no repitio el detalle
+        assert _es_sin_novedad(r.split("\n\n", 1)[1])   # no repitio el detalle
         # ya en RAM y recien visto: el siguiente mensaje no vuelve a presentarse
         assert not build_reply("y ahora?", n).startswith(("¡Hola", "¡Buenas"))
 
@@ -3658,8 +3718,25 @@ def selftest():
         r = build_reply("tenes otra foto de la luz?", nf)
         assert r.startswith("Ya te pasé todas las fotos recientes") and "<<" not in r, r
         assert build_reply("listo", nf) == _IDEAS and build_reply("ok", nf) in _NO_ENTENDI   # ideas una vez
-        for frase in _SIN_NOVEDAD + _YA_TE_CONTE:
-            assert not re.search(r"sigue igual|no se movi|no cambi|no hubo", frase), frase
+        # sin novedades: en positivo, con en que se trabaja, sin repetir la misma frase
+        est_sn = {}
+        po_en2 = portales.portal_de("El Naranjo 2")
+        r1 = _sin_novedad({"nombre": "El Naranjo 2", "portal": po_en2, "obra": po_en2["obra"]}, est_sn)
+        r2 = _sin_novedad({"nombre": "El Naranjo 2", "portal": po_en2, "obra": po_en2["obra"]}, est_sn)
+        assert r1 != r2 and _es_sin_novedad(r1) and _es_sin_novedad(r2) and "Certificado Hídrico 2" in r1, (r1, r2)
+        assert any(r2.startswith(x.split("{")[0]) for x in _SIN_NOVEDAD_INSISTE)        # insiste: tono cercano
+        assert _foco({"obra": [{"r": "Red electrica", "p": 60, "nota": "Frenada por la EPE"},
+                               {"r": "Calzadas", "p": 80}]}) == "Calzadas"               # nunca un freno
+        assert _foco({"obra": [{"r": "Agua", "p": 100}]}) == ""
+        r3 = _sin_novedad({"nombre": "El Naranjo 1", "obra": []}, {"sin_novedad": 5, "ult_sin_novedad": ""})
+        assert "panel" not in r3 and r3.endswith((".", "acá.")), r3                    # sin panel: no lo nombra
+        for _ in range(30):
+            assert _PIDE_AVANCE.search(_n(random.choice(["nada todavía?", "y ahora?", "algo nuevo?", "y?",
+                                                          "seguimos igual?"])))
+        for frase in _SIN_NOVEDAD + _SIN_NOVEDAD_INSISTE + _YA_TE_CONTE:
+            assert not re.search(r"sigue igual|no se movi|no cambi|no hubo novedad|demor|culpa|lamentabl|"
+                                 r"problema|atras|fren|paraliz", frase), frase
+            assert frase in _YA_TE_CONTE or _es_sin_novedad(frase.format(foco="")), frase
         r = build_reply("hay fotos de los desagues pluviales?", nf)        # la de julio ya no es reciente
         assert "no tengo fotos recientes" in r and "<<" not in r
         r = build_reply("como viene la red electrica?", nf)
@@ -3752,7 +3829,7 @@ def selftest():
             historial.pop(nm, None)
             base.pop("hist:" + nm)
             r = build_reply("como viene la obra?", nm, ahora=t + 4 * 86400)
-            assert "80%" not in r and r.split(MSG_SEP)[0].split("\n\n")[-1] in _SIN_NOVEDAD, r   # no repite el informe
+            assert "80%" not in r and _es_sin_novedad(r.split(MSG_SEP)[0].split("\n\n")[-1]), r   # no repite el informe
             assert r.endswith("cepe/2026-10-01-electrica-altura.jpg>>"), r    # ni la foto que ya vio
             # a las dos semanas, el informe completo de nuevo
             historial.pop(nm, None)
@@ -3887,7 +3964,7 @@ def selftest():
             assert "Para consultar por Campo Madero" in r and "/verificar/" in r, r
             assert historial[nw]["verif"]["extra"] and historial[nw]["cliente"]["Lote"] == "9"
             r = build_reply("como viene la obra?", nw)                          # sigue con su lote
-            assert "verif" not in historial[nw] and ("CEPE" in r or r in _SIN_NOVEDAD or _ya_conte(r)), r
+            assert "verif" not in historial[nw] and ("CEPE" in r or _es_sin_novedad(r) or _ya_conte(r)), r
         finally:
             VERIFICACION_WEB = False
             globals().update(UPSTASH_URL=orig_url, UPSTASH_TOKEN=orig_tok, _redis=orig_redis)
