@@ -2,18 +2,23 @@
   "barrio": "Orígenes",
   "nombre_portal": "Orígenes",
   "localidad": "Soldini",
-  "datos_al": "02/10/2026",
+  "datos_al": "05/11/2026",
   "avance": {
-    "gestion": 90,
+    "gestion": 91,
     "obra": 85,
-    "gestion_texto": "Todas las aprobaciones de la Comuna y de la Provincia están obtenidas: uso conforme, convenio urbanístico, factibilidades, Certificados Hídricos 1 y 2 y categorización ambiental. El convenio con la Cooperativa eléctrica de Soldini ya está firmado, y el proyecto eléctrico tiene sus firmas y sellados ante el Colegio de Ingenieros.",
-    "obra_texto": "Red de agua, red cloacal, impulsión cloacal, calzadas internas y alumbrado terminados. El proveedor de la obra eléctrica está contratado y los materiales están acopiados. Con el convenio firmado, se coordinan con la Cooperativa las definiciones para organizar el comienzo de la obra eléctrica."
+    "gestion_texto": "Todas las aprobaciones de la Comuna y de la Provincia están obtenidas: uso conforme, convenio urbanístico, factibilidades, Certificados Hídricos 1 y 2 y categorización ambiental. Y recientemente se firmó el convenio con la Cooperativa Eléctrica para el permiso de inicio de obra.",
+    "obra_texto": "Red de agua, red cloacal, impulsión cloacal, calzadas internas y alumbrado terminados. El proveedor de la obra eléctrica ya está contratado y los materiales están acopiados: se trabaja con la Cooperativa en las definiciones necesarias para organizar el comienzo de las obras y establecer el proceso de ejecución e inspección. Una vez confirmadas las condiciones correspondientes, se comunicará la organización de los trabajos."
   },
   "bitacora": [
     {
+      "fecha": "04/11/2026",
+      "titulo": "Ingreso del proyecto eléctrico visado por el Colegio de Ingenieros Especialistas a la Cooperativa Eléctrica",
+      "texto": "Se completó este paso requerido por convenio para la emisión del acta de inicio de obra. En paralelo se trabaja con la Cooperativa en las definiciones necesarias para organizar el comienzo de las obras y establecer el proceso de ejecución e inspección. Una vez confirmadas las condiciones correspondientes, comunicaremos la organización de los trabajos."
+    },
+    {
       "fecha": "03/11/2026",
-      "titulo": "Firmamos el convenio con la Cooperativa",
-      "texto": "Firmamos ante la Cooperativa eléctrica de Soldini el convenio que nos permite avanzar hacia el comienzo de la obra eléctrica del barrio. Antes se completaron las firmas y los sellados del proyecto ante el Colegio de Ingenieros. Ahora coordinamos con la Cooperativa las definiciones para organizar el inicio de los trabajos, y vamos a informar cómo se organizan apenas esté confirmado."
+      "titulo": "Convenio eléctrico firmado y abono del cargo de conexión de $115 millones",
+      "texto": "Este hito en la gestión es el paso previo fundamental para el inicio de obra. Según lo acordado, se debe ingresar el proyecto visado por el Colegio de Ingenieros Especialistas para la emisión del acta de inicio de obra. Para eso ya se abonaron los $3M en aportes, y el proyecto ya se encuentra visado y listo para presentar."
     },
     {
       "fecha": "02/10/2026",
