@@ -1058,6 +1058,12 @@ _HUMANO_PRIMERO_SIN_ID = ("Contame qué necesitás y lo vemos por acá. Si es so
                           "que confirmar tus datos: ¿me pasás tu nombre y apellido?")
 _TURNO = ("Dale. Acá podés elegir el día y el horario para reunirte con el equipo de Grupo Roma: "
           "{link}\n\nYa dejé anotada tu consulta para que la tengan a mano.")
+# Por ahora el bot NO ofrece reuniones (lo define la Direccion): el pedido queda
+# anotado para el equipo, que lo ve en el semaforo del panel como "quiere reunion".
+# Para volver a ofrecer el turno: OFRECER_AGENDA=1 en Render.
+OFRECER_AGENDA = os.environ.get("OFRECER_AGENDA", "") == "1"
+_ANOTADO_PERSONA = ("Entiendo. Ya dejé anotado tu pedido para el equipo, junto con tu consulta, así lo tienen a mano. "
+                    "Mientras tanto, cualquier cosa sobre tu lote o tu barrio te la respondo por acá.")
 
 
 def _pedido_humano(numero: str, estado: dict, cliente: dict, text_in: str, sin_id: bool = False) -> str:
@@ -1066,7 +1072,7 @@ def _pedido_humano(numero: str, estado: dict, cliente: dict, text_in: str, sin_i
         return _HUMANO_PRIMERO_SIN_ID if sin_id else _HUMANO_PRIMERO
     contexto = (estado.get("recientes") or "").split(" | ")[-3:]
     _registrar(numero, cliente, "reunion", " | ".join([*contexto, text_in])[-300:])
-    return _TURNO.format(link=CALENDLY_URL)
+    return _TURNO.format(link=CALENDLY_URL) if OFRECER_AGENDA else _ANOTADO_PERSONA
 # Lo que el bot no puede contestar queda anotado para el equipo, sin ofrecer nada:
 # pasar una consulta o pedir una reunion tiene que salir del cliente.
 _PAGOS = ["Eso lo ve el área de administración. Ya lo dejo anotado para que te escriban."]
@@ -1075,6 +1081,7 @@ _COMERCIAL = ["Eso lo ve el equipo comercial. Ya lo dejo anotado para que te con
 _VENTA = ["Sí, podés venderlo. La operación la coordina el equipo comercial: ya lo dejo anotado para que te contacten."]
 # Si vuelve a preguntar algo que ya quedo anotado, no se repite la misma frase.
 _YA_ANOTADO = "Eso también queda anotado. El equipo te va a escribir por acá."
+_YA_ANOTADO_PERSONA = "Ya lo tengo anotado. Cualquier cosa sobre tu lote o tu barrio, te la respondo por acá."
 # Pregunta concreta que el bot no tiene cargada: se anota para el equipo.
 _NO_LO_TENGO = "Eso no lo tengo acá. Ya lo dejo anotado para que el equipo te responda por este medio."
 _GARANTIA = ["Lo de la garantía lo ve el equipo. Ya lo dejo anotado para que te escriban."]
@@ -1478,7 +1485,7 @@ _DERIVA = {
     "motivo": _MOTIVO, "venta": _VENTA,
 }
 
-_TEXTOS_DERIVA = {t for lista in _DERIVA.values() for t in lista} | {_NO_LO_TENGO}
+_TEXTOS_DERIVA = {t for lista in _DERIVA.values() for t in lista} | {_NO_LO_TENGO, _ANOTADO_PERSONA}
 
 # Pide explicitamente el avance. Lo que no entra aca ni en ningun tema recibe
 # _NO_ENTENDI en vez de un "sigue todo igual" que no tiene nada que ver.
@@ -2556,7 +2563,7 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
     else:
         respuesta = _responder(text_in, estado, from_number, reengancha)
     if respuesta and respuesta == estado.get("_ultima") and respuesta in _TEXTOS_DERIVA:
-        respuesta = _YA_ANOTADO
+        respuesta = _YA_ANOTADO_PERSONA if respuesta == _ANOTADO_PERSONA else _YA_ANOTADO
     if respuesta:
         estado["_ultima"] = respuesta
         respuesta = _sin_fechas_respuesta(_sin_culpa(respuesta)) or None
@@ -3577,7 +3584,7 @@ def selftest():
         assert "99%" in build_reply("repetime lo de la gestion", ng)            # lo pide: completo
         assert build_reply("pasale mi consulta al equipo", ng) == _HUMANO_PRIMERO   # primero intenta
         r = build_reply("pasale mi consulta al equipo por favor", ng)
-        assert CALENDLY_URL in r and "anotada" in r                         # insiste: turno
+        assert r == _ANOTADO_PERSONA and "calendly" not in r                # insiste: queda anotado, sin reunion
 
         verificar(ng, "44444444", "Mariano Martinez", "cepe")
         r = build_reply("como vienen los tramites?", ng)
@@ -3680,19 +3687,24 @@ def selftest():
         r = build_reply("quiero hablar con una persona", nh)
         assert "lo vemos por acá" in r and "calendly" not in r          # primero intenta
         r = build_reply("quiero una reunion", nh)
-        assert CALENDLY_URL in r and "anotada" in r                       # insiste: turno
-        assert CALENDLY_URL in build_reply("pasale mi consulta al equipo", nh)  # ya habia insistido
+        assert r == _ANOTADO_PERSONA and CALENDLY_URL not in r            # insiste: anotado, sin reunion
+        assert build_reply("pasale mi consulta al equipo", nh) == _YA_ANOTADO_PERSONA   # no repite ni promete
+        globals()["OFRECER_AGENDA"] = True                                  # si la Direccion lo habilita
+        try:
+            assert CALENDLY_URL in build_reply("necesito un turno con alguien", nh)
+        finally:
+            globals()["OFRECER_AGENDA"] = False
         nh2 = "5493410000041"
         historial.pop(nh2, None)
         build_reply("hola", nh2)
         assert "confirmar tus datos" in build_reply("quiero hablar con alguien", nh2)   # primero intenta
-        assert CALENDLY_URL in build_reply("necesito una reunion con una persona", nh2)
+        assert build_reply("necesito una reunion con una persona", nh2) == _ANOTADO_PERSONA
         nh3 = "5493410000042"
         verificar(nh3, "22222222")
         # el pedido trae una pregunta: primero se contesta la pregunta
         r = build_reply("pasale mi consulta al equipo: como viene el pavimento?", nh3)
         assert "40%" in r and CALENDLY_URL not in r
-        assert CALENDLY_URL in build_reply("igual quiero hablar con alguien", nh3)   # insiste
+        assert build_reply("igual quiero hablar con alguien", nh3) == _ANOTADO_PERSONA   # insiste
         for frase in ("necesito un turno", "quiero agendar una cita", "que me llamen por favor"):
             assert _clasificar(frase) == "humano", frase
         assert _clasificar("pasale mi consulta al equipo") == "equipo"

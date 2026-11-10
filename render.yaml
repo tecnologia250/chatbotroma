@@ -39,6 +39,8 @@ services:
         sync: false
       - key: CALENDLY_URL      # turno para reunion con una persona (ultimo recurso)
         value: https://calendly.com/cofanopablo953/armado-agenda
+      - key: OFRECER_AGENDA    # 1 = el bot ofrece ese turno si insisten; vacio = solo lo anota (por ahora)
+        value: ""
       - key: FERIADOS          # AAAA-MM-DD separadas por coma; sin atencion esos dias
         value: 2026-12-08,2026-12-25,2027-01-01
 
