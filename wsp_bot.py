@@ -609,6 +609,9 @@ def _sin_novedad(p: dict, estado: dict) -> str:
     lista = _SIN_NOVEDAD if veces == 1 else _SIN_NOVEDAD_INSISTE
     opciones = [t for t in lista if t != estado.get("ult_sin_novedad")] or lista   # no repetir la misma
     texto = estado["ult_sin_novedad"] = random.choice(opciones)
+    contexto = ((p.get("portal") or {}).get("contexto") or "").strip()
+    if contexto and veces % 2 == 1:   # el porque, una vez si y otra no (para no repetirlo igual)
+        texto = texto.replace("{foco}", " " + contexto.replace("{", "(").replace("}", ")"))
     var, url = portales.PANELES.get(p.get("nombre"), ("", ""))
     if not (url or os.environ.get(var or "-")):   # el barrio no tiene panel de propietarios
         texto = texto.replace("lo vas a ver en el panel de propietarios y te lo cuento por acá", "te lo cuento por acá")
@@ -3768,6 +3771,11 @@ def selftest():
         assert _foco({"obra": [{"r": "Agua", "p": 100}]}) == ""
         r3 = _sin_novedad({"nombre": "El Naranjo 1", "obra": []}, {"sin_novedad": 5, "ult_sin_novedad": ""})
         assert "panel" not in r3 and r3.endswith((".", "acá.")), r3                    # sin panel: no lo nombra
+        po_cm = portales.portal_de("Campo Madero")
+        est_cm = {}
+        r4 = _sin_novedad({"nombre": "Campo Madero", "portal": po_cm, "obra": po_cm["obra"]}, est_cm)
+        r5 = _sin_novedad({"nombre": "Campo Madero", "portal": po_cm, "obra": po_cm["obra"]}, est_cm)
+        assert "alta tensión" in r4 and "alta tensión" not in r5 and _es_sin_novedad(r4), (r4, r5)   # el porque
         for _ in range(30):
             assert _PIDE_AVANCE.search(_n(random.choice(["nada todavía?", "y ahora?", "algo nuevo?", "y?",
                                                           "seguimos igual?"])))

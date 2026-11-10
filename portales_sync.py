@@ -215,6 +215,8 @@ def desde_panel(panel: dict, anterior: dict | None = None) -> dict:
         sale["fotos"] = fotos
     if b.get("contacto"):
         sale["contacto"] = b["contacto"].replace(" · ", ": ")
+    if anterior.get("contexto"):   # explicacion para "no hay novedades" (se escribe a mano, el panel no la tiene)
+        sale["contexto"] = anterior["contexto"]
     return sale
 
 
