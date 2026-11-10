@@ -3,6 +3,7 @@
   "nombre_portal": "El Naranjo 2",
   "localidad": "Ibarlucea",
   "datos_al": "24/09/2026",
+  "datos": {"hectareas": "18,2", "lotes": 336},
   "avance": {
     "gestion": 68,
     "obra": 62,

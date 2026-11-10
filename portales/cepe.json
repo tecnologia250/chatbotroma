@@ -3,6 +3,7 @@
   "nombre_portal": "Comunidad Evolutiva Pueblo Esther",
   "localidad": "Pueblo Esther",
   "datos_al": "24/09/2026",
+  "datos": {"hectareas": "28,3", "lotes": 417},
   "avance": {
     "gestion": 92,
     "obra": 80,

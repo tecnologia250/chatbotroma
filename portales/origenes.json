@@ -3,6 +3,7 @@
   "nombre_portal": "Orígenes",
   "localidad": "Soldini",
   "datos_al": "05/11/2026",
+  "datos": {"hectareas": "7,3", "lotes": 129},
   "avance": {
     "gestion": 91,
     "obra": 85,
