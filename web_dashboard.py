@@ -852,6 +852,8 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
   .mb-num { display: flex; gap: 14px; font-size: 13px; margin-bottom: 4px; }
   .mini-barrio .sub { margin: 0; font-size: 12.5px; }
   .mini-barrio .alerta { font-size: 12px; padding: 2px 6px; }
+  .lista-noent li { margin: 4px 0 4px 18px; }
+  .lista-noent .responder { margin-left: 6px; padding: 2px 8px; font-size: 12px; }
   .rapidas { display: flex; gap: 6px; overflow-x: auto; padding: 6px 12px 0; background: var(--bot); }
   .rapidas .filtro { white-space: nowrap; background: #fff; }
   .rapidas .guardar-rapida { color: var(--suave); }
@@ -1308,6 +1310,29 @@ document.getElementById('barLista').addEventListener('click', e => {
   if (card) card.scrollIntoView({behavior: 'smooth', block: 'start'});
 });
 
+let faqLista = [], faqEditando = null;
+const VACIAS = new Set('que como cuando donde cual cuanto cuantos hay tienen tiene puedo puede se el la los las de del un una y o a en mi tu es son para por con sin me te le lo al'.split(' '));
+function palabrasClave(q) {
+  return [...new Set(q.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9ñ ]+/g, ' ')
+    .split(/\s+/).filter(w => w.length >= 4 && !VACIAS.has(w)))].slice(0, 4).join(', ');
+}
+async function cargarFaq() {
+  let l = [];
+  try { l = await api('/api/faq'); } catch (e) { l = []; }
+  pintarFaq(l);
+}
+function pintarFaq(l) {
+  faqLista = l || [];
+  const box = document.getElementById('faqLista');
+  if (!box) return;
+  const nom = b => (infoBarrios.barrios.find(x => x.barrio === b) || {}).nombre || b;
+  box.innerHTML = faqLista.map((f, i) => `<div class="dif"><b>${esc(f.pregunta)}</b> <span class="sub">· ${esc(f.barrio ? nom(f.barrio) : 'Todos los barrios')} · ${esc(f.por || '')}</span>
+    <div class="sub" style="margin:2px 0">Palabras clave: ${esc(f.claves.join(', '))}</div>
+    <div style="white-space:pre-wrap">${esc(f.respuesta)}</div>
+    <div class="acciones" style="margin-top:6px"><button type="button" class="gris" data-editar="${i}">Editar</button><button type="button" class="gris" data-borrarfaq="${i}">Borrar</button></div></div>`).join('') ||
+    '<p class="sub">Todavía no hay respuestas cargadas.</p>';
+}
+
 function pintarBarrios() {
   if (!infoBarrios) return;
   abierto = null; fichaAbierta = null;
@@ -1344,7 +1369,8 @@ function pintarBarrios() {
       <div class="acciones"><button type="button" class="guardar-ctx" data-barrio="${esc(b.barrio)}">Guardar</button><span class="resultado"></span></div>
     </div>`;
   }).join('');
-  const noEnt = (infoBarrios.no_entendidas || []).map(x => `<li>${esc(x.x)} <span class="sub">(${esc(x.b || 'sin barrio')}, ${esc(cuando(x.t))})</span></li>`).join('');
+  const noEnt = (infoBarrios.no_entendidas || []).map(x => `<li>${esc(x.x)} <span class="sub">(${esc(x.b || 'sin barrio')}, ${esc(cuando(x.t))})</span>
+      <button type="button" class="filtro responder" data-q="${esc(x.x)}" data-b="${esc(x.b || '')}">Responder</button></li>`).join('');
   main.innerHTML = `
     <div class="barra">
       <button class="volver" id="volver" type="button" aria-label="Volver">‹</button>
@@ -1361,14 +1387,62 @@ function pintarBarrios() {
         <div class="kpi">Delegados abiertos<b>${esc(k.delegados ?? 0)}</b></div>
       </div>
       ${tarjetas}
+      <div class="tarjeta" id="faqEquipo">
+        <h3>Respuestas del equipo</h3>
+        <p class="sub">Lo que el bot no sabe (horarios, mascotas, seguridad, reglamento…). Cuando un cliente escribe alguna
+           de las palabras clave, el bot responde con este texto. Sin fechas ni plazos.</p>
+        <div id="faqLista"><p class="sub">Cargando…</p></div>
+        <label for="fPregunta">Pregunta (para identificarla)</label>
+        <input type="text" id="fPregunta" maxlength="200" placeholder="Ej: ¿Se pueden tener mascotas?">
+        <label for="fClaves">Palabras clave, separadas por coma</label>
+        <input type="text" id="fClaves" maxlength="400" placeholder="Ej: mascota, perro, perros, gato">
+        <label for="fBarrio">Barrio</label>
+        <select id="fBarrio"><option value="">Todos los barrios</option>${infoBarrios.barrios.map(b => `<option value="${esc(b.barrio)}">${esc(b.nombre)}</option>`).join('')}</select>
+        <label for="fRespuesta">Respuesta del bot</label>
+        <textarea id="fRespuesta" maxlength="1000" placeholder="Lo que tiene que contestar"></textarea>
+        <div class="acciones"><button type="button" id="fGuardar">Guardar respuesta</button><button type="button" class="gris" id="fLimpiar">Limpiar</button><span class="resultado" id="fRes"></span></div>
+      </div>
       <div class="tarjeta">
         <h3>Lo que el bot no supo contestar</h3>
-        <p class="sub">Para ir sumándole respuestas. Lo más nuevo arriba.</p>
-        ${noEnt ? `<ul class="reglas">${noEnt}</ul>` : '<p class="sub">Nada por ahora.</p>'}
+        <p class="sub">Tocá "Responder" para cargarle la respuesta. Lo más nuevo arriba.</p>
+        ${noEnt ? `<ul class="reglas lista-noent">${noEnt}</ul>` : '<p class="sub">Nada por ahora.</p>'}
       </div>
     </div>`;
   document.getElementById('volver').onclick = () => document.getElementById('app').classList.remove('abierta');
   document.getElementById('refrescarBarrios').onclick = () => cargarInfoBarrios(true);
+  cargarFaq();
+  faqEditando = null;
+  const limpiar = () => { faqEditando = null; ['fPregunta', 'fClaves', 'fRespuesta'].forEach(id => document.getElementById(id).value = ''); document.getElementById('fBarrio').value = ''; };
+  document.getElementById('fLimpiar').onclick = () => { limpiar(); document.getElementById('fRes').textContent = ''; };
+  document.getElementById('fGuardar').onclick = async () => {
+    const res = document.getElementById('fRes');
+    const r = await api('/api/faq', {accion: 'agregar', indice: faqEditando, pregunta: document.getElementById('fPregunta').value,
+      claves: document.getElementById('fClaves').value, barrio: document.getElementById('fBarrio').value,
+      respuesta: document.getElementById('fRespuesta').value});
+    res.innerHTML = `<span class="${r.ok ? 'ok' : 'mal'}">${esc(r.mensaje)}</span>`;
+    if (r.ok) { limpiar(); pintarFaq(r.lista); }
+  };
+  main.querySelectorAll('.responder').forEach(b => b.onclick = () => {
+    limpiar();
+    document.getElementById('fPregunta').value = b.dataset.q;
+    document.getElementById('fClaves').value = palabrasClave(b.dataset.q);
+    if ([...document.getElementById('fBarrio').options].some(o => o.value === b.dataset.b)) document.getElementById('fBarrio').value = b.dataset.b;
+    document.getElementById('faqEquipo').scrollIntoView({block: 'start'});
+    document.getElementById('fRespuesta').focus();
+  });
+  if (!main.dataset.faq) main.dataset.faq = '1', main.addEventListener('click', e => {
+    const ed = e.target.closest('#faqLista [data-editar]'), bo = e.target.closest('#faqLista [data-borrarfaq]');
+    if (ed) {
+      const f = faqLista[+ed.dataset.editar]; faqEditando = +ed.dataset.editar;
+      document.getElementById('fPregunta').value = f.pregunta; document.getElementById('fClaves').value = f.claves.join(', ');
+      document.getElementById('fBarrio').value = f.barrio || ''; document.getElementById('fRespuesta').value = f.respuesta;
+      document.getElementById('fRespuesta').focus();
+    }
+    if (bo) {
+      if (!bo.dataset.seguro) { bo.dataset.seguro = '1'; bo.textContent = '¿Seguro? Tocá de nuevo'; return; }
+      api('/api/faq', {accion: 'borrar', indice: +bo.dataset.borrarfaq}).then(r => r.ok && pintarFaq(r.lista));
+    }
+  });
   main.querySelectorAll('.guardar-ctx').forEach(btn => btn.onclick = async () => {
     const ta = main.querySelector(`textarea[data-barrio="${CSS.escape(btn.dataset.barrio)}"]`), res = btn.nextElementSibling;
     btn.disabled = true;
@@ -2098,6 +2172,48 @@ def api_respuestas():
     except Exception as e:
         logger.error(f"Respuestas rapidas: {e}")
         return jsonify({"ok": False, "mensaje": "No se pudo guardar.", "lista": []})
+
+
+FAQ_MAX = 200
+
+
+@app.route('/api/faq', methods=["GET", "POST"])
+def api_faq():
+    """Respuestas que carga el equipo: el bot las usa cuando el mensaje del cliente
+    tiene alguna de las palabras clave (tarda un par de minutos en tomarlas)."""
+    try:
+        lista = _json(_redis("GET", "faq_equipo"), [])
+        if request.method == "GET":
+            return jsonify(lista)
+        d = request.get_json(silent=True) or {}
+        if d.get("accion") == "borrar":
+            i = int(d.get("indice", -1))
+            if 0 <= i < len(lista):
+                quitada = lista.pop(i)
+                logger.info(f"Respuesta del equipo borrada por {_quien()}: {quitada.get('pregunta', '')[:60]}")
+        else:
+            pregunta = str(d.get("pregunta", "")).strip()[:200]
+            respuesta = str(d.get("respuesta", "")).strip()[:1000]
+            claves = [c.strip()[:60] for c in re.split(r"[,;\n]+", str(d.get("claves", ""))) if len(c.strip()) >= 3][:12]
+            barrio = str(d.get("barrio", "")).strip()
+            if barrio and barrio not in portales.cargar():
+                return jsonify({"ok": False, "mensaje": "Barrio inválido."})
+            if not respuesta or not claves:
+                return jsonify({"ok": False, "mensaje": "Escribí la respuesta y al menos una palabra clave (de 3 letras o más)."})
+            if len(lista) >= FAQ_MAX:
+                return jsonify({"ok": False, "mensaje": f"Ya hay {FAQ_MAX} respuestas: borrá alguna primero."})
+            i = d.get("indice")
+            nueva = {"pregunta": pregunta or claves[0], "claves": claves, "respuesta": respuesta, "barrio": barrio,
+                     "por": _quien(), "ts": int(time.time())}
+            if isinstance(i, int) and 0 <= i < len(lista):
+                lista[i] = nueva             # editar
+            else:
+                lista.append(nueva)
+        _redis("SET", "faq_equipo", json.dumps(lista, ensure_ascii=False))
+        return jsonify({"ok": True, "lista": lista, "mensaje": "Guardada. El bot la usa en un par de minutos."})
+    except Exception as e:
+        logger.error(f"Respuestas del equipo: {e}")
+        return jsonify({"ok": False, "mensaje": "No se pudo guardar. Probá de nuevo.", "lista": []})
 
 
 @app.route('/api/contexto', methods=["POST"])
@@ -2831,6 +2947,17 @@ def selftest():
         assert c.post("/api/contexto", headers=hl, json={"barrio": "Campo Madero", "texto": ""}).get_json()["ok"]
         cm = next(x for x in c.get("/api/barrios", headers=auth).get_json()["barrios"] if x["barrio"] == "Campo Madero")
         assert "alta tensión" in cm["contexto"]                                    # vuelve al de siempre
+        # respuestas del equipo (las usa el bot)
+        assert not c.post("/api/faq", headers=hl, json={"respuesta": "x", "claves": "ab"}).get_json()["ok"]   # clave corta
+        r = c.post("/api/faq", headers=hl, json={"pregunta": "¿Mascotas?", "claves": "mascota, perros; gatos",
+                                                 "respuesta": "Sí, se pueden tener mascotas.", "barrio": "CEPE"}).get_json()
+        assert r["ok"] and r["lista"][0]["claves"] == ["mascota", "perros", "gatos"] and r["lista"][0]["por"] == "Luz", r
+        assert not c.post("/api/faq", headers=hl, json={"claves": "pileta", "respuesta": "x", "barrio": "Marte"}).get_json()["ok"]
+        r = c.post("/api/faq", headers=hl, json={"indice": 0, "pregunta": "¿Mascotas?", "claves": "mascota",
+                                                 "respuesta": "Sí, con correa en espacios comunes."}).get_json()
+        assert len(r["lista"]) == 1 and r["lista"][0]["respuesta"].startswith("Sí, con correa")             # editar
+        assert c.get("/api/faq", headers=auth).get_json()[0]["barrio"] == ""
+        assert c.post("/api/faq", headers=hl, json={"accion": "borrar", "indice": 0}).get_json()["lista"] == []
         # delegado hace 3 dias sin resolver: atrasado
         base["deleg:5493418880001"] = json.dumps({"a": "Luz", "estado": "pendiente", "por": "ana", "ts": t0 - 3 * 86400,
                                                   "desde": t0 - 3 * 86400})
