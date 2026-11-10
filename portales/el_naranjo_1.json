@@ -3,6 +3,7 @@
   "nombre_portal": "El Naranjo 1",
   "localidad": "Ibarlucea",
   "datos_al": "16/10/2026",
+  "datos": {"lotes": 92},
   "avance": {
     "gestion": 91,
     "obra": 95,
