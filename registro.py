@@ -145,7 +145,7 @@ def anotar(numero: str, texto_cliente: str | None, respuesta: str | None, *, cli
         _actualizar_ficha(ficha, numero, texto_cliente, respuesta, cliente, tema, extra, ts)
         _r("SET", f"ficha:{numero}", json.dumps(ficha, ensure_ascii=False), "EX", str(TTL))
         if texto_cliente is not None:
-            _contar_dia(numero, ts, era_nuevo)
+            _contar_dia(numero, ts, era_nuevo, bool(extra and extra.get("no_entendido")))
         if extra and extra.get("no_entendido") and texto_cliente:
             barrio = ficha.get("barrio") or ""
             _r("RPUSH", "no_entendidas", json.dumps({"t": int(ts), "b": barrio, "x": texto_cliente[:300]},
@@ -159,11 +159,13 @@ def _dia(ts: float) -> str:
     return datetime.datetime.fromtimestamp(ts, _TZ_AR).strftime("%Y-%m-%d")
 
 
-def _contar_dia(numero: str, ts: float, nuevo: bool):
-    """Contadores del dia: mensajes, clientes distintos y clientes nuevos."""
+def _contar_dia(numero: str, ts: float, nuevo: bool, no_entendido: bool = False):
+    """Contadores del dia: mensajes, clientes distintos, nuevos, no entendidos y por hora."""
     d = _dia(ts)
-    _r("INCR", f"st:{d}:m")
-    _r("EXPIRE", f"st:{d}:m", str(STATS_TTL))
+    hora = datetime.datetime.fromtimestamp(ts, _TZ_AR).hour
+    for k in ["m", f"h{hora:02d}"] + (["ne"] if no_entendido else []):
+        _r("INCR", f"st:{d}:{k}")
+        _r("EXPIRE", f"st:{d}:{k}", str(STATS_TTL))
     if _r("SET", f"st:{d}:c:{numero}", "1", "NX", "EX", str(STATS_TTL)):
         _r("INCR", f"st:{d}:cli")
         _r("EXPIRE", f"st:{d}:cli", str(STATS_TTL))
@@ -176,13 +178,25 @@ def actividad(dias: int = 14, ahora: float | None = None) -> list:
     """[{dia, mensajes, clientes, nuevos}] de los ultimos `dias` dias (hora argentina)."""
     ahora = ahora or time.time()
     fechas = [_dia(ahora - i * 86400) for i in range(dias - 1, -1, -1)]
-    claves = [f"st:{d}:{k}" for d in fechas for k in ("m", "cli", "nuevos")]
+    claves = [f"st:{d}:{k}" for d in fechas for k in ("m", "cli", "nuevos", "ne")]
     vals = _r("MGET", *claves) or [None] * len(claves)
     salida = []
     for i, d in enumerate(fechas):
-        m, c, n = (int(v or 0) for v in vals[i * 3:i * 3 + 3])
-        salida.append({"dia": d, "mensajes": m, "clientes": c, "nuevos": n})
+        m, c, n, ne = (int(v or 0) for v in vals[i * 4:i * 4 + 4])
+        salida.append({"dia": d, "mensajes": m, "clientes": c, "nuevos": n, "no_entendidos": ne})
     return salida
+
+
+def horarios(dias: int = 14, ahora: float | None = None) -> list:
+    """Mensajes de clientes por hora del dia (0 a 23), sumando los ultimos `dias` dias."""
+    ahora = ahora or time.time()
+    fechas = [_dia(ahora - i * 86400) for i in range(dias)]
+    claves = [f"st:{d}:h{h:02d}" for d in fechas for h in range(24)]
+    total = [0] * 24
+    for i in range(0, len(claves), 200):
+        for j, v in enumerate(_r("MGET", *claves[i:i + 200]) or []):
+            total[(i + j) % 24] += int(v or 0)
+    return total
 
 
 def anotar_equipo(numero: str, texto: str, quien: str, ts: float | None = None) -> None:
@@ -363,7 +377,9 @@ def selftest():
     # actividad por dia: mensajes, clientes distintos y nuevos
     act = {x["dia"]: x for x in actividad(3, ahora=t0 + 60)}
     hoy = act[_dia(t0)]
-    assert hoy == {"dia": _dia(t0), "mensajes": 8, "clientes": 5, "nuevos": 5}, hoy
+    assert hoy == {"dia": _dia(t0), "mensajes": 8, "clientes": 5, "nuevos": 5, "no_entendidos": 1}, hoy
+    h = horarios(1, ahora=t0 + 60)
+    assert sum(h) == 8 and h[datetime.datetime.fromtimestamp(t0, _TZ_AR).hour] >= 1, h
     assert len(act) == 3
     # sin Redis o con Redis caido: no rompe
     configurar(lambda *c: (_ for _ in ()).throw(ConnectionError("caido")))

@@ -282,7 +282,7 @@ def resumen(portal: dict, hoy: datetime.date | None = None) -> dict:
                                                for b in bit[:5]],
         "temas": [{"titulo": t.get("titulo", ""), "estado": t.get("estado", "")} for t in portal.get("temas") or []],
         "fotos": len(fs), "ultima_foto": fs[0].get("fecha", "") if fs else "",
-        "en_vivo": _vivo["ultimo_ok"].get(barrio), "alertas": alertas,
+        "en_vivo": _vivo["ultimo_ok"].get(barrio), "alertas": alertas, "contexto": portal.get("contexto", ""),
     }
 
 

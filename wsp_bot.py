@@ -603,13 +603,35 @@ def _foco(p: dict) -> str:
     return " y ".join(nombres)
 
 
+_CONTEXTO_CACHE = {}
+CONTEXTO_CACHE_SEG = 120
+
+
+def _contexto_barrio(p: dict) -> str:
+    """El porque que el bot suma cuando no hay novedades. El equipo lo puede
+    cambiar desde el panel (Redis contexto:<barrio>); si no, el del portal."""
+    nombre = p.get("nombre") or ""
+    propio = ((p.get("portal") or {}).get("contexto") or "").strip()
+    if not (UPSTASH_URL and UPSTASH_TOKEN and nombre):
+        return propio
+    t, valor = _CONTEXTO_CACHE.get(nombre, (0, None))
+    if time.time() - t > CONTEXTO_CACHE_SEG:
+        try:
+            raw = _redis("GET", f"contexto:{nombre}")
+            valor = (json.loads(raw).get("texto") or "").strip() if raw else None
+        except Exception as e:
+            logger.error(f"No se pudo leer el contexto de {nombre}: {e}")
+        _CONTEXTO_CACHE[nombre] = (time.time(), valor)
+    return valor if valor is not None else propio
+
+
 def _sin_novedad(p: dict, estado: dict) -> str:
     veces = estado["sin_novedad"] = estado.get("sin_novedad", 0) + 1
     foco = _foco(p)
     lista = _SIN_NOVEDAD if veces == 1 else _SIN_NOVEDAD_INSISTE
     opciones = [t for t in lista if t != estado.get("ult_sin_novedad")] or lista   # no repetir la misma
     texto = estado["ult_sin_novedad"] = random.choice(opciones)
-    contexto = ((p.get("portal") or {}).get("contexto") or "").strip()
+    contexto = _contexto_barrio(p)
     if contexto and veces % 2 == 1:   # el porque, una vez si y otra no (para no repetirlo igual)
         texto = texto.replace("{foco}", " " + contexto.replace("{", "(").replace("}", ")"))
     var, url = portales.PANELES.get(p.get("nombre"), ("", ""))
@@ -3776,6 +3798,17 @@ def selftest():
         r4 = _sin_novedad({"nombre": "Campo Madero", "portal": po_cm, "obra": po_cm["obra"]}, est_cm)
         r5 = _sin_novedad({"nombre": "Campo Madero", "portal": po_cm, "obra": po_cm["obra"]}, est_cm)
         assert "alta tensión" in r4 and "alta tensión" not in r5 and _es_sin_novedad(r4), (r4, r5)   # el porque
+        # el equipo cambia el porque desde el panel
+        orig = UPSTASH_URL, UPSTASH_TOKEN, _redis
+        globals().update(UPSTASH_URL="http://x", UPSTASH_TOKEN="x",
+                         _redis=lambda *c: json.dumps({"texto": "La EPE pidió una reunión técnica."}) if c[0] == "GET" else 0)
+        _CONTEXTO_CACHE.clear()
+        try:
+            r6 = _sin_novedad({"nombre": "Campo Madero", "portal": po_cm, "obra": po_cm["obra"]}, {})
+            assert "reunión técnica" in r6 and "alta tensión" not in r6, r6
+        finally:
+            globals().update(UPSTASH_URL=orig[0], UPSTASH_TOKEN=orig[1], _redis=orig[2])
+            _CONTEXTO_CACHE.clear()
         for _ in range(30):
             assert _PIDE_AVANCE.search(_n(random.choice(["nada todavía?", "y ahora?", "algo nuevo?", "y?",
                                                           "seguimos igual?"])))

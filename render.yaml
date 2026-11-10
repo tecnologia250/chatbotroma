@@ -58,6 +58,10 @@ services:
         sync: false
       - key: DASHBOARD_PASSWORD
         sync: false
+      # Usuarios del equipo, cada uno con su clave (minimo 8 caracteres): "Luz:clave1, Max:clave2".
+      # Lo que hace cada uno (delegar, notas, mensajes) queda a su nombre y ve "Mis casos".
+      - key: DASHBOARD_EQUIPO
+        sync: false
       # Para contestar y ver fotos, el panel se lo pide al bot (no necesita el token de WhatsApp)
       - key: BOT_URL
         value: https://chatbotroma.onrender.com

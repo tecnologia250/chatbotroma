@@ -47,6 +47,21 @@ UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "").rstrip("/")
 UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
 ADMIN_USER = os.environ.get("DASHBOARD_USER", "")
 ADMIN_PASSWORD = os.environ.get("DASHBOARD_PASSWORD", "")
+
+
+def _leer_equipo(texto: str) -> dict:
+    """DASHBOARD_EQUIPO="Luz:clave1, Max:clave2" -> {"Luz": "clave1", ...}. Cada
+    persona entra con su nombre, y lo que hace queda a su nombre."""
+    salida = {}
+    for parte in re.split(r"[,;\n]+", texto or ""):
+        if ":" in parte:
+            nombre, clave = parte.split(":", 1)
+            if nombre.strip() and len(clave.strip()) >= 8:
+                salida[nombre.strip()] = clave.strip()
+    return salida
+
+
+EQUIPO = _leer_equipo(os.environ.get("DASHBOARD_EQUIPO", ""))
 # Para ver las fotos (boleto, selfie, lo que mande el cliente) y para contestar
 # desde el panel se usa el mismo token y numero del bot.
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
@@ -95,6 +110,13 @@ def _contar(clave: str, ttl: int) -> int:
         return 0
 
 
+def _clave_ok(usuario: str, clave: str) -> bool:
+    if hmac.compare_digest(usuario, ADMIN_USER) and hmac.compare_digest(clave, ADMIN_PASSWORD):
+        return True
+    esperada = EQUIPO.get(usuario)
+    return esperada is not None and hmac.compare_digest(clave, esperada)
+
+
 @app.before_request
 def exigir_login():
     if request.path.startswith("/verificar/"):
@@ -104,8 +126,7 @@ def exigir_login():
     auth = request.authorization
     if auth is not None and _cuantos(f"login_fail:{_ip()}") >= LOGIN_MAX_FALLOS:
         return Response("Demasiados intentos con la clave equivocada. Probá de nuevo en 15 minutos.", 429)
-    ok = auth is not None and hmac.compare_digest(auth.username or "", ADMIN_USER) \
-        and hmac.compare_digest(auth.password or "", ADMIN_PASSWORD)
+    ok = auth is not None and _clave_ok(auth.username or "", auth.password or "")
     if not ok:
         if auth is not None:
             n = _contar(f"login_fail:{_ip()}", LOGIN_BLOQUEO)
@@ -316,6 +337,8 @@ def enviar(numero: str, texto: str, quien: str) -> tuple:
 
 registro.configurar(redis=lambda *c: _redis(*c))
 DELEG_TTL = 365 * 24 * 3600
+DELEG_ATRASO = 48 * 3600        # un caso delegado sin resolver despues de 2 dias, "atrasado"
+NOTAS_MAX = 100
 _TZ_AR = datetime.timezone(datetime.timedelta(hours=-3))
 ESTADOS_DELEG = {"pendiente": "Pendiente", "en_curso": "En curso", "resuelto": "Resuelto"}
 _ORDEN_COLOR = {"rojo": 0, "amarillo": 1, "verde": 2, "gris": 3}
@@ -344,6 +367,8 @@ def fichas() -> list:
         d = _json(dl, None) if dl else None
         sem = registro.semaforo(f, d, ahora)
         temas = sorted((f.get("temas") or {}).items(), key=lambda x: -x[1])[:4]
+        abierto_d = bool(d) and d.get("estado") in ("pendiente", "en_curso")
+        sem["atrasado"] = abierto_d and ahora - (d.get("desde") or d.get("ts") or ahora) > DELEG_ATRASO
         salida.append({"numero": n, "nombre": f.get("nombre") or "", "barrio": f.get("barrio") or "",
                        "lote": f.get("lote") or "", "mz": f.get("mz") or "", "primera": f.get("primera", 0),
                        "ultima": f.get("ultima", 0), "ult_cli": f.get("ult_cli", 0), "ult_txt": f.get("ult_txt", ""),
@@ -374,8 +399,15 @@ def barrios(todas: list | None = None) -> dict:
             b["temas"][t["tema"]] = b["temas"].get(t["tema"], 0) + t["veces"]
     for b in por.values():
         b["temas"] = [{"tema": t, "veces": v} for t, v in sorted(b["temas"].items(), key=lambda x: -x[1])[:5]]
-    for r in lista:
+    try:
+        propios = _mget([f"contexto:{r['barrio']}" for r in lista]) if lista and (UPSTASH_URL and UPSTASH_TOKEN) else []
+    except Exception:
+        propios = []
+    for r, raw in zip(lista, propios or [None] * len(lista), strict=False):
         r["charlas"] = por.pop(r["barrio"], None)
+        c = _json(raw, None) if raw else None
+        if c:
+            r["contexto"], r["contexto_por"], r["contexto_ts"] = c.get("texto", ""), c.get("por", ""), c.get("ts")
     try:
         no_ent = [_json(x, {}) for x in (_redis("LRANGE", "no_entendidas", "-40", "-1") or [])][::-1]
     except Exception:
@@ -388,7 +420,8 @@ def barrios(todas: list | None = None) -> dict:
            "semana": sum(1 for f in todas if ahora - (f["ult_cli"] or 0) < 7 * 86400),
            "rojo": sum(1 for f in todas if f["color"] == "rojo"),
            "reunion": sum(1 for f in todas if f["reunion"]),
-           "delegados": sum(1 for f in todas if (f["deleg"] or {}).get("estado") in ("pendiente", "en_curso"))}
+           "delegados": sum(1 for f in todas if (f["deleg"] or {}).get("estado") in ("pendiente", "en_curso")),
+           "atrasados": sum(1 for f in todas if f.get("atrasado"))}
     return {"barrios": lista, "otros": por, "no_entendidas": no_ent, "kpi": kpi, "publicado": pub.get("t")}
 
 
@@ -411,8 +444,16 @@ def inicio() -> dict:
     except Exception as e:
         logger.error(f"Actividad: {e}")
         act = []
-    atender = [f for f in todas if f["color"] in ("rojo", "amarillo")][:12]
-    return {"kpi": b["kpi"], "actividad": act, "atender": atender,
+    atender = [f for f in todas if f["color"] in ("rojo", "amarillo") or f.get("atrasado")][:12]
+    semana = act[-7:]
+    m, ne = sum(x["mensajes"] for x in semana), sum(x.get("no_entendidos", 0) for x in semana)
+    b["kpi"]["entendio"] = round(100 * (m - ne) / m) if m else None
+    try:
+        horas = registro.horarios(14) if (UPSTASH_URL and UPSTASH_TOKEN) else []
+    except Exception as e:
+        logger.error(f"Horarios: {e}")
+        horas = []
+    return {"kpi": b["kpi"], "actividad": act, "atender": atender, "horarios": horas,
             "barrios": [{k: x.get(k) for k in ("barrio", "nombre", "gestion", "obra", "etapa", "alertas", "dias_novedad",
                                                "novedad", "charlas")} for x in b["barrios"]],
             "temas": [{"tema": t, "veces": v} for t, v in sorted(temas.items(), key=lambda x: -x[1])[:8]],
@@ -476,7 +517,7 @@ def delegar(numero: str, a: str, nota: str, estado: str, quien: str) -> tuple:
 def responsables() -> list:
     """Nombres a los que ya se delego algo (para sugerirlos)."""
     raw = _redis("LRANGE", "delegaciones", "-200", "-1") or []
-    return sorted({_json(x, {}).get("a", "") for x in raw} - {""})
+    return sorted(({_json(x, {}).get("a", "") for x in raw} | set(EQUIPO)) - {""})
 
 
 # ------------------------------------------------------------ envios fuera de la IA
@@ -799,7 +840,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
   .fila-at:hover { background: #f5f6f6; }
   .fila-at .sub { grid-column: 2 / 4; margin: 0; font-size: 12.5px; }
   .fila-at .hora { grid-row: 1; grid-column: 3; font-size: 12px; color: var(--suave); }
-  .fila-at b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fila-at .nom-at { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .temas { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
   .tema-fila { display: grid; grid-template-columns: 140px 1fr 32px; gap: 8px; align-items: center; font-size: 13px; }
   .tema-fila.resp { cursor: pointer; }
@@ -811,6 +852,21 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
   .mb-num { display: flex; gap: 14px; font-size: 13px; margin-bottom: 4px; }
   .mini-barrio .sub { margin: 0; font-size: 12.5px; }
   .mini-barrio .alerta { font-size: 12px; padding: 2px 6px; }
+  .rapidas { display: flex; gap: 6px; overflow-x: auto; padding: 6px 12px 0; background: var(--bot); }
+  .rapidas .filtro { white-space: nowrap; background: #fff; }
+  .rapidas .guardar-rapida { color: var(--suave); }
+  .nota { border-top: 1px solid var(--borde); padding: 6px 0; font-size: 14px; white-space: pre-wrap; }
+  .nota:first-child { border-top: none; }
+  .nota .sub { display: block; margin: 0; font-size: 12px; }
+  .kpi small { font-size: 12px; font-weight: 600; }
+  div.kpi { cursor: default; }
+  @media print {
+    .lado, .no-imprimir, .volver, .reinicio, #volver { display: none !important; }
+    .app, body { display: block !important; height: auto !important; overflow: visible !important; background: #fff; }
+    .charla { display: block !important; height: auto !important; }
+    .envios { overflow: visible !important; padding: 0 !important; }
+    .tarjeta, .kpi { box-shadow: none !important; border: 1px solid #ddd; break-inside: avoid; }
+  }
   .lado-envios button { margin-top: 10px; }
   @media (max-width: 760px) {
     .app { grid-template-columns: 1fr; }
@@ -847,6 +903,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         <button type="button" class="filtro" data-f="amarillo">Amarillo</button>
         <button type="button" class="filtro" data-f="reunion">Quieren reunión</button>
         <button type="button" class="filtro" data-f="deleg">Delegados</button>
+        <button type="button" class="filtro" data-f="mios">Mis casos</button>
         <button type="button" class="filtro" data-f="todos">Todos</button>
       </div>
       <div class="buscar fila-sem">
@@ -973,12 +1030,14 @@ function pintarCharla(alFinal) {
     </div>
     ${aviso}
     <div class="mensajes" id="mensajes">${html || '<div class="vacio">Sin mensajes.</div>'}</div>
+    ${c.puede_escribir ? '<div class="rapidas" id="rapidas"></div>' : ''}
     <div class="escribir">
       ${c.puede_escribir
         ? '<textarea id="texto" rows="1" title="Enter envía · Shift+Enter baja de línea" placeholder="Escribí un mensaje"></textarea><button type="button" id="enviar">Enviar</button>'
         : '<button type="button" id="usarPlantilla" style="margin-left:auto">Mandar una plantilla</button>'}
     </div>
     <div class="estado-envio" id="estadoEnvio"></div>`;
+  pintarRapidas();
   const nb = document.getElementById('mensajes');
   if (abajo) {
     nb.scrollTop = nb.scrollHeight;
@@ -1089,6 +1148,7 @@ function pasaFiltro(c) {
     case 'rojo': case 'amarillo': return c.color === filtroSem;
     case 'reunion': return c.reunion;
     case 'deleg': return abiertoDeleg;
+    case 'mios': return abiertoDeleg && (d.a || '').toLowerCase() === (yo.nombre || '').toLowerCase();
     default: return true;
   }
 }
@@ -1104,7 +1164,8 @@ function pintarSemaforo(error) {
   }
   box.innerHTML = vis.map(c => {
     const d = c.deleg || {};
-    const chip = ['pendiente', 'en_curso'].includes(d.estado) ? `<span class="chip">${esc(d.a)}</span>` : '';
+    const chip = (['pendiente', 'en_curso'].includes(d.estado) ? `<span class="chip">${esc(d.a)}</span>` : '') +
+                 (c.atrasado ? '<span class="chip baja">Atrasado</span>' : '');
     const mot = c.motivos[0] || (c.color === 'verde' ? 'Sin alertas' : '');
     return `<div class="item${fichaAbierta === c.numero ? ' activo' : ''}" data-n="${esc(c.numero)}">
       <span class="nom"><span class="punto ${esc(c.color)}"></span>${esc(nomSem(c))}${chip}</span><span class="hora">${esc(cuando(c.ult_cli || c.ultima))}</span>
@@ -1161,7 +1222,7 @@ async function pintarFicha(cargarHist) {
       <div class="tarjeta">
         <h3>Delegar</h3>
         <p class="sub">Asigná este cliente a alguien del equipo para que lo contacte. Cuando lo resuelvan, marcalo como resuelto y vuelve a verde.</p>
-        ${d.estado ? `<p class="sub">Ahora: <b>${esc(EST_DELEG[d.estado])}</b>${d.a ? ' · ' + esc(d.a) : ''} · lo cargó ${esc(d.por)} el ${esc(new Date(d.ts * 1000).toLocaleDateString('es-AR'))}</p>` : ''}
+        ${d.estado ? `<p class="sub">Ahora: <b>${esc(EST_DELEG[d.estado])}</b>${d.a ? ' · ' + esc(d.a) : ''} · lo cargó ${esc(d.por)} el ${esc(new Date(d.ts * 1000).toLocaleDateString('es-AR'))}${c.atrasado ? ' · <span class="mal">lleva más de 2 días sin resolverse</span>' : ''}</p>` : ''}
         <label for="dA">A quién</label>
         <input type="text" id="dA" list="responsables" maxlength="60" value="${esc(d.estado === 'resuelto' ? '' : (d.a || ''))}" placeholder="Nombre de quien lo atiende">
         <datalist id="responsables">${responsablesLista.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
@@ -1171,6 +1232,13 @@ async function pintarFicha(cargarHist) {
         <textarea id="dNota" maxlength="1000" placeholder="Qué necesita, qué se habló">${esc(d.estado === 'resuelto' ? '' : (d.nota || ''))}</textarea>
         <div class="acciones"><button type="button" id="dGuardar">Guardar</button></div>
         <div class="resultado" id="dGuardarRes"></div>
+      </div>
+      <div class="tarjeta">
+        <h3>Notas del equipo</h3>
+        <p class="sub">Solo las ve el equipo. Por ejemplo: "lo llamé, quedó en mandar el comprobante".</p>
+        <textarea id="notaTexto" maxlength="2000" placeholder="Escribí una nota"></textarea>
+        <div class="acciones"><button type="button" id="notaGuardar">Agregar nota</button><span class="resultado" id="notaRes"></span></div>
+        <div id="notasLista" style="margin-top:8px"><p class="sub">Cargando…</p></div>
       </div>
       <div class="tarjeta">
         <h3>Toda la charla</h3>
@@ -1194,6 +1262,13 @@ async function pintarFicha(cargarHist) {
       if (box) box.innerHTML = `<span class="${r.ok ? 'ok' : 'mal'}">${esc(r.ok ? 'Guardado: ' + r.mensaje : r.mensaje)}</span>`;
     } catch (e) { res.innerHTML = '<span class="mal">No se pudo guardar.</span>'; }
     const b2 = document.getElementById('dGuardar'); if (b2) b2.disabled = false;
+  };
+  cargarNotas(c.numero);
+  document.getElementById('notaGuardar').onclick = async () => {
+    const ta = document.getElementById('notaTexto'), res = document.getElementById('notaRes');
+    if (!ta.value.trim()) { res.textContent = 'Escribí la nota.'; return; }
+    const r = await api('/api/nota', {numero: c.numero, texto: ta.value});
+    if (r.ok) { ta.value = ''; res.textContent = ''; cargarNotas(c.numero); } else res.textContent = r.mensaje;
   };
   if (cargarHist || !yaHist) {
     let h = [];
@@ -1263,6 +1338,10 @@ function pintarBarrios() {
         <div class="dato">Quieren reunión<b>${esc(ch.reunion || 0)}</b></div>
       </div>
       <label>Lo que más preguntan</label><div>${temas}</div>
+      <label for="ctx-${esc(b.barrio.replace(/\W/g, ''))}">Qué explica el bot cuando no hay novedades</label>
+      <p class="sub" style="margin:0 0 6px">Se suma a la respuesta cuando un cliente pregunta por avances y no hay nada nuevo. Sin fechas ni plazos. Vacío: el bot solo dice en qué se está trabajando.${b.contexto_por ? ' Último cambio: ' + esc(b.contexto_por) + '.' : ''}</p>
+      <textarea id="ctx-${esc(b.barrio.replace(/\W/g, ''))}" maxlength="700" data-barrio="${esc(b.barrio)}">${esc(b.contexto || '')}</textarea>
+      <div class="acciones"><button type="button" class="guardar-ctx" data-barrio="${esc(b.barrio)}">Guardar</button><span class="resultado"></span></div>
     </div>`;
   }).join('');
   const noEnt = (infoBarrios.no_entendidas || []).map(x => `<li>${esc(x.x)} <span class="sub">(${esc(x.b || 'sin barrio')}, ${esc(cuando(x.t))})</span></li>`).join('');
@@ -1290,6 +1369,15 @@ function pintarBarrios() {
     </div>`;
   document.getElementById('volver').onclick = () => document.getElementById('app').classList.remove('abierta');
   document.getElementById('refrescarBarrios').onclick = () => cargarInfoBarrios(true);
+  main.querySelectorAll('.guardar-ctx').forEach(btn => btn.onclick = async () => {
+    const ta = main.querySelector(`textarea[data-barrio="${CSS.escape(btn.dataset.barrio)}"]`), res = btn.nextElementSibling;
+    btn.disabled = true;
+    try {
+      const r = await api('/api/contexto', {barrio: btn.dataset.barrio, texto: ta.value});
+      res.innerHTML = `<span class="${r.ok ? 'ok' : 'mal'}">${esc(r.mensaje)}</span>`;
+    } catch (e) { res.innerHTML = '<span class="mal">No se pudo guardar.</span>'; }
+    btn.disabled = false;
+  });
 }
 
 // ---------------------------------------------------------------- Envíos
@@ -1387,6 +1475,15 @@ async function irAEnvios(numero) {
         <div id="difLista"><p class="sub">Cargando…</p></div>
       </div>
 
+      <div class="tarjeta">
+        <h3>Respuestas rápidas</h3>
+        <p class="sub">Textos que el equipo usa seguido. En una charla aparecen arriba de la caja para escribir. {nombre} se cambia por el nombre del cliente.</p>
+        <div id="rapLista"></div>
+        <label for="rapTitulo">Nombre corto</label><input type="text" id="rapTitulo" maxlength="60" placeholder="Ej: Pedido de comprobante">
+        <label for="rapTexto">Texto</label><textarea id="rapTexto" maxlength="1500" placeholder="Hola {nombre}, ..."></textarea>
+        <div class="acciones"><button type="button" id="rapGuardar">Guardar respuesta</button><span class="resultado" id="rapRes"></span></div>
+      </div>
+
       <div class="tarjeta reglas">
         <h3 style="color:var(--texto)">Reglas de WhatsApp</h3>
         <ul>
@@ -1418,7 +1515,14 @@ async function irAEnvios(numero) {
   document.getElementById('dProbar').onclick = () => difundir(true);
   document.getElementById('dEnviar').onclick = () => difundir(false);
   if (numero) document.getElementById('iPlantilla').focus();
-  cargarEstado(); cargarPlantillas(); cargarBarrios(); cargarDifusiones();
+  cargarEstado(); cargarPlantillas(); cargarBarrios(); cargarDifusiones(); pintarRapidas();
+  document.getElementById('rapGuardar').onclick = async () => {
+    const res = document.getElementById('rapRes');
+    const r = await api('/api/respuestas', {accion: 'agregar', titulo: document.getElementById('rapTitulo').value,
+                                            texto: document.getElementById('rapTexto').value});
+    if (r.ok) { respuestasRapidas = r.lista; pintarRapidas(); document.getElementById('rapTitulo').value = ''; document.getElementById('rapTexto').value = ''; res.innerHTML = '<span class="ok">Guardada.</span>'; }
+    else res.innerHTML = `<span class="mal">${esc(r.mensaje)}</span>`;
+  };
 }
 
 async function cargarEstado() {
@@ -1597,12 +1701,18 @@ function diaCorto(iso) {
   return f.toLocaleDateString('es-AR', {weekday: 'short'}).replace('.', '') + ' ' + d + '/' + m;
 }
 
+function pasoLindo(x) {           // 1, 2, 5, 10, 20, 25, 50, 100…
+  const p = Math.pow(10, Math.floor(Math.log10(Math.max(x, 1))));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= x) return Math.max(1, Math.round(m * p));
+  return 10 * p;
+}
+
 function graficoActividad(act) {
   if (!act.length) return '<p class="sub">Todavía no hay datos de actividad.</p>';
   const W = 640, H = 170, izq = 28, abajo = 22, arriba = 10;
   const max = Math.max(4, ...act.map(x => x.clientes));
-  const paso = Math.ceil(max / 4);
-  const tope = paso * 4;
+  const paso = pasoLindo(max / 4);
+  const tope = paso * Math.ceil(max / paso);
   const ancho = (W - izq) / act.length, barra = Math.max(6, ancho - 2 - Math.min(14, ancho * 0.35));
   const y = v => arriba + (H - arriba - abajo) * (1 - v / tope);
   let g = '';
@@ -1662,9 +1772,10 @@ function pintarInicio() {
   const semana = act.slice(-7);
   const totMsg = semana.reduce((s, x) => s + x.mensajes, 0), totNuevos = semana.reduce((s, x) => s + x.nuevos, 0);
   const atender = (d.atender || []).map(c => {
-    const del = c.deleg && ['pendiente', 'en_curso'].includes(c.deleg.estado) ? `<span class="chip">${esc(c.deleg.a)}</span>` : '';
+    const del = (c.deleg && ['pendiente', 'en_curso'].includes(c.deleg.estado) ? `<span class="chip">${esc(c.deleg.a)}</span>` : '') +
+                (c.atrasado ? '<span class="chip baja">Atrasado</span>' : '');
     return `<div class="fila-at" data-n="${esc(c.numero)}"><span class="punto ${esc(c.color)}"></span>
-      <b>${esc(nomSem(c))}</b>${del}<span class="sub">${esc(c.barrio || 'Sin identificar')} · ${esc(c.motivos[0] || '')}</span>
+      <span class="nom-at"><b>${esc(nomSem(c))}</b>${del}</span><span class="sub">${esc(c.barrio || 'Sin identificar')} · ${esc(c.motivos[0] || '')}</span>
       <span class="hora">${esc(cuando(c.ult_cli))}</span></div>`;
   }).join('') || '<p class="sub">Nadie para atender por ahora.</p>';
   const bars = (d.barrios || []).map(b => {
@@ -1688,7 +1799,8 @@ function pintarInicio() {
     <div class="barra">
       <button class="volver" id="volver" type="button" aria-label="Volver">‹</button>
       <div class="quien"><b>Inicio</b><span>Resumen al ${esc(new Date().toLocaleString('es-AR', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}))}</span></div>
-      <button type="button" class="gris" id="refrescarInicio">Actualizar</button>
+      <button type="button" class="gris no-imprimir" id="imprimirInicio" title="Imprimir o guardar en PDF">Imprimir</button>
+      <button type="button" class="gris no-imprimir" id="refrescarInicio" style="margin-left:6px">Actualizar</button>
     </div>
     <div class="envios">
       ${d.error ? `<p class="mal">${esc(d.error)}</p>` : ''}
@@ -1698,12 +1810,18 @@ function pintarInicio() {
         <button type="button" class="kpi" data-ir="todos">Clientes con charla<b>${esc(k.clientes ?? 0)}</b></button>
         <button type="button" class="kpi ${k.rojo ? 'kpi-rojo' : ''}" data-ir="rojo">En rojo<b>${esc(k.rojo ?? 0)}</b></button>
         <button type="button" class="kpi" data-ir="reunion">Quieren reunión<b>${esc(k.reunion ?? 0)}</b></button>
-        <button type="button" class="kpi" data-ir="deleg">Delegados abiertos<b>${esc(k.delegados ?? 0)}</b></button>
+        <button type="button" class="kpi ${k.atrasados ? 'kpi-rojo' : ''}" data-ir="deleg">Delegados abiertos<b>${esc(k.delegados ?? 0)}${k.atrasados ? ` <small>(${k.atrasados} atrasados)</small>` : ''}</b></button>
+        <div class="kpi" title="Porcentaje de mensajes de esta semana que el bot supo contestar">El bot entendió<b>${k.entendio === null || k.entendio === undefined ? '—' : k.entendio + '%'}</b></div>
       </div>
       <div class="tarjeta">
         <h3>Clientes que escribieron por día</h3>
         <p class="sub">Últimos 14 días. Esta semana: ${totMsg} mensajes y ${totNuevos} ${totNuevos === 1 ? 'cliente nuevo' : 'clientes nuevos'}. Tocá o pasá el mouse por una barra para ver el detalle.</p>
         ${graficoActividad(act)}
+      </div>
+      <div class="tarjeta">
+        <h3>A qué hora escriben</h3>
+        <p class="sub">Mensajes de clientes por hora, sumando las últimas dos semanas. Sirve para saber cuándo conviene tener a alguien mirando el panel.</p>
+        ${graficoHorarios(d.horarios)}
       </div>
       <div class="dos-col">
         <div class="tarjeta">
@@ -1735,6 +1853,7 @@ function pintarInicio() {
     </div>`;
   document.getElementById('volver').onclick = () => document.getElementById('app').classList.remove('abierta');
   document.getElementById('refrescarInicio').onclick = irAInicio;
+  document.getElementById('imprimirInicio').onclick = () => window.print();
   document.getElementById('verSemaforo').onclick = () => irASemaforo('atender');
   main.querySelectorAll('.kpi[data-ir]').forEach(b => b.onclick = () => irASemaforo(b.dataset.ir));
   main.querySelectorAll('.fila-at').forEach(f => f.onclick = () => abrirFicha(f.dataset.n));
@@ -1751,6 +1870,95 @@ function pintarInicio() {
 }
 
 document.getElementById('irInicio').addEventListener('click', () => { pestana('chats'); irAInicio(); });
+
+
+// ---------------------------------------------------------------- Yo, respuestas rápidas, notas, horarios
+let yo = {nombre: '', equipo: []}, respuestasRapidas = [];
+api('/api/yo').then(r => { yo = r; }).catch(() => {});
+
+async function cargarRapidas() {
+  try { respuestasRapidas = await api('/api/respuestas'); } catch (e) { respuestasRapidas = []; }
+  pintarRapidas();
+}
+
+function pintarRapidas() {
+  const box = document.getElementById('rapidas');
+  if (box) {
+    box.innerHTML = (respuestasRapidas || []).map((r, i) => `<button type="button" class="filtro" data-i="${i}" title="${esc(r.texto)}">${esc(r.titulo)}</button>`).join('') +
+      '<button type="button" class="filtro guardar-rapida" title="Guardar lo que escribiste como respuesta rápida">+ Guardar como respuesta rápida</button>';
+  }
+  const lista = document.getElementById('rapLista');
+  if (lista) {
+    lista.innerHTML = (respuestasRapidas || []).map((r, i) => `<div class="dif"><b>${esc(r.titulo)}</b> <span class="sub">(${esc(r.por || '')})</span>
+      <div style="white-space:pre-wrap;margin:4px 0">${esc(r.texto)}</div><button type="button" class="gris" data-borrar="${i}">Borrar</button></div>`).join('') ||
+      '<p class="sub">Todavía no hay respuestas guardadas.</p>';
+  }
+}
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('#rapidas button');
+  if (b) {
+    const ta = document.getElementById('texto');
+    if (!ta) return;
+    if (b.classList.contains('guardar-rapida')) {
+      const texto = ta.value.trim();
+      const est = document.getElementById('estadoEnvio');
+      if (!texto) { est.textContent = 'Escribí primero el texto que querés guardar.'; return; }
+      const r = await api('/api/respuestas', {accion: 'agregar', texto});
+      if (r.ok) { respuestasRapidas = r.lista; pintarRapidas(); est.textContent = 'Guardada como respuesta rápida.'; }
+      else est.textContent = r.mensaje;
+      return;
+    }
+    const r = respuestasRapidas[+b.dataset.i];
+    if (r) {
+      const c = chats.find(x => x.numero === abierto);
+      const nombre = c && c.nombre ? c.nombre.split(' ')[0] : '';
+      ta.value = r.texto.replaceAll('{nombre}', nombre);
+      ta.focus(); ta.dispatchEvent(new Event('input'));
+    }
+    return;
+  }
+  const borrar = e.target.closest('#rapLista [data-borrar]');
+  if (borrar) {
+    if (!borrar.dataset.seguro) { borrar.dataset.seguro = '1'; borrar.textContent = '¿Seguro? Tocá de nuevo'; return; }
+    const r = await api('/api/respuestas', {accion: 'borrar', indice: +borrar.dataset.borrar});
+    if (r.ok) { respuestasRapidas = r.lista; pintarRapidas(); }
+  }
+});
+
+async function cargarNotas(numero) {
+  let notas = [];
+  try { notas = await api('/api/notas/' + encodeURIComponent(numero)); } catch (e) { notas = []; }
+  const box = document.getElementById('notasLista');
+  if (!box || fichaAbierta !== numero) return;
+  box.innerHTML = notas.slice().reverse().map(n => `<div class="nota"><span class="sub">${esc(n.por)} · ${esc(dia(n.t))} ${esc(hora(n.t))}</span><div>${esc(n.x)}</div></div>`).join('') ||
+    '<p class="sub">Sin notas todavía.</p>';
+}
+
+function graficoHorarios(h) {
+  if (!h || !h.length || !h.some(Boolean)) return '<p class="sub">Todavía no hay datos de horarios.</p>';
+  const W = 640, H = 130, izq = 28, abajo = 20, arriba = 8;
+  const max = Math.max(...h), paso = pasoLindo(max / 3), tope = paso * Math.ceil(max / paso);
+  const ancho = (W - izq) / 24, barra = ancho - 4;
+  const y = v => arriba + (H - arriba - abajo) * (1 - v / tope);
+  let g = '';
+  for (let v = 0; v <= tope; v += paso)
+    g += `<line x1="${izq}" x2="${W}" y1="${y(v)}" y2="${y(v)}" class="grilla"/><text x="${izq - 6}" y="${y(v) + 4}" class="eje" text-anchor="end">${v}</text>`;
+  h.forEach((v, i) => {
+    const x0 = izq + i * ancho + 2, y0 = y(v), base = H - abajo, alto = base - y0, r = Math.min(4, alto / 2, barra / 2);
+    const camino = alto > 0 ? `M${x0},${base} V${y0 + r} Q${x0},${y0} ${x0 + r},${y0} H${x0 + barra - r} Q${x0 + barra},${y0} ${x0 + barra},${y0 + r} V${base} Z` : '';
+    g += `<g class="col" data-info="${i}:00 a ${i}:59 h: ${v} ${v === 1 ? 'mensaje' : 'mensajes'}"><rect x="${izq + i * ancho}" y="${arriba}" width="${ancho}" height="${H - arriba}" class="hit"/>${camino ? `<path d="${camino}" class="bar"/>` : ''}</g>`;
+    if (i % 3 === 0) g += `<text x="${izq + i * ancho + ancho / 2}" y="${H - 5}" class="eje" text-anchor="middle">${i}h</text>`;
+  });
+  g += `<line x1="${izq}" x2="${W}" y1="${H - abajo}" y2="${H - abajo}" class="base"/>`;
+  const pico = h.indexOf(max);
+  return `<p class="sub">El horario con más mensajes es de ${pico} a ${pico + 1} h.</p><div class="grafico"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Mensajes por hora del día">${g}</svg><div class="tip" hidden></div></div>`;
+}
+
+setInterval(() => {
+  if (document.visibilityState === 'visible' && !abierto && !fichaAbierta && document.getElementById('refrescarInicio')) irAInicio();
+}, 120000);
+cargarRapidas();
 
 setInterval(() => { if (abierto && document.visibilityState === 'visible') cargar(); }, 15000);
 setInterval(() => { if (document.visibilityState === 'visible') cargarSemaforo(); }, 60000);
@@ -1824,6 +2032,94 @@ def api_clientes_csv():
     nombre = f"clientes-semaforo-{datetime.datetime.now(_TZ_AR).strftime('%Y-%m-%d')}.csv"
     return Response(clientes_csv(), mimetype="text/csv; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{nombre}"', "Cache-Control": "no-store"})
+
+
+@app.route('/api/yo')
+def api_yo():
+    return jsonify({"nombre": _quien(), "equipo": sorted(set(EQUIPO) | ({ADMIN_USER} if ADMIN_USER else set()))})
+
+
+@app.route('/api/notas/<numero>')
+def api_notas(numero):
+    if not re.fullmatch(r"\d{8,15}", numero):
+        return jsonify([])
+    try:
+        return jsonify([_json(x, {}) for x in (_redis("LRANGE", f"notas:{numero}", str(-NOTAS_MAX), "-1") or [])])
+    except Exception as e:
+        logger.error(f"Notas: {e}")
+        return jsonify([])
+
+
+@app.route('/api/nota', methods=["POST"])
+def api_nota():
+    d = request.get_json(silent=True) or {}
+    numero, texto = re.sub(r"\D", "", str(d.get("numero", ""))), str(d.get("texto", "")).strip()[:2000]
+    if not re.fullmatch(r"\d{8,15}", numero) or not texto:
+        return jsonify({"ok": False, "mensaje": "Escribí la nota."})
+    try:
+        _redis("RPUSH", f"notas:{numero}", json.dumps({"t": int(time.time()), "por": _quien(), "x": texto},
+                                                       ensure_ascii=False))
+        _redis("LTRIM", f"notas:{numero}", str(-NOTAS_MAX), "-1")
+        _redis("EXPIRE", f"notas:{numero}", str(registro.TTL))
+    except Exception as e:
+        logger.error(f"Nota: {e}")
+        return jsonify({"ok": False, "mensaje": "No se pudo guardar. Probá de nuevo."})
+    return jsonify({"ok": True})
+
+
+RESPUESTAS_MAX = 40
+
+
+def _respuestas() -> list:
+    return _json(_redis("GET", "respuestas_rapidas"), [])
+
+
+@app.route('/api/respuestas', methods=["GET", "POST"])
+def api_respuestas():
+    try:
+        lista = _respuestas()
+        if request.method == "GET":
+            return jsonify(lista)
+        d = request.get_json(silent=True) or {}
+        if d.get("accion") == "borrar":
+            i = int(d.get("indice", -1))
+            if 0 <= i < len(lista):
+                lista.pop(i)
+        else:
+            texto = str(d.get("texto", "")).strip()[:1500]
+            titulo = (str(d.get("titulo", "")).strip() or texto[:40])[:60]
+            if not texto:
+                return jsonify({"ok": False, "mensaje": "Escribí el texto de la respuesta."})
+            if len(lista) >= RESPUESTAS_MAX:
+                return jsonify({"ok": False, "mensaje": f"Hay {RESPUESTAS_MAX} guardadas: borrá alguna primero."})
+            lista.append({"titulo": titulo, "texto": texto, "por": _quien()})
+        _redis("SET", "respuestas_rapidas", json.dumps(lista, ensure_ascii=False))
+        return jsonify({"ok": True, "lista": lista})
+    except Exception as e:
+        logger.error(f"Respuestas rapidas: {e}")
+        return jsonify({"ok": False, "mensaje": "No se pudo guardar.", "lista": []})
+
+
+@app.route('/api/contexto', methods=["POST"])
+def api_contexto():
+    """Lo que el bot explica cuando un cliente de ese barrio pregunta y no hay
+    novedades. Vacio = vuelve al texto de siempre."""
+    d = request.get_json(silent=True) or {}
+    barrio, texto = str(d.get("barrio", "")), str(d.get("texto", "")).strip()[:700]
+    if barrio not in portales.cargar():
+        return jsonify({"ok": False, "mensaje": "Barrio inválido."})
+    try:
+        if texto:
+            _redis("SET", f"contexto:{barrio}", json.dumps({"texto": texto, "por": _quien(), "ts": int(time.time())},
+                                                          ensure_ascii=False))
+        else:
+            _redis("DEL", f"contexto:{barrio}")
+    except Exception as e:
+        logger.error(f"Contexto: {e}")
+        return jsonify({"ok": False, "mensaje": "No se pudo guardar."})
+    logger.info(f"Contexto de {barrio} cambiado por {_quien()}")
+    return jsonify({"ok": True, "mensaje": "Guardado. El bot lo usa en un par de minutos." if texto else
+                    "Listo: el bot vuelve al texto de siempre."})
 
 
 @app.route('/api/barrios')
@@ -2504,6 +2800,44 @@ def selftest():
         assert csv.headers["Content-Disposition"].startswith("attachment") and texto.startswith("\ufeff\"Teléfono\";")
         assert "\"54 9 341 888-0000\"" in texto and "\"'=HYPERLINK(1)\"" in texto and texto.count("\r\n") >= 5, texto
         assert c.get("/api/clientes.csv").status_code == 401                      # con usuario y clave
+        # usuarios del equipo: cada uno entra con su nombre y lo que hace queda a su nombre
+        global EQUIPO
+        EQUIPO = _leer_equipo("Luz:clave-de-luz, Max:corta, :sinnombre")
+        assert EQUIPO == {"Luz": "clave-de-luz"}                                   # clave corta: no
+        luz = {"Authorization": "Basic " + base64.b64encode("Luz:clave-de-luz".encode()).decode()}
+        hl = dict(luz, **{"X-Panel": "1"})
+        assert c.get("/api/yo", headers=luz).get_json()["nombre"] == "Luz"
+        assert c.get("/api/yo", headers={"Authorization": "Basic " + base64.b64encode(b"Luz:otra").decode()}
+                     ).status_code == 401
+        assert "Luz" in c.get("/api/semaforo", headers=auth).get_json()["responsables"]
+        # notas internas
+        assert not c.post("/api/nota", headers=hl, json={"numero": "5493418880000", "texto": " "}).get_json()["ok"]
+        assert c.post("/api/nota", headers=hl, json={"numero": "5493418880000", "texto": "La llamé"}).get_json()["ok"]
+        notas = c.get("/api/notas/5493418880000", headers=auth).get_json()
+        assert notas[-1]["x"] == "La llamé" and notas[-1]["por"] == "Luz"
+        # respuestas rapidas
+        r = c.post("/api/respuestas", headers=hl, json={"accion": "agregar", "texto": "Hola {nombre}, te escribo por"}).get_json()
+        assert r["ok"] and r["lista"][0]["titulo"].startswith("Hola") and r["lista"][0]["por"] == "Luz"
+        assert c.get("/api/respuestas", headers=auth).get_json()[0]["texto"].endswith("por")
+        assert c.post("/api/respuestas", headers=hl, json={"accion": "borrar", "indice": 0}).get_json()["lista"] == []
+        assert not c.post("/api/respuestas", headers=hl, json={"accion": "agregar", "texto": ""}).get_json()["ok"]
+        # lo que explica el bot cuando no hay novedades, editable por barrio
+        assert not c.post("/api/contexto", headers=hl, json={"barrio": "Inventado", "texto": "x"}).get_json()["ok"]
+        assert c.post("/api/contexto", headers=hl, json={"barrio": "Campo Madero", "texto": "La EPE pidió una reunión."}
+                      ).get_json()["ok"]
+        base.pop("barrios:resumen", None)
+        cm = next(x for x in c.get("/api/barrios", headers=auth).get_json()["barrios"] if x["barrio"] == "Campo Madero")
+        assert cm["contexto"] == "La EPE pidió una reunión." and cm["contexto_por"] == "Luz", cm
+        assert c.post("/api/contexto", headers=hl, json={"barrio": "Campo Madero", "texto": ""}).get_json()["ok"]
+        cm = next(x for x in c.get("/api/barrios", headers=auth).get_json()["barrios"] if x["barrio"] == "Campo Madero")
+        assert "alta tensión" in cm["contexto"]                                    # vuelve al de siempre
+        # delegado hace 3 dias sin resolver: atrasado
+        base["deleg:5493418880001"] = json.dumps({"a": "Luz", "estado": "pendiente", "por": "ana", "ts": t0 - 3 * 86400,
+                                                  "desde": t0 - 3 * 86400})
+        ini = c.get("/api/inicio", headers=luz).get_json()
+        assert ini["kpi"]["atrasados"] == 1 and any(x["numero"] == "5493418880001" for x in ini["atender"])
+        assert len(ini["horarios"]) == 24 and ini["kpi"]["entendio"] == 100, ini["kpi"]
+        EQUIPO = {}
         # el mensaje del equipo queda en el historial completo y cuenta como atendido
         registro.anotar_equipo("5493418880002", "Te llamo hoy", "ana")
         assert c.get("/api/historial/5493418880002", headers=auth).get_json()[-1]["quien"] == "ana"
