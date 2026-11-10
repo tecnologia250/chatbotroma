@@ -41,6 +41,8 @@ services:
         value: https://calendly.com/cofanopablo953/armado-agenda
       - key: OFRECER_AGENDA    # 1 = el bot ofrece ese turno si insisten; vacio = solo lo anota (por ahora)
         value: ""
+      - key: BARRIOS_CON_POSESION   # barrios con la posesion entregada, separados por coma (vacio = ninguno)
+        value: ""
       - key: FERIADOS          # AAAA-MM-DD separadas por coma; sin atencion esos dias
         value: 2026-12-08,2026-12-25,2027-01-01
 

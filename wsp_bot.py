@@ -667,8 +667,39 @@ def _desde_portal(p: dict, portal: dict) -> dict:
     )
 
 
+# Barrios donde ya se entrego la posesion (separados por coma, ej. "Campo Madero").
+# Vacio = en ninguno: el bot nunca da a entender que se puede construir ya, aunque
+# el portal de propietarios lo diga.
+BARRIOS_CON_POSESION = {_n(x) for x in (os.environ.get("BARRIOS_CON_POSESION") or "").split(",") if x.strip()}
+_ACTA_POSESION = re.compile(r"acta\s+de\s+posesi|posesion\s+firmada|podes\s+construir")
+
+
+def _con_posesion(portal: dict) -> bool:
+    return _n((portal or {}).get("barrio", "")) in BARRIOS_CON_POSESION
+
+
+def _portal(barrio: str):
+    """El portal del barrio, sin lo que da la posesion por entregada si todavia no se
+    entrego (respuestas "con el acta de posesion podes construir", pasos hechos...)."""
+    po = portales.portal_de(barrio)
+    if not po or _con_posesion(po):
+        return po
+    limpio = dict(po)   # copia liviana: solo se copia lo que cambia
+    limpio["faq"] = [f for f in po.get("faq") or [] if not _ACTA_POSESION.search(_n(f.get("respuesta", "")))]
+    if _ACTA_POSESION.search(_n((po.get("que_hacer") or {}).get("texto", ""))):
+        limpio.pop("que_hacer")
+    esc = dict(po.get("escritura") or {})
+    if "posesi" in _n(esc.get("nota", "")):
+        esc.pop("nota")
+    esc["pasos"] = [dict(x, estado="pendiente", detalle="")
+                    if "posesi" in _n(x.get("nombre", "")) and x.get("estado") == "hecho" else x
+                    for x in esc.get("pasos") or []]
+    limpio["escritura"] = esc
+    return limpio
+
+
 def _portal_cliente(cliente: dict):
-    return portales.portal_de(clientes.panel_nombre(cliente.get("Proyecto")) or "")
+    return _portal(clientes.panel_nombre(cliente.get("Proyecto")) or "")
 
 
 def _panel_de(cliente: dict):
@@ -677,7 +708,7 @@ def _panel_de(cliente: dict):
     panel_name = clientes.panel_nombre(cliente.get("Proyecto"))
     if not panel_name:
         return None, SIN_PANEL
-    portal = portales.portal_de(panel_name)
+    portal = _portal(panel_name)
     try:
         proyectos = panel_sync.get_projects()
     except Exception as e:
@@ -1425,7 +1456,7 @@ def _construir_sin_posesion(portal: dict):
     if not any("posesi" in _n(x.get("nombre", "")) for x in pasos) or not actual:
         return None
     return (f"Para construir, primero se entrega la posesión del lote. Hoy {portal['barrio']} está en la etapa de "
-            f"{_minuscula(actual['nombre'])}, y la posesión viene después. Cuando se habilite, te avisamos por acá "
+            f"{_minuscula(actual['nombre'])}, y la posesión todavía no se entregó. Cuando se habilite, te avisamos por acá "
             "y te contamos qué hace falta para empezar tu casa.")
 
 
@@ -2471,6 +2502,152 @@ _VIDEO = re.compile(r"\bvideos?\b|filmaci|\bvideito")
 _EMPRESA = re.compile(r"horario|\batienden\b|\boficinas?\b|\bdireccion\b|\bsabados?\b|\bdomingos?\b|pagina\s+web|\bweb\b|"
                       r"instagram|facebook|redes\s+sociales|\bmail\b|correo|e-?mail|linkedin")
 
+# ------------------- datos de la empresa y de cada barrio -------------------
+# Fuentes: horario (lo confirmo marketing), oficina (Manual del Vecino CEPE),
+# mails de visado (Manual CEPE y portal de Campo Madero), barrio abierto (material
+# comercial de cada barrio), sin red de cloacas ni gas (fichas de obra de El Naranjo
+# y Campo Madero), CEPE: Manual del Vecino y borrador del Codigo de Convivencia.
+HORARIO = "de lunes a viernes de 9 a 17 h"
+OFICINA = "Av. Carballo 186, Local 4, Rosario"
+_MAIL_VISADO = {"CEPE": "visados@somosgruporoma.com", "Campo Madero": "gestion@somosgruporoma.com"}
+_BARRIO_ABIERTO = {"Campo Madero", "Orígenes", "El Naranjo 2"}
+_SIN_CLOACA_NI_GAS = {"Campo Madero", "El Naranjo 1"}
+
+_Q_HORARIO = re.compile(r"horario|a\s+que\s+hora\s+(atienden|abren|cierran)|hasta\s+que\s+hora|que\s+dias\s+atienden|"
+                        r"(atienden|abren|trabajan|abierto|estan)\s+(los\s+)?(sabados?|domingos?|fines?\s+de\s+semana)")
+_Q_OFICINA = re.compile(r"\boficinas?\b|\bdireccion\b|donde\s+(estan|quedan?)\s+(ustedes|uds|la\s+empresa|grupo\s+roma)|"
+                        r"donde\s+los\s+encuentro|ir\s+a\s+verlos")
+_Q_MAIL = re.compile(r"(tienen|tenes|cual\s+es\s+el|pasas?|algun|hay)\s+(un\s+|el\s+|algun\s+)?(mail|correo|e-?mail)|"
+                     r"a\s+que\s+(mail|correo)|(mail|correo)\s+(de\s+contacto|para\s+escribir)")
+_Q_POSESION = re.compile(r"posesi")
+_Q_CONSTRUIR = re.compile(r"(puedo|podemos|cuando\s+(puedo|podemos|se\s+puede)|que\s+necesito\s+para|se\s+puede|quiero|"
+                          r"arrancar\s+a)\s+(empezar\s+a\s+|ya\s+)?(construir|edificar|hacer\s+(la|mi)\s+casa)")
+_Q_VIVIENDO = re.compile(r"(vecinos|gente|alguien|familias?)\s+(viviendo|que\s+viv)|(vive|viven)\s+(alguien|gente)|"
+                         r"alguien\s+vive|hay\s+casas\s+(hechas|construidas|terminadas)|ya\s+construyeron")
+_Q_CERRADO = re.compile(r"\bes\s+(un\s+)?(barrio\s+)?(cerrado|abierto|privado)\b|barrio\s+(cerrado|abierto|privado)\b|"
+                        r"\bcountry\b")
+_Q_PORTON = re.compile(r"porton|portico|garita|barrera|control\s+de\s+acceso|\bingreso\s+al\s+barrio")
+_Q_SEGURIDAD = re.compile(r"seguridad|vigilan|vigilador|guardia|camaras|\brobos?\b")
+_Q_MASCOTA = re.compile(r"mascota|\bperr[oa]s?\b|\bgat[oa]s?\b|animales")
+_Q_NORMATIVA = re.compile(r"pileta|piscina|\bretiros?\b|\bfos\b|\bfot\b|altura\s+maxima|cuantos\s+pisos|medianera|ochava|"
+                          r"steel\s*frame|construccion\s+en\s+seco|prefabricad|modular|casa\s+de\s+madera|"
+                          r"(casa|vivienda)\s+(container|contenedor)|(container|contenedor)\s+como\s+casa")
+_Q_CERCO = re.compile(r"alambr|\bcerc(o|ar|ado)\b|tapial|paredon")
+_Q_OBRADOR = re.compile(r"container|contenedor|obrador|dejar\s+(los\s+)?materiales|volquete")
+_Q_LIMPIAR = re.compile(r"limpi|desmalez|cortar\s+el\s+pasto|\bpasto\b|yuyos|mantenimiento\s+del\s+lote")
+_Q_CLOACA_GAS = re.compile(r"cloaca|\bgas\b")
+_OTRO_SERVICIO = re.compile(r"agua|luz|electri|calle|calzad|asfalt|pluvial|alumbr|escritur")
+
+
+def _localidad(cliente: dict) -> str:
+    """La localidad del barrio: la del portal, o 'EL NARANJO - IBARLUCEA' -> 'Ibarlucea'."""
+    loc = (_portal_cliente(cliente) or {}).get("localidad")
+    if loc:
+        return loc
+    p = (cliente.get("Proyecto") or "").split(" - ")
+    return p[-1].strip().title() if len(p) > 1 else ""
+
+
+def _normativa(cliente: dict, barrio: str) -> str:
+    """Retiros, FOS, pileta, steel frame...: lo fija la normativa de cada localidad."""
+    loc = _localidad(cliente)
+    donde = ("la normativa de edificación de Pueblo Esther y el Manual del Vecino" if barrio == "CEPE"
+             else f"la normativa de edificación de {loc}" if loc else "la normativa de edificación local")
+    visado = (" Tu profesional lo define en el proyecto y Grupo Roma lo revisa en el visado previo."
+              if barrio in _MAIL_VISADO else " Tu profesional lo define en el proyecto.")
+    return (f"Lo que se puede construir en tu lote (retiros, FOS y FOT, altura, ochavas, medianeras, pileta y "
+            f"sistema constructivo) lo fija {donde}.{visado} Ya dejé anotada tu consulta para que el equipo te "
+            "confirme tu caso puntual.")
+
+
+def _info_fija(t: str, text_in: str, cliente: dict, estado: dict, portal: dict):
+    """Lo que no esta en los portales pero si confirmado: horario, oficina, posesion,
+    barrio abierto, cloacas y gas, y las normas de construccion de CEPE. None si no aplica."""
+    barrio = (portal or {}).get("barrio") or clientes.panel_nombre(cliente.get("Proyecto")) or ""
+    sin_posesion = bool(barrio) and _n(barrio) not in BARRIOS_CON_POSESION
+    num = estado.get("_num", "")
+
+    def anotar():
+        _registrar(num, cliente, "consulta", text_in)
+
+    # ---- la empresa
+    if _Q_HORARIO.search(t) and not re.search(r"visit|obra|constru|ruido|lote", t):
+        finde = re.search(r"sabado|domingo|fin\s+de\s+semana", t)
+        return ((f"Los fines de semana no hay atención: es {HORARIO}." if finde else f"Atendemos {HORARIO}.")
+                + " Igual podés escribirme por acá cuando quieras: lo que no pueda resolver lo dejo anotado y el "
+                  "equipo lo ve en ese horario.")
+    if _Q_OFICINA.search(t) and not re.search(r"instagram|facebook|\bweb\b|mail|correo|lote|barrio|terreno", t):
+        return f"La oficina de Grupo Roma está en {OFICINA}. Atendemos {HORARIO}."
+    if _Q_MAIL.search(t) and not re.search(r"instagram|facebook|\bweb\b", t):
+        mail = _MAIL_VISADO.get(barrio)
+        if mail:
+            return (f"Para el visado previo del proyecto de tu casa, el mail es {mail}. Para cualquier otra consulta, "
+                    "lo más rápido es por acá: lo que no pueda resolver lo dejo anotado para el equipo.")
+        anotar()
+        return ("Lo más rápido es por acá: lo que no pueda resolver lo dejo anotado y el equipo te contesta por este "
+                "mismo chat. Si necesitás un mail en particular, ya lo dejé anotado para que te lo pasen.")
+    if not barrio:
+        return None
+
+    # ---- posesion: todavia no se entrego en ningun barrio (salvo BARRIOS_CON_POSESION)
+    if sin_posesion and _Q_POSESION.search(t) and "escritur" not in t:
+        faq = portales.buscar_faq(portal, text_in) if portal else None
+        if faq and "posesi" in _n(faq.get("pregunta", "")):
+            return None   # el portal ya lo explica (CEPE, El Naranjo)
+        return (f"En {barrio} todavía no se entregó la posesión. No te vamos a dar una fecha que no podamos cumplir: "
+                "apenas se habilite, te avisamos por acá.")
+    if sin_posesion and _Q_CONSTRUIR.search(t) and not _REGLAMENTO.search(t):
+        faqs = portal.get("faq") or []
+        if any(re.search(r"constru|posesi", _n(f.get("pregunta", ""))) for f in faqs):
+            return None   # el portal tiene su respuesta (CEPE, El Naranjo)
+        return (f"Para construir primero hace falta la posesión del lote, y en {barrio} todavía no se entregó. "
+                "Cuando se habilite, te avisamos por acá y te contamos los pasos para empezar tu casa.")
+    if sin_posesion and _Q_VIVIENDO.search(t):
+        return f"Todavía no: en {barrio} la posesión no se entregó, así que aún no hay vecinos viviendo ni construyendo."
+
+    # ---- el barrio
+    if _Q_PORTON.search(t):
+        portico = next((r for r in portal.get("obra") or [] if "portico" in _n(r.get("r", ""))), None)
+        if portico:
+            return (f"Sí, {barrio} tiene pórtico de ingreso"
+                    + (", y ya está terminado." if (portico.get("p") or 0) >= 100 else ", y está en obra."))
+        if barrio in _BARRIO_ABIERTO:
+            return f"No, {barrio} es un barrio abierto: no tiene portón ni control de acceso."
+    if _Q_CERRADO.search(t) and barrio in _BARRIO_ABIERTO:
+        return f"{barrio} es un barrio abierto."
+    if _Q_SEGURIDAD.search(t):
+        if barrio == "CEPE":
+            return ("En Pueblo Esther la seguridad la coordina el CAU de la Municipalidad, que trabaja con cámaras y en "
+                    "coordinación con la policía y los bomberos. Si querés saber algo más puntual del barrio, lo dejo "
+                    "anotado para el equipo.")
+        if barrio in _BARRIO_ABIERTO:
+            anotar()
+            return (f"{barrio} es un barrio abierto. Sobre seguridad no tengo más información cargada: ya lo dejo "
+                    "anotado para que el equipo te cuente.")
+    if _Q_MASCOTA.search(t) and barrio == "CEPE" and re.search(r"puedo|podemos|se\s+puede|permit|dejan|tener|llevar", t):
+        return ("Sí, se pueden tener mascotas, siempre bajo control: dentro del lote cercado y juntando sus residuos en "
+                "los espacios comunes. Así lo plantea el Código de Convivencia del barrio, que se está terminando de armar.")
+    if _Q_CLOACA_GAS.search(t) and barrio in _SIN_CLOACA_NI_GAS and not _OTRO_SERVICIO.search(t):
+        return (f"Las obras de {barrio} no incluyen red de cloacas ni red de gas natural. Si tenés una duda puntual "
+                "sobre tu lote, la dejo anotada para el equipo.")
+
+    # ---- construir: lo que define la normativa de cada localidad
+    falta_posesion = f" Hoy, en {barrio}, la posesión todavía no se entregó." if sin_posesion else ""
+    if _Q_NORMATIVA.search(t):
+        anotar()
+        return _normativa(cliente, barrio) + falta_posesion
+    if barrio == "CEPE":
+        if _Q_CERCO.search(t):
+            return ("Sí: con la posesión, el cerco perimetral del lote queda a cargo de cada propietario y tiene que "
+                    "respetar las normas municipales de Pueblo Esther." + falta_posesion)
+        if _Q_OBRADOR.search(t):
+            return ("Durante la obra, el obrador y los materiales tienen que quedar dentro de tu lote. Si lo querés para "
+                    "otro uso, lo dejo anotado para que el equipo te confirme." + falta_posesion)
+        if _Q_LIMPIAR.search(t):
+            return ("Desde que recibís la posesión, el mantenimiento y la limpieza del lote quedan a tu cargo."
+                    + falta_posesion)
+    return None
+
 
 def _pregunta_especial(text_in: str, cliente: dict, estado: dict, tema):
     t = _n(text_in)
@@ -2478,6 +2655,10 @@ def _pregunta_especial(text_in: str, cliente: dict, estado: dict, tema):
     if _REUNION_VECINOS.search(t):
         _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
         return random.choice(_NO_LO_TENGO_VARIAS)
+    if tema not in ("inquietud", "pagos"):
+        fija = _info_fija(t, text_in, cliente, estado, portal)
+        if fija:
+            return fija
     if _REGLAMENTO.search(t) or _PLANOS.search(t):
         textos = " ".join(f.get("respuesta", "") for f in portal.get("faq") or [])
         construir = portales.buscar_faq(portal, "que necesito para construir") if portal else None
@@ -2489,6 +2670,22 @@ def _pregunta_especial(text_in: str, cliente: dict, estado: dict, tema):
         if _PLANOS.search(t) and construir and re.search(r"profesional|permiso|proyecto|plano", _n(construir["respuesta"])):
             r = construir["respuesta"]
             return r if _n(r).startswith("si") else "Sí. " + r
+        if _REGLAMENTO.search(t) and portal:
+            _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
+            r = _normativa(cliente, portal.get("barrio", ""))
+            if not _con_posesion(portal):
+                r += f" Hoy, en {portal['barrio']}, la posesión todavía no se entregó."
+            return r
+        if _PLANOS.search(t) and portal and not construir:
+            loc = _localidad(cliente)
+            r = ("Sí. Para construir hace falta un proyecto hecho por un profesional matriculado (arquitecto o maestro "
+                 "mayor de obras) y el permiso de edificación" + (f" de {loc}" if loc else "") + ".")
+            if portal.get("barrio") in _MAIL_VISADO:
+                r += (" Antes, Grupo Roma hace el visado previo del proyecto: tu profesional lo manda a "
+                      f"{_MAIL_VISADO[portal['barrio']]}.")
+            if not _con_posesion(portal):
+                r += f" Eso sí: primero hace falta la posesión, que en {portal['barrio']} todavía no se entregó."
+            return r
     if _COSTO_ESCRITURA.search(t):
         _registrar(estado.get("_num", ""), cliente, "escritura", text_in)
         return _ESCRITURA[0]
@@ -2500,9 +2697,15 @@ def _pregunta_especial(text_in: str, cliente: dict, estado: dict, tema):
                 "Si querés, te cuento qué está terminado y qué falta.")
     if _TAMANO.search(t):
         datos = portal.get("datos") or {}
+        nombre = portal.get("nombre_portal") or portal.get("barrio")
         if datos.get("lotes") and datos.get("hectareas"):
-            return (f"{portal.get('nombre_portal') or portal.get('barrio')} tiene {datos['lotes']} lotes en "
-                    f"{datos['hectareas']} hectáreas.")
+            return f"{nombre} tiene {datos['lotes']} lotes en {datos['hectareas']} hectáreas."
+        if datos.get("lotes"):
+            if re.search(r"hectarea|superficie|tamano|grande", t):
+                _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
+                return (f"{nombre} tiene {datos['lotes']} lotes. La superficie en hectáreas no la tengo cargada: ya "
+                        "la dejo anotada para que el equipo te la pase.")
+            return f"{nombre} tiene {datos['lotes']} lotes."
         _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
         return random.choice(_NO_LO_TENGO_VARIAS)
     if _INUNDA.search(t) and portal:
@@ -3971,8 +4174,18 @@ def selftest():
         r = build_reply("cuanto tarda la escritura en darte santa fe?", npo)
         assert r.startswith("Sobre la escritura de Campo Madero: hoy el barrio está en la etapa de")
         assert "no damos tiempos estimados" in r and "Catastro" in r
-        r = build_reply("puedo empezar a construir?", npo)
-        assert r.startswith("Sí.") and "gestion@somosgruporoma.com" in r
+        r = build_reply("puedo empezar a construir?", npo)   # la posesion todavia no se entrego
+        assert "todavía no se entregó" in r and "acta" not in r and not r.startswith("Sí"), r
+        assert "todavía no se entregó la posesión" in build_reply("cuando me dan la posesion?", npo)
+        r = build_reply("tengo que presentar planos?", npo)
+        assert r.startswith("Sí.") and "gestion@somosgruporoma.com" in r and "Ibarlucea" in r, r
+        assert "barrio abierto" in build_reply("hay porton de ingreso?", npo)
+        assert "Ibarlucea" in build_reply("hay reglamento de construccion?", npo)
+        assert "gestion@" in build_reply("tienen un mail?", npo)
+        assert "Carballo" not in build_reply("cual es la direccion de mi lote?", npo)
+        assert "no incluyen red de cloacas" in build_reply("hay gas?", npo)
+        assert "9 a 17" in build_reply("en que horario atienden?", npo)
+        assert "Carballo 186" in build_reply("donde estan las oficinas?", npo)
         r = build_reply("como viene la red electrica externa?", npo)
         assert "acopiados" in r                                            # nota del portal
         assert "Para llegar a la escritura" in build_reply("que falta?", npo)
