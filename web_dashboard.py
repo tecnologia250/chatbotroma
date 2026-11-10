@@ -353,12 +353,13 @@ def fichas() -> list:
     return salida
 
 
-def barrios() -> dict:
+def barrios(todas: list | None = None) -> dict:
     """Lo ultimo de cada barrio (lo publica el bot al refrescar los paneles) y
     lo que preguntan sus clientes."""
     pub = _json(_redis("GET", "barrios:resumen"), {}) if (UPSTASH_URL and UPSTASH_TOKEN) else {}
     lista = pub.get("barrios") or portales.resumenes()
-    todas = fichas() if (UPSTASH_URL and UPSTASH_TOKEN) else []
+    if todas is None:
+        todas = fichas() if (UPSTASH_URL and UPSTASH_TOKEN) else []
     ahora = time.time()
     por = {}
     for f in todas:
@@ -389,6 +390,68 @@ def barrios() -> dict:
            "reunion": sum(1 for f in todas if f["reunion"]),
            "delegados": sum(1 for f in todas if (f["deleg"] or {}).get("estado") in ("pendiente", "en_curso"))}
     return {"barrios": lista, "otros": por, "no_entendidas": no_ent, "kpi": kpi, "publicado": pub.get("t")}
+
+
+def inicio() -> dict:
+    """La pantalla de inicio: numeros del dia, actividad, a quien atender, como
+    esta cada barrio y que se pregunta."""
+    todas = fichas() if (UPSTASH_URL and UPSTASH_TOKEN) else []
+    b = barrios(todas)
+    temas = {}
+    for f in todas:
+        for t in f["temas"]:
+            temas[t["tema"]] = temas.get(t["tema"], 0) + t["veces"]
+    resp = {}
+    for f in todas:
+        d = f["deleg"] or {}
+        if d.get("estado") in ("pendiente", "en_curso") and d.get("a"):
+            resp[d["a"]] = resp.get(d["a"], 0) + 1
+    try:
+        act = registro.actividad(14) if (UPSTASH_URL and UPSTASH_TOKEN) else []
+    except Exception as e:
+        logger.error(f"Actividad: {e}")
+        act = []
+    atender = [f for f in todas if f["color"] in ("rojo", "amarillo")][:12]
+    return {"kpi": b["kpi"], "actividad": act, "atender": atender,
+            "barrios": [{k: x.get(k) for k in ("barrio", "nombre", "gestion", "obra", "etapa", "alertas", "dias_novedad",
+                                               "novedad", "charlas")} for x in b["barrios"]],
+            "temas": [{"tema": t, "veces": v} for t, v in sorted(temas.items(), key=lambda x: -x[1])[:8]],
+            "no_entendidas": b["no_entendidas"][:6], "responsables": [{"a": a, "abiertos": n} for a, n in
+                                                                      sorted(resp.items(), key=lambda x: -x[1])]}
+
+
+_CAMPOS_CSV = [("numero", "Teléfono"), ("nombre", "Nombre"), ("barrio", "Barrio"), ("lote", "Lote"), ("mz", "Manzana"),
+               ("color", "Semáforo"), ("motivos", "Motivos"), ("animo", "Ánimo"), ("reunion", "Quiere reunión"),
+               ("deleg_a", "Delegado a"), ("deleg_estado", "Estado"), ("deleg_nota", "Nota"), ("primera", "Primera charla"),
+               ("ult_cli", "Último mensaje"), ("n", "Mensajes"), ("ult_txt", "Último texto")]
+
+
+def _tel(n: str) -> str:
+    """5493415551234 -> 54 9 341 555-1234 (con espacios y sin '+', Excel lo deja como texto)."""
+    if n.startswith("549") and len(n) == 13:
+        return f"54 9 {n[3:6]} {n[6:9]}-{n[9:]}"
+    return " ".join([n[:2], n[2:]])
+
+
+def clientes_csv() -> str:
+    """Planilla de clientes (se abre en Excel: separada por ';' y con BOM)."""
+    def fecha(ts):
+        return datetime.datetime.fromtimestamp(ts, _TZ_AR).strftime("%d/%m/%Y %H:%M") if ts else ""
+
+    def celda(v):
+        v = str(v).replace('"', '""').replace("\r", " ").replace("\n", " ")
+        if v[:1] in ("=", "+", "-", "@"):   # que Excel no lo tome como formula
+            v = "'" + v
+        return f'"{v}"'
+    filas = [";".join(celda(t) for _, t in _CAMPOS_CSV)]
+    for f in fichas():
+        d = f["deleg"] or {}
+        fila = dict(f, motivos=" / ".join(f["motivos"]), reunion="Sí" if f["reunion"] else "",
+                    deleg_a=d.get("a", ""), deleg_estado=ESTADOS_DELEG.get(d.get("estado"), ""),
+                    deleg_nota=d.get("nota", ""), primera=fecha(f["primera"]), ult_cli=fecha(f["ult_cli"]),
+                    numero=_tel(f["numero"]))
+        filas.append(";".join(celda(fila.get(k, "")) for k, _ in _CAMPOS_CSV))
+    return "\ufeff" + "\r\n".join(filas) + "\r\n"
 
 
 def delegar(numero: str, a: str, nota: str, estado: str, quien: str) -> tuple:
@@ -702,6 +765,52 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
           padding: 8px; display: flex; flex-direction: column; }
   .hist .msg { max-width: 85%; }
   .bar-item .nom { display: flex; align-items: center; }
+  .lado .barra h1 { flex: 1; }
+  .lado .barra button + button { margin-left: 6px; }
+  .badge { display: inline-block; min-width: 17px; padding: 0 5px; margin-left: 4px; border-radius: 9px; font-size: 11px;
+           line-height: 17px; background: var(--suave); color: #fff; font-weight: 600; }
+  .badge.rojo { background: #e0413a; }
+  .fila-sem { display: flex; gap: 6px; }
+  .fila-sem select { border: none; background: var(--bot); border-radius: 8px; font: inherit; max-width: 120px; padding: 0 6px; }
+  .descargar { display: block; padding: 10px 14px; font-size: 13px; color: var(--verde-osc); border-top: 1px solid var(--borde);
+               text-decoration: none; font-weight: 600; }
+  button.kpi { text-align: left; border: none; cursor: pointer; font: inherit; font-size: 12.5px; color: var(--suave);
+               border-radius: 10px; background: #fff; }
+  button.kpi:hover { box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+  .kpi-rojo b { color: #c62828; }
+  .grafico { position: relative; }
+  .grafico svg { width: 100%; height: auto; display: block; }
+  .grafico .grilla { stroke: var(--borde); stroke-width: 1; }
+  .grafico .base { stroke: #c4c9cc; stroke-width: 1; }
+  .grafico .eje { font-size: 11px; fill: var(--suave); }
+  .grafico .bar { fill: var(--verde-osc); }
+  .grafico .hit { fill: transparent; }
+  .grafico .col.activa .hit { fill: rgba(0,0,0,.04); }
+  .grafico .tip { position: absolute; background: var(--texto); color: #fff; font-size: 12.5px; padding: 6px 9px;
+                  border-radius: 6px; pointer-events: none; white-space: nowrap; }
+  .tabla-datos { font-size: 13px; margin-top: 6px; }
+  .tabla-datos summary { cursor: pointer; color: var(--suave); }
+  .tabla-datos table { border-collapse: collapse; margin-top: 6px; }
+  .tabla-datos td, .tabla-datos th { padding: 3px 12px 3px 0; text-align: left; }
+  .dos-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .fila-at { display: grid; grid-template-columns: auto 1fr auto; gap: 0 6px; align-items: center; padding: 8px 4px;
+             border-top: 1px solid var(--borde); cursor: pointer; font-size: 14px; }
+  .fila-at:first-child { border-top: none; }
+  .fila-at:hover { background: #f5f6f6; }
+  .fila-at .sub { grid-column: 2 / 4; margin: 0; font-size: 12.5px; }
+  .fila-at .hora { grid-row: 1; grid-column: 3; font-size: 12px; color: var(--suave); }
+  .fila-at b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .temas { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .tema-fila { display: grid; grid-template-columns: 140px 1fr 32px; gap: 8px; align-items: center; font-size: 13px; }
+  .tema-fila.resp { cursor: pointer; }
+  .tema-fila.resp:hover span:first-child { text-decoration: underline; }
+  .grid-barrios { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+  .mini-barrio { background: var(--bot); border-radius: 8px; padding: 10px 12px; cursor: pointer; }
+  .mini-barrio:hover { box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+  .mb-tit { display: flex; align-items: center; margin-bottom: 4px; }
+  .mb-num { display: flex; gap: 14px; font-size: 13px; margin-bottom: 4px; }
+  .mini-barrio .sub { margin: 0; font-size: 12.5px; }
+  .mini-barrio .alerta { font-size: 12px; padding: 2px 6px; }
   .lado-envios button { margin-top: 10px; }
   @media (max-width: 760px) {
     .app { grid-template-columns: 1fr; }
@@ -717,7 +826,8 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
 <div class="app" id="app">
   <aside class="lado">
     <div class="barra">
-      <h1>Grupo Roma · Chats</h1>
+      <h1>Grupo Roma</h1>
+      <button class="gris" id="irInicio" type="button" title="Resumen del día">Inicio</button>
       <button class="gris" id="actualizar" type="button" title="Traer lo nuevo">Actualizar</button>
     </div>
     <div class="pestanas">
@@ -739,8 +849,12 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         <button type="button" class="filtro" data-f="deleg">Delegados</button>
         <button type="button" class="filtro" data-f="todos">Todos</button>
       </div>
-      <div class="buscar"><input id="semBuscar" placeholder="Buscar cliente o barrio"></div>
+      <div class="buscar fila-sem">
+        <input id="semBuscar" placeholder="Buscar cliente o barrio">
+        <select id="semResp" title="Delegados a"><option value="">Todos</option></select>
+      </div>
       <div class="lista" id="semLista"><div class="vacio">Cargando…</div></div>
+      <a class="descargar" href="/api/clientes.csv" download>Descargar planilla para Excel</a>
     </div>
     <div class="lista" id="barLista" hidden><div class="vacio">Cargando…</div></div>
     <div class="lista lado-envios" id="enviosLado" hidden>
@@ -958,6 +1072,9 @@ async function cargarSemaforo() {
   let r;
   try { r = await api('/api/semaforo'); } catch (e) { r = {clientes: [], error: 'Sin conexión.'}; }
   semaforo = r.clientes || []; responsablesLista = r.responsables || [];
+  const sel = document.getElementById('semResp'), actual = sel.value;
+  sel.innerHTML = '<option value="">Todos</option>' + responsablesLista.map(x => `<option ${x === actual ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  badgesDesde(semaforo);
   pintarSemaforo(r.error);
   if (fichaAbierta) pintarFicha();
 }
@@ -965,6 +1082,8 @@ async function cargarSemaforo() {
 function pasaFiltro(c) {
   const d = c.deleg || {};
   const abiertoDeleg = ['pendiente', 'en_curso'].includes(d.estado);
+  const resp = document.getElementById('semResp').value;
+  if (resp && !(abiertoDeleg && d.a === resp)) return false;
   switch (filtroSem) {
     case 'atender': return c.color === 'rojo' || c.color === 'amarillo';
     case 'rojo': case 'amarillo': return c.color === filtroSem;
@@ -1001,6 +1120,7 @@ document.getElementById('semLista').addEventListener('click', e => {
   pintarSemaforo(); pintarFicha(true);
 });
 document.getElementById('semBuscar').addEventListener('input', () => pintarSemaforo());
+document.getElementById('semResp').addEventListener('change', () => pintarSemaforo());
 document.getElementById('semFiltros').addEventListener('click', e => {
   const b = e.target.closest('.filtro');
   if (!b) return;
@@ -1436,8 +1556,207 @@ document.addEventListener('click', async e => {
   e.target.disabled = false;
 });
 // Solo la charla abierta se refresca, y solo con la pestaña a la vista.
+
+// ---------------------------------------------------------------- Inicio
+const REINICIO_HTML = (document.querySelector('.reinicio') || {}).outerHTML || '';
+let datosInicio = null;
+
+function ponerBadge(tab, n, tipo) {
+  const b = document.querySelector(`.pestanas button[data-tab="${tab}"]`);
+  if (!b) return;
+  let s = b.querySelector('.badge');
+  if (!n) { if (s) s.remove(); return; }
+  if (!s) { s = document.createElement('span'); b.appendChild(s); }
+  s.className = 'badge' + (tipo ? ' ' + tipo : '');
+  s.textContent = n;
+}
+
+function badgesDesde(lista) {
+  ponerBadge('sem', lista.filter(c => c.color === 'rojo').length, 'rojo');
+}
+
+async function abrirFicha(numero) {
+  pestana('sem');
+  if (!semaforo.some(c => c.numero === numero)) await cargarSemaforo();
+  fichaAbierta = numero; abierto = null;
+  document.getElementById('app').classList.add('abierta');
+  pintarSemaforo(); pintarFicha(true);
+}
+
+function irASemaforo(filtro) {
+  filtroSem = filtro;
+  document.querySelectorAll('#semFiltros .filtro').forEach(x => x.classList.toggle('activo', x.dataset.f === filtro));
+  pestana('sem');
+  pintarSemaforo();
+  if (window.innerWidth <= 760) document.getElementById('app').classList.remove('abierta');   // en el celu, la lista
+}
+
+function diaCorto(iso) {
+  const [a, m, d] = iso.split('-').map(Number);
+  const f = new Date(a, m - 1, d);
+  return f.toLocaleDateString('es-AR', {weekday: 'short'}).replace('.', '') + ' ' + d + '/' + m;
+}
+
+function graficoActividad(act) {
+  if (!act.length) return '<p class="sub">Todavía no hay datos de actividad.</p>';
+  const W = 640, H = 170, izq = 28, abajo = 22, arriba = 10;
+  const max = Math.max(4, ...act.map(x => x.clientes));
+  const paso = Math.ceil(max / 4);
+  const tope = paso * 4;
+  const ancho = (W - izq) / act.length, barra = Math.max(6, ancho - 2 - Math.min(14, ancho * 0.35));
+  const y = v => arriba + (H - arriba - abajo) * (1 - v / tope);
+  let g = '';
+  for (let v = 0; v <= tope; v += paso) {
+    g += `<line x1="${izq}" x2="${W}" y1="${y(v)}" y2="${y(v)}" class="grilla"/>` +
+         `<text x="${izq - 6}" y="${y(v) + 4}" class="eje" text-anchor="end">${v}</text>`;
+  }
+  act.forEach((x, i) => {
+    const cx = izq + i * ancho + ancho / 2, alto = H - abajo - y(x.clientes);
+    const r = Math.min(4, alto / 2, barra / 2);
+    const x0 = cx - barra / 2, y0 = y(x.clientes), base = H - abajo;
+    const camino = alto > 0
+      ? `M${x0},${base} V${y0 + r} Q${x0},${y0} ${x0 + r},${y0} H${x0 + barra - r} Q${x0 + barra},${y0} ${x0 + barra},${y0 + r} V${base} Z`
+      : '';
+    const info = `${diaCorto(x.dia)}: ${x.clientes} ${x.clientes === 1 ? 'cliente' : 'clientes'} · ${x.mensajes} mensajes · ${x.nuevos} nuevos`;
+    g += `<g class="col" data-info="${esc(info)}"><rect x="${izq + i * ancho}" y="${arriba}" width="${ancho}" height="${H - arriba}" class="hit"/>` +
+         (camino ? `<path d="${camino}" class="bar"/>` : '') + `</g>`;
+    if (i % 2 === (act.length - 1) % 2)
+      g += `<text x="${cx}" y="${H - 6}" class="eje" text-anchor="middle">${esc(diaCorto(x.dia).split(' ')[1])}</text>`;
+  });
+  g += `<line x1="${izq}" x2="${W}" y1="${H - abajo}" y2="${H - abajo}" class="base"/>`;
+  const filas = act.slice().reverse().map(x => `<tr><td>${esc(diaCorto(x.dia))}</td><td>${x.clientes}</td><td>${x.mensajes}</td><td>${x.nuevos}</td></tr>`).join('');
+  return `<div class="grafico"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Clientes que escribieron por día, últimos 14 días">${g}</svg>
+    <div class="tip" hidden></div></div>
+    <details class="tabla-datos"><summary>Ver tabla</summary><table><thead><tr><th>Día</th><th>Clientes</th><th>Mensajes</th><th>Nuevos</th></tr></thead><tbody>${filas}</tbody></table></details>`;
+}
+
+document.addEventListener('mousemove', e => {
+  const graf = e.target.closest && e.target.closest('.grafico');
+  document.querySelectorAll('.grafico .tip').forEach(t => { if (!graf || !graf.contains(t)) t.hidden = true; });
+  document.querySelectorAll('.grafico .col.activa').forEach(c => c.classList.remove('activa'));
+  if (!graf) return;
+  const col = e.target.closest('.col'), tip = graf.querySelector('.tip');
+  if (!col) { tip.hidden = true; return; }
+  col.classList.add('activa');
+  const r = graf.getBoundingClientRect();
+  tip.textContent = col.dataset.info; tip.hidden = false;
+  const x = Math.min(Math.max(e.clientX - r.left + 12, 0), r.width - tip.offsetWidth - 4);
+  tip.style.left = x + 'px'; tip.style.top = Math.max(0, e.clientY - r.top - 44) + 'px';
+});
+
+async function irAInicio() {
+  abierto = null; fichaAbierta = null;
+  document.querySelectorAll('.lista .item.activo').forEach(x => x.classList.remove('activo'));
+  document.getElementById('app').classList.add('abierta');
+  const main = document.getElementById('charla');
+  if (!datosInicio) main.innerHTML = '<div class="bienvenida"><p>Cargando el resumen…</p></div>';
+  try { datosInicio = await api('/api/inicio'); } catch (e) { if (!datosInicio) { main.innerHTML = '<div class="bienvenida"><p>No se pudo cargar. Probá Actualizar.</p></div>'; return; } }
+  if (abierto || fichaAbierta) return;     // mientras cargaba, abrieron otra cosa
+  pintarInicio();
+}
+
+function pintarInicio() {
+  const d = datosInicio, k = d.kpi || {};
+  badgesDesde(d.atender || []);
+  const act = d.actividad || [];
+  const semana = act.slice(-7);
+  const totMsg = semana.reduce((s, x) => s + x.mensajes, 0), totNuevos = semana.reduce((s, x) => s + x.nuevos, 0);
+  const atender = (d.atender || []).map(c => {
+    const del = c.deleg && ['pendiente', 'en_curso'].includes(c.deleg.estado) ? `<span class="chip">${esc(c.deleg.a)}</span>` : '';
+    return `<div class="fila-at" data-n="${esc(c.numero)}"><span class="punto ${esc(c.color)}"></span>
+      <b>${esc(nomSem(c))}</b>${del}<span class="sub">${esc(c.barrio || 'Sin identificar')} · ${esc(c.motivos[0] || '')}</span>
+      <span class="hora">${esc(cuando(c.ult_cli))}</span></div>`;
+  }).join('') || '<p class="sub">Nadie para atender por ahora.</p>';
+  const bars = (d.barrios || []).map(b => {
+    const grave = (b.alertas || []).some(a => a.startsWith('Sin novedades') || a.startsWith('No tiene ninguna'));
+    const ch = b.charlas || {};
+    return `<div class="mini-barrio" data-b="${esc(b.barrio)}">
+      <div class="mb-tit"><span class="punto ${grave ? 'rojo' : (b.alertas || []).length ? 'amarillo' : 'verde'}"></span><b>${esc(b.nombre)}</b></div>
+      <div class="mb-num"><span>Gestión <b>${pct(b.gestion)}</b></span><span>Obra <b>${pct(b.obra)}</b></span></div>
+      <div class="sub">${b.dias_novedad === null || b.dias_novedad === undefined ? 'Sin novedades cargadas' : b.dias_novedad === 0 ? 'Novedad de hoy' : 'Última novedad hace ' + b.dias_novedad + (b.dias_novedad === 1 ? ' día' : ' días')}</div>
+      ${(b.alertas || []).filter(a => !a.startsWith('Sin novedades')).slice(0, 2).map(a => `<span class="alerta">${esc(a)}</span>`).join(' ')}
+      ${ch.clientes ? `<div class="sub" style="margin-top:4px">${ch.clientes} ${ch.clientes === 1 ? 'cliente escribió' : 'clientes escribieron'}${ch.rojo ? ` · <span class="mal">${ch.rojo} en rojo</span>` : ''}</div>` : ''}
+    </div>`;
+  }).join('');
+  const maxT = Math.max(1, ...(d.temas || []).map(t => t.veces));
+  const temas = (d.temas || []).map(t => `<div class="tema-fila"><span>${esc(TEMA_TXT[t.tema] || t.tema)}</span>
+      <div class="barra-av"><div style="width:${Math.round(100 * t.veces / maxT)}%"></div></div><b>${t.veces}</b></div>`).join('') || '<p class="sub">Todavía no hay consultas.</p>';
+  const resp = (d.responsables || []).map(r => `<div class="tema-fila resp" data-a="${esc(r.a)}"><span>${esc(r.a)}</span><span></span><b>${r.abiertos}</b></div>`).join('') || '<p class="sub">No hay casos delegados abiertos.</p>';
+  const noEnt = (d.no_entendidas || []).map(x => `<li>${esc(x.x)} <span class="sub">(${esc(x.b || 'sin barrio')})</span></li>`).join('');
+  const main = document.getElementById('charla');
+  main.innerHTML = `
+    <div class="barra">
+      <button class="volver" id="volver" type="button" aria-label="Volver">‹</button>
+      <div class="quien"><b>Inicio</b><span>Resumen al ${esc(new Date().toLocaleString('es-AR', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}))}</span></div>
+      <button type="button" class="gris" id="refrescarInicio">Actualizar</button>
+    </div>
+    <div class="envios">
+      ${d.error ? `<p class="mal">${esc(d.error)}</p>` : ''}
+      <div class="kpis">
+        <button type="button" class="kpi" data-ir="todos">Escribieron hoy<b>${esc(k.hoy ?? 0)}</b></button>
+        <button type="button" class="kpi" data-ir="todos">Esta semana<b>${esc(k.semana ?? 0)}</b></button>
+        <button type="button" class="kpi" data-ir="todos">Clientes con charla<b>${esc(k.clientes ?? 0)}</b></button>
+        <button type="button" class="kpi ${k.rojo ? 'kpi-rojo' : ''}" data-ir="rojo">En rojo<b>${esc(k.rojo ?? 0)}</b></button>
+        <button type="button" class="kpi" data-ir="reunion">Quieren reunión<b>${esc(k.reunion ?? 0)}</b></button>
+        <button type="button" class="kpi" data-ir="deleg">Delegados abiertos<b>${esc(k.delegados ?? 0)}</b></button>
+      </div>
+      <div class="tarjeta">
+        <h3>Clientes que escribieron por día</h3>
+        <p class="sub">Últimos 14 días. Esta semana: ${totMsg} mensajes y ${totNuevos} ${totNuevos === 1 ? 'cliente nuevo' : 'clientes nuevos'}. Tocá o pasá el mouse por una barra para ver el detalle.</p>
+        ${graficoActividad(act)}
+      </div>
+      <div class="dos-col">
+        <div class="tarjeta">
+          <h3>Para atender ahora</h3>
+          <p class="sub">Rojo primero. Tocá un cliente para ver su charla y delegarlo.</p>
+          <div class="lista-at">${atender}</div>
+          <div class="acciones"><button type="button" class="gris" id="verSemaforo">Ver todo el semáforo</button></div>
+        </div>
+        <div class="tarjeta">
+          <h3>Lo que más preguntan</h3>
+          <div class="temas">${temas}</div>
+          <h3 style="margin-top:16px">Casos delegados por persona</h3>
+          <div class="temas">${resp}</div>
+        </div>
+      </div>
+      <div class="tarjeta">
+        <h3>Barrios</h3>
+        <p class="sub">Cuándo fue la última novedad de cada uno. Tocá uno para ver el detalle.</p>
+        <div class="grid-barrios">${bars}</div>
+      </div>
+      <div class="tarjeta">
+        <h3>Lo que el bot no supo contestar</h3>
+        ${noEnt ? `<ul class="reglas">${noEnt}</ul>` : '<p class="sub">Nada por ahora.</p>'}
+      </div>
+      <div class="tarjeta reglas">
+        <p id="actualizado"></p>
+        ${REINICIO_HTML}
+      </div>
+    </div>`;
+  document.getElementById('volver').onclick = () => document.getElementById('app').classList.remove('abierta');
+  document.getElementById('refrescarInicio').onclick = irAInicio;
+  document.getElementById('verSemaforo').onclick = () => irASemaforo('atender');
+  main.querySelectorAll('.kpi[data-ir]').forEach(b => b.onclick = () => irASemaforo(b.dataset.ir));
+  main.querySelectorAll('.fila-at').forEach(f => f.onclick = () => abrirFicha(f.dataset.n));
+  main.querySelectorAll('.resp').forEach(f => f.onclick = () => {
+    document.getElementById('semResp').value = f.dataset.a; irASemaforo('deleg');
+  });
+  main.querySelectorAll('.mini-barrio').forEach(m => m.onclick = async () => {
+    pestana('barrios');
+    if (!infoBarrios) await cargarInfoBarrios(false);
+    pintarBarrios();
+    const card = document.getElementById('barrio-' + m.dataset.b.replace(/\W/g, ''));
+    if (card) card.scrollIntoView({block: 'start'});
+  });
+}
+
+document.getElementById('irInicio').addEventListener('click', () => { pestana('chats'); irAInicio(); });
+
 setInterval(() => { if (abierto && document.visibilityState === 'visible') cargar(); }, 15000);
+setInterval(() => { if (document.visibilityState === 'visible') cargarSemaforo(); }, 60000);
 cargar();
+cargarSemaforo();
+if (window.innerWidth > 760) irAInicio();
 </script>
 </body>
 </html>'''
@@ -1488,6 +1807,23 @@ def api_delegar():
         logger.error(f"Delegar: {e}")
         ok, msg = False, "No se pudo guardar. Probá de nuevo."
     return jsonify({"ok": ok, "mensaje": msg})
+
+
+@app.route('/api/inicio')
+def api_inicio():
+    try:
+        return jsonify(inicio())
+    except Exception as e:
+        logger.error(f"Inicio: {e}")
+        return jsonify({"kpi": {}, "actividad": [], "atender": [], "barrios": [], "temas": [], "no_entendidas": [],
+                        "responsables": [], "error": "No se pudo leer todo. Probá Actualizar."})
+
+
+@app.route('/api/clientes.csv')
+def api_clientes_csv():
+    nombre = f"clientes-semaforo-{datetime.datetime.now(_TZ_AR).strftime('%Y-%m-%d')}.csv"
+    return Response(clientes_csv(), mimetype="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{nombre}"', "Cache-Control": "no-store"})
 
 
 @app.route('/api/barrios')
@@ -2155,6 +2491,19 @@ def selftest():
         assert b["kpi"]["clientes"] == 3 and b["kpi"]["reunion"] == 1, b["kpi"]
         base["barrios:resumen"] = json.dumps({"t": 1, "barrios": [dict(cepe, nombre="CEPE en vivo", charlas=None)]})
         assert c.get("/api/barrios", headers=auth).get_json()["barrios"][0]["nombre"] == "CEPE en vivo"
+        # inicio: numeros, actividad por dia, a quien atender, barrios y temas
+        ini = c.get("/api/inicio", headers=auth).get_json()
+        assert ini["kpi"]["clientes"] == 3 and len(ini["actividad"]) == 14, ini["kpi"]
+        assert ini["actividad"][-1]["clientes"] >= 3 and ini["actividad"][-1]["mensajes"] >= 4, ini["actividad"][-1]
+        assert ini["atender"][0]["color"] == "rojo" and "CEPE" in {b["barrio"] for b in ini["barrios"]}, ini["atender"]
+        assert {t["tema"] for t in ini["temas"]} >= {"inquietud", "humano"}
+        # planilla para Excel: con BOM, separada por ';', sin formulas
+        registro.anotar("5493418880003", "=HYPERLINK(1)", None, ts=t0)
+        csv = c.get("/api/clientes.csv", headers=auth)
+        texto = csv.get_data(as_text=True)
+        assert csv.headers["Content-Disposition"].startswith("attachment") and texto.startswith("\ufeff\"Teléfono\";")
+        assert "\"54 9 341 888-0000\"" in texto and "\"'=HYPERLINK(1)\"" in texto and texto.count("\r\n") >= 5, texto
+        assert c.get("/api/clientes.csv").status_code == 401                      # con usuario y clave
         # el mensaje del equipo queda en el historial completo y cuenta como atendido
         registro.anotar_equipo("5493418880002", "Te llamo hoy", "ana")
         assert c.get("/api/historial/5493418880002", headers=auth).get_json()[-1]["quien"] == "ana"

@@ -12,6 +12,7 @@ semaforo sin leer cada charla entera:
 
 El DNI nunca se guarda (se enmascara antes de llegar aca).
 """
+import datetime
 import json
 import logging
 import re
@@ -25,6 +26,8 @@ LARGO = 1500
 NO_ENTENDIDAS_MAX = 200
 VENTANA = 14 * 24 * 3600        # el semaforo mira las ultimas 2 semanas
 SENALES_MAX = 20                # marcas por tipo de señal
+STATS_TTL = 120 * 24 * 3600     # contadores por dia (para el grafico de actividad)
+_TZ_AR = datetime.timezone(datetime.timedelta(hours=-3))
 
 _cfg = {"redis": None}
 
@@ -124,6 +127,7 @@ def anotar(numero: str, texto_cliente: str | None, respuesta: str | None, *, cli
     ts = ts or time.time()
     try:
         ficha = _json(_r("GET", f"ficha:{numero}"), {})
+        era_nuevo = not ficha.get("ult_cli")
         nuevas = []
         if not ficha and previo:    # cliente de antes del registro: se suma lo que habia
             for m in previo[-LOG_MAX:]:
@@ -140,6 +144,8 @@ def anotar(numero: str, texto_cliente: str | None, respuesta: str | None, *, cli
             _r("EXPIRE", f"log:{numero}", str(TTL))
         _actualizar_ficha(ficha, numero, texto_cliente, respuesta, cliente, tema, extra, ts)
         _r("SET", f"ficha:{numero}", json.dumps(ficha, ensure_ascii=False), "EX", str(TTL))
+        if texto_cliente is not None:
+            _contar_dia(numero, ts, era_nuevo)
         if extra and extra.get("no_entendido") and texto_cliente:
             barrio = ficha.get("barrio") or ""
             _r("RPUSH", "no_entendidas", json.dumps({"t": int(ts), "b": barrio, "x": texto_cliente[:300]},
@@ -147,6 +153,36 @@ def anotar(numero: str, texto_cliente: str | None, respuesta: str | None, *, cli
             _r("LTRIM", "no_entendidas", str(-NO_ENTENDIDAS_MAX), "-1")
     except Exception as e:
         logger.error(f"No se pudo guardar la charla de {numero[-4:]}: {e}")
+
+
+def _dia(ts: float) -> str:
+    return datetime.datetime.fromtimestamp(ts, _TZ_AR).strftime("%Y-%m-%d")
+
+
+def _contar_dia(numero: str, ts: float, nuevo: bool):
+    """Contadores del dia: mensajes, clientes distintos y clientes nuevos."""
+    d = _dia(ts)
+    _r("INCR", f"st:{d}:m")
+    _r("EXPIRE", f"st:{d}:m", str(STATS_TTL))
+    if _r("SET", f"st:{d}:c:{numero}", "1", "NX", "EX", str(STATS_TTL)):
+        _r("INCR", f"st:{d}:cli")
+        _r("EXPIRE", f"st:{d}:cli", str(STATS_TTL))
+    if nuevo:
+        _r("INCR", f"st:{d}:nuevos")
+        _r("EXPIRE", f"st:{d}:nuevos", str(STATS_TTL))
+
+
+def actividad(dias: int = 14, ahora: float | None = None) -> list:
+    """[{dia, mensajes, clientes, nuevos}] de los ultimos `dias` dias (hora argentina)."""
+    ahora = ahora or time.time()
+    fechas = [_dia(ahora - i * 86400) for i in range(dias - 1, -1, -1)]
+    claves = [f"st:{d}:{k}" for d in fechas for k in ("m", "cli", "nuevos")]
+    vals = _r("MGET", *claves) or [None] * len(claves)
+    salida = []
+    for i, d in enumerate(fechas):
+        m, c, n = (int(v or 0) for v in vals[i * 3:i * 3 + 3])
+        salida.append({"dia": d, "mensajes": m, "clientes": c, "nuevos": n})
+    return salida
 
 
 def anotar_equipo(numero: str, texto: str, quien: str, ts: float | None = None) -> None:
@@ -256,8 +292,15 @@ def selftest():
         if op == "GET":
             return base.get(a[0])
         if op == "SET":
+            if "NX" in a and a[0] in base:
+                return None
             base[a[0]] = a[1]
             return "OK"
+        if op == "INCR":
+            base[a[0]] = str(int(base.get(a[0], 0)) + 1)
+            return int(base[a[0]])
+        if op == "MGET":
+            return [base.get(k) for k in a]
         if op == "RPUSH":
             listas.setdefault(a[0], []).extend(a[1:])
             return len(listas[a[0]])
@@ -317,6 +360,11 @@ def selftest():
         listas.setdefault("log:549345", []).append(_entrada("c", str(i), t0))
     anotar("549345", "ultimo", None, ts=t0)
     assert len(listas["log:549345"]) == LOG_MAX
+    # actividad por dia: mensajes, clientes distintos y nuevos
+    act = {x["dia"]: x for x in actividad(3, ahora=t0 + 60)}
+    hoy = act[_dia(t0)]
+    assert hoy == {"dia": _dia(t0), "mensajes": 8, "clientes": 5, "nuevos": 5}, hoy
+    assert len(act) == 3
     # sin Redis o con Redis caido: no rompe
     configurar(lambda *c: (_ for _ in ()).throw(ConnectionError("caido")))
     anotar("549346", "hola", "hola", ts=t0)
