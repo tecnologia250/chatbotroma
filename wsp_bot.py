@@ -627,6 +627,7 @@ def _contexto_barrio(p: dict) -> str:
 
 def _sin_novedad(p: dict, estado: dict) -> str:
     veces = estado["sin_novedad"] = estado.get("sin_novedad", 0) + 1
+    estado["sn_t"] = int(estado.get("visto") or time.time())
     foco = _foco(p)
     lista = _SIN_NOVEDAD if veces == 1 else _SIN_NOVEDAD_INSISTE
     opciones = [t for t in lista if t != estado.get("ult_sin_novedad")] or lista   # no repetir la misma
@@ -780,6 +781,30 @@ def _cambios(viejo: dict, nuevo: dict) -> list:
     return ch
 
 
+def _desglose(p: dict) -> str:
+    """Todo lo hecho en obra y gestion, y lo que sigue. Para el cliente que insiste."""
+    portal = p.get("portal") or {}
+    obra = portal.get("obra") or p.get("obra") or []
+    hechas = [r["r"] for r in obra if (_pct(r.get("p")) or 0) >= 100]
+    tr = portal.get("tramites") or []
+    aprob = [t["nombre"] for t in tr if t.get("estado") == "aprobado"]
+    curso = [t["nombre"] for t in tr if t.get("estado") in ("en_tramite", "en_curso")]
+    sigue = [t["nombre"] for t in tr if t.get("estado") == "proxima"]
+    if not (hechas or aprob):
+        return ""
+
+    def bloque(titulo, xs):
+        return titulo + "\n" + "\n".join("• " + x for x in xs)
+
+    partes = [f"Entiendo que quieras ver avances. Te detallo todo lo que ya está hecho en {p.get('nombre')}:"]
+    marcha = [f"{r['r']} ({_pct(r.get('p'))}%)" for r in obra if 0 < (_pct(r.get("p")) or 0) < 100]
+    for titulo, xs in (("*Obras terminadas*", hechas), ("*En marcha*", marcha), ("*Gestiones aprobadas*", aprob),
+                       ("*En trámite*", curso), ("*Lo que sigue*", sigue)):
+        if xs:
+            partes.append(bloque(titulo, xs))
+    return "\n\n".join(partes)
+
+
 def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
     p, err = _panel_de(cliente)
     if err:
@@ -815,6 +840,17 @@ def _avance_para(cliente: dict, estado: dict, forzar: bool) -> str:
         return ("Desde la última vez que hablamos: " + "; ".join(ch) + "."
                 + extra)
     if not ch:
+        hoy_d = int((estado.get("visto") or time.time()) // 86400)
+        ahora_t = estado.get("visto") or time.time()
+        if (estado.get("sin_novedad", 0) >= 1 and estado.get("desglose_dia") != hoy_d
+                and ahora_t - estado.get("sn_t", 0) < 6 * 3600):
+            # insiste: en vez de "sigue igual", todo lo hecho y lo que sigue (una vez por dia)
+            d = _desglose(p)
+            if d:
+                estado["desglose_dia"] = hoy_d
+                estado["sin_novedad"] = estado.get("sin_novedad", 0) + 1
+                estado["fotos_extra"] = 3
+                return d
         estado["ofreci_detalle"] = True
         return _sin_novedad(p, estado)
     estado["ofreci_detalle"] = False
@@ -891,8 +927,14 @@ def _foto_obra(cliente: dict, estado: dict, temas: str = "", pedida: bool = Fals
 
 
 def _con_foto(resp: str, cliente: dict, estado: dict, temas: str = "") -> str:
-    extra = _foto_obra(cliente, estado, temas) if resp else ""
-    return resp + MSG_SEP + extra if extra else resp
+    n = estado.pop("fotos_extra", 1)   # el desglose para el que insiste va con varias fotos
+    extras = []
+    for _ in range(n if resp else 0):
+        f = _foto_obra(cliente, estado, temas)
+        if not f:
+            break
+        extras.append(f.split(MSG_SEP, 1)[-1] if extras else f)
+    return MSG_SEP.join([resp, *extras]) if extras else resp
 
 
 # ------------------- memoria de la charla: no repetir -------------------
@@ -3099,10 +3141,11 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
         respuesta = _responder(text_in, estado, from_number, reengancha)
     if respuesta and respuesta in _TEXTOS_DERIVA:
         dados = estado.setdefault("derivas_dadas", [])
-        if respuesta == estado.get("_ultima") or respuesta in dados:   # ya se lo dijimos: no repetir igual
+        clave = _id_corto(respuesta)   # 8 letras, no el texto entero
+        if respuesta == estado.get("_ultima") or clave in dados:   # ya se lo dijimos: no repetir igual
             respuesta = _YA_ANOTADO_PERSONA if respuesta == _ANOTADO_PERSONA else _YA_ANOTADO
         else:
-            dados.append(respuesta)
+            dados.append(clave)
     if respuesta:
         estado["_ultima"] = respuesta
         respuesta = _sin_fechas_respuesta(_sin_culpa(respuesta)) or None
@@ -3957,11 +4000,19 @@ def selftest():
         historial[n] = revivido
         assert _es_sin_novedad(build_reply("novedades?", n))
 
+        # insiste en la misma charla: desglose de todo lo hecho y lo que sigue
+        historial[n]["sin_novedad"], historial[n]["sn_t"] = 1, int(time.time())
+        historial[n].pop("desglose_dia", None)
+        r = build_reply("y? algo nuevo?", n)
+        assert "*Obras terminadas*" in r and "• " in r, r
+        assert "*Obras terminadas*" not in build_reply("algo nuevo?", n)   # una vez por dia
+
         # Reenganche SIN cambios: se re-presenta y dice que no hubo novedades,
         # NO repite todo el detalle.
         guardado = json.loads(json.dumps(historial[n]))
         guardado["visto"] = 0            # ultima charla hace rato
         guardado["respondido"] = 0
+        guardado["sn_t"] = 0             # el ultimo "sin novedades" tambien fue hace rato
         historial.pop(n, None)
         orig_cargar = cargar_estado
         globals()["cargar_estado"] = lambda num, _g=guardado: json.loads(json.dumps(_g)) if num == n else None

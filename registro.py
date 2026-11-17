@@ -20,9 +20,10 @@ import time
 
 logger = logging.getLogger("registro")
 
-LOG_MAX = 2000                  # mensajes por cliente
+LOG_MAX = 400                   # mensajes por cliente (1600 clientes: memoria acotada)
 TTL = 2 * 365 * 24 * 3600       # se renueva con cada mensaje
-LARGO = 1500
+LARGO = 800
+LARGO_BOT = 400                 # las respuestas del bot se guardan resumidas
 NO_ENTENDIDAS_MAX = 200
 VENTANA = 14 * 24 * 3600        # el semaforo mira las ultimas 2 semanas
 SENALES_MAX = 20                # marcas por tipo de señal
@@ -110,7 +111,9 @@ def senales(texto_cliente: str, tema: str | None, respuesta: str, extra: dict | 
 
 # ------------------------------------------------------------------ escribir
 def _entrada(quien: str, texto: str, ts: float, tema: str | None = None) -> str:
-    e = {"t": int(ts), "q": quien, "x": (texto or "")[:LARGO]}
+    texto = re.sub(r"<<foto:[^>]*>>", "[foto]", texto or "").replace("\n<<mensaje>>\n", "\n")
+    tope = LARGO_BOT if quien == "b" else LARGO
+    e = {"t": int(ts), "q": quien, "x": texto[:tope] + ("…" if len(texto) > tope else "")}
     if tema:
         e["tm"] = tema
     return json.dumps(e, ensure_ascii=False)
