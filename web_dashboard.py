@@ -2540,6 +2540,19 @@ def _palabras(s: str) -> set:
     return {w for w in re.findall(r"[a-z]+", clientes._norm(s)) if len(w) > 2}
 
 
+def _buscar_por_dni(dni: str, barrios: list):
+    """(filas, error). Solo con el DNI: el padron da el titular, su barrio y su lote.
+    Si en el chat nombro un barrio, se toman los lotes de ese barrio (si tiene)."""
+    filas = clientes.buscar_por_dni(dni)
+    if not filas:
+        return None, "Ese DNI no figura entre los titulares. Revisalo: tiene que ser el del titular que figura en el boleto."
+    if barrios:
+        filas = [f for f in filas if f.get("Proyecto") in barrios] or filas
+    if not clientes.misma_persona(filas):
+        return None, ("Ese DNI figura con más de un titular. Volvé a WhatsApp y contanos, así lo revisa el equipo.")
+    return [{k: f.get(k, "") for k in _CAMPOS_TITULAR} for f in filas], None
+
+
 def _buscar_titular(dni: str, nombre: str, barrios: list):
     """(filas, coincide, error). Las filas solo con los datos del titular, sin DNI."""
     filas = clientes.buscar_por_dni(dni)
@@ -2603,20 +2616,13 @@ VERIF_HTML = """<!DOCTYPE html>
 VERIF_FORM = """
 <div class="marca">Grupo Roma · Postventa</div>
 <h1>Confirmá que sos el titular</h1>
-<p class="sub">Es un paso de seguridad para pasarte información de tu lote por WhatsApp. Te lleva un minuto.</p>
+<p class="sub">Es un paso de seguridad para pasarte información de tu lote por WhatsApp. Solo te pedimos el DNI.</p>
 __ERROR__
-<form method="post" enctype="multipart/form-data">
-  <label for="nombre">Nombre y apellido</label>
-  <input type="text" id="nombre" name="nombre" autocomplete="name" required value="__NOMBRE__">
+<form method="post">
   <label for="dni">DNI del titular del lote <span class="ayuda">Sin puntos. El que figura en el boleto.</span></label>
-  <input type="tel" id="dni" name="dni" inputmode="numeric" pattern="[0-9. ]{6,12}" required>
-  <label for="boleto">Foto de la primera hoja del boleto <span class="ayuda">Solo esa hoja.</span></label>
-  <input type="file" id="boleto" name="boleto" accept="image/*" required>
-  <label for="selfie">Una selfie</label>
-  <input type="file" id="selfie" name="selfie" accept="image/*" capture="user" required>
-  <label class="ok"><input type="checkbox" name="acepto" required> Acepto que Grupo Roma use estos datos solo para confirmar que soy el titular del lote.</label>
+  <input type="tel" id="dni" name="dni" inputmode="numeric" pattern="[0-9. ]{6,12}" required autofocus>
   <button type="submit">Confirmar</button>
-  <p class="nota">Tu DNI se usa solo para buscarte entre los titulares y no se guarda. Las fotos se revisan en el momento y no se guardan. Ley 25.326 de Protección de Datos Personales.</p>
+  <p class="nota">Con tu DNI buscamos tu barrio y tu lote entre los titulares. El DNI no se guarda. Ley 25.326 de Protección de Datos Personales.</p>
 </form>"""
 
 VERIF_LISTO = """
@@ -2663,11 +2669,10 @@ def verificar_titular(token):
     if not isinstance(datos, dict) or not datos.get("numero"):
         return _pagina(VERIF_VENCIDO, 404)
     if request.method == "GET":
-        return _pagina(VERIF_FORM.replace("__ERROR__", "").replace("__NOMBRE__", ""))
+        return _pagina(VERIF_FORM.replace("__ERROR__", ""))
 
     if datos.get("intentos", 0) >= VERIF_MAX_INTENTOS or _cuantos(f"vip:{_ip()}") >= VERIF_MAX_POR_IP:
         return _pagina(VERIF_BLOQUEADO, 429)
-    nombre = (request.form.get("nombre") or "").strip()[:80]
     dni = re.sub(r"\D", "", request.form.get("dni") or "")
 
     def error(msg):
@@ -2676,24 +2681,17 @@ def verificar_titular(token):
         _redis("SET", f"vweb:{token}", json.dumps(datos), "KEEPTTL")
         if datos["intentos"] >= VERIF_MAX_INTENTOS:
             return _pagina(VERIF_BLOQUEADO, 429)
-        cuerpo = VERIF_FORM.replace("__ERROR__", f'<div class="error">{_esc(msg)}</div>').replace("__NOMBRE__", _esc(nombre))
+        cuerpo = VERIF_FORM.replace("__ERROR__", f'<div class="error">{_esc(msg)}</div>')
         return _pagina(cuerpo, 400)
 
-    if len(_palabras(nombre)) < 2:
-        return error("Escribí tu nombre y apellido.")
     if not 6 <= len(dni) <= 9:
         return error("Revisá el DNI: tiene que tener entre 7 y 8 números.")
-    if not request.form.get("acepto"):
-        return error("Para seguir, marcá que aceptás el uso de tus datos para la confirmación.")
-    if not _es_imagen(request.files.get("boleto")):
-        return error("Falta la foto de la primera hoja del boleto (tiene que ser una imagen).")
-    if not _es_imagen(request.files.get("selfie")):
-        return error("Falta la selfie (tiene que ser una foto).")
-    filas, coincide, msg = _buscar_titular(dni, nombre, datos.get("barrios") or [])
+    filas, msg = _buscar_por_dni(dni, datos.get("barrios") or [])
     if msg:
         return error(msg)
     numero = datos["numero"]
-    resultado = {"filas": filas, "nombre": nombre, "coincide": coincide, "extra": bool(datos.get("extra"))}
+    nombre = f"{filas[0].get('Nombre', '')} {filas[0].get('Apellido', '')}".strip()
+    resultado = {"filas": filas, "nombre": nombre, "coincide": True, "extra": bool(datos.get("extra"))}
     _redis("SET", f"vok:{numero}", json.dumps(resultado, ensure_ascii=False), "EX", "3600")
     _redis("DEL", f"vweb:{token}")
     logger.info(f"Verificacion web completa para {numero} ({filas[0].get('Proyecto')})")
@@ -2843,11 +2841,11 @@ def selftest():
                 return c.post("/verificar/" + tk, data=d, content_type="multipart/form-data")
             r = mandar("12345678")
             assert r.status_code == 400 and "no figura entre los titulares" in r.get_data(as_text=True)
-            assert mandar("44444444", fotos=False).status_code == 400                 # faltan las fotos
-            r = mandar("44.444.444")
+            r = mandar("44.444.444", nombre="", fotos=False)                          # solo el DNI alcanza
+            assert "boleto" not in c.get("/verificar/" + "t" * 32).get_data(as_text=True)
             assert r.status_code == 200 and "ya confirmamos tus datos" in r.get_data(as_text=True)
             res = json.loads(base["vok:5493413333333"])
-            assert res["coincide"] and res["filas"][0]["Lote"] == "9"
+            assert res["coincide"] and res["filas"][0]["Lote"] == "9" and res["nombre"] == "Mariano Martinez"
             assert "44444444" not in base["vok:5493413333333"] and "Email" not in res["filas"][0]   # sin DNI ni datos de mas
             assert "vweb:" + tk not in base                                            # el link se usa una vez
             time.sleep(0.2)

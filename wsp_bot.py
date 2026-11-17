@@ -1826,9 +1826,8 @@ PANEL_PUBLICO = os.environ.get("PANEL_PUBLICO", "https://chatbotroma-dashboard.o
 LINK_TTL = 3600
 
 PIDE_VERIF_WEB = ("¡Dale! Para pasarte información de tu lote, primero necesito confirmar que seas el titular. "
-                  "Lo hacés en este link, es rapidito: {link}\n\nAhí te pido el DNI, una foto de la primera hoja "
-                  "del boleto y una selfie. Por seguridad, esos datos no van por WhatsApp. Cuando termines, te "
-                  "escribo por acá.")
+                  "Lo hacés en este link, es rapidito: {link}\n\nAhí solo te pido el DNI del titular. Por "
+                  "seguridad, no va por WhatsApp. Cuando termines, te escribo por acá.")
 PIDE_VERIF_WEB_OTRO = ("Para consultar por {barrio}, necesito confirmar los datos del titular de ese lote. "
                        "Lo hacés en este link: {link}\n\nCuando termines, te escribo por acá.")
 VERIF_WEB_RECORDATORIO = ("Para seguir, completá la verificación en este link (vence en 1 hora): {link}\n\n"
@@ -4655,7 +4654,7 @@ def selftest():
         globals().update(UPSTASH_URL="http://x", UPSTASH_TOKEN="x", _redis=falso_redis3)
         try:
             r = build_reply("hola, soy de campo madero, como viene mi barrio?", nw)
-            assert "/verificar/" in r and "DNI" in r and "no van por WhatsApp" in r, r
+            assert "/verificar/" in r and "DNI" in r and "no va por WhatsApp" in r, r
             token = r.split("/verificar/")[1].split()[0]
             assert json.loads(base3["vweb:" + token])["numero"] == nw
             r = build_reply("44444444", nw)                                     # DNI por chat: no se usa
