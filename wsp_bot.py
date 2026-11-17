@@ -670,7 +670,8 @@ def _desde_portal(p: dict, portal: dict) -> dict:
 # Barrios donde ya se entrego la posesion (separados por coma, ej. "Campo Madero").
 # Vacio = en ninguno: el bot nunca da a entender que se puede construir ya, aunque
 # el portal de propietarios lo diga.
-BARRIOS_CON_POSESION = {_n(x) for x in (os.environ.get("BARRIOS_CON_POSESION") or "").split(",") if x.strip()}
+BARRIOS_CON_POSESION = {_n(x) for x in (os.environ.get("BARRIOS_CON_POSESION") or "Campo Madero").split(",")
+                        if x.strip()}
 _ACTA_POSESION = re.compile(r"acta\s+de\s+posesi|posesion\s+firmada|podes\s+construir")
 
 
@@ -2550,7 +2551,7 @@ _EMPRESA = re.compile(r"horario|\batienden\b|\boficinas?\b|\bdireccion\b|\bsabad
 HORARIO = "de lunes a viernes de 9 a 17 h"
 OFICINA = "Av. Carballo 186, Local 4, Rosario"
 _MAIL_VISADO = {"CEPE": "visados@somosgruporoma.com", "Campo Madero": "gestion@somosgruporoma.com"}
-_BARRIO_ABIERTO = {"Campo Madero", "Orígenes", "El Naranjo 2"}
+_BARRIO_ABIERTO = {"Campo Madero", "Orígenes", "El Naranjo 1", "El Naranjo 2"}
 _SIN_CLOACA_NI_GAS = {"Campo Madero", "El Naranjo 1"}
 
 _Q_HORARIO = re.compile(r"horario|a\s+que\s+hora\s+(atienden|abren|cierran)|hasta\s+que\s+hora|que\s+dias\s+atienden|"
@@ -2610,6 +2611,8 @@ def _info_fija(t: str, text_in: str, cliente: dict, estado: dict, portal: dict):
     def anotar():
         _registrar(num, cliente, "consulta", text_in)
 
+    if _REDES.search(t):
+        return _SOBRE_REDES
     # ---- la empresa
     if _Q_HORARIO.search(t) and not re.search(r"visit|obra|constru|ruido|lote", t):
         finde = re.search(r"sabado|domingo|fin\s+de\s+semana", t)
@@ -2636,6 +2639,11 @@ def _info_fija(t: str, text_in: str, cliente: dict, estado: dict, portal: dict):
             return None   # el portal ya lo explica (CEPE, El Naranjo)
         return (f"En {barrio} todavía no se entregó la posesión. No te vamos a dar una fecha que no podamos cumplir: "
                 "apenas se habilite, te avisamos por acá.")
+    if not sin_posesion and _Q_POSESION.search(t) and "escritur" not in t and not _Q_CONSTRUIR.search(t):
+        anotar()
+        return (f"En {barrio} la posesión ya está habilitada: con el acta de posesión firmada podés empezar a "
+                "construir. Si todavía no firmaste la tuya, ya lo dejo anotado para que el equipo te contacte y la "
+                "coordinen.")
     if sin_posesion and _Q_CONSTRUIR.search(t) and not _REGLAMENTO.search(t):
         faqs = portal.get("faq") or []
         if any(re.search(r"constru|posesi", _n(f.get("pregunta", ""))) for f in faqs):
@@ -2652,6 +2660,21 @@ def _info_fija(t: str, text_in: str, cliente: dict, estado: dict, portal: dict):
         return f"Todavía no: en {barrio} la posesión no se entregó, así que aún no hay vecinos viviendo ni construyendo."
 
     # ---- el barrio
+    loc = _n(_localidad(cliente))
+    if re.search(r"colectivo|\bbondi\b|transporte\s+publico|\blinea\s+de\s+(colectivo|omnibus)|micro\b", t):
+        if "esther" in loc:
+            return ("A Pueblo Esther llegan los colectivos de Azul Sata, que lo conectan con Rosario (hasta el Shopping "
+                    "Alto Rosario). Los horarios cambian seguido, así que conviene chequearlos en Moovit o en la "
+                    "app de la empresa antes de viajar.")
+        if "soldini" in loc:
+            return ("Soldini se conecta con Rosario por la línea 145/133. Los horarios conviene chequearlos en Moovit o "
+                    "en \u00bfCuándo llega? antes de viajar.")
+        if "ibarlucea" in loc:
+            return ("A Ibarlucea llega desde Rosario la línea 35/9, en su ramal a Ibarlucea. Los horarios conviene "
+                    "chequearlos en Moovit o en \u00bfCuándo llega? antes de viajar.")
+    if re.search(r"escuelas?|colegios?|jardin(es)?\b|secundari|primaria", t) and "esther" in loc:
+        return ("En Pueblo Esther están la Escuela Primaria N.º 149 José Hernández, la Escuela Primaria N.º 1409 (la "
+                "más nueva) y la Escuela de Enseñanza Media N.º 427 Brigadier General Estanislao López.")
     if _Q_PORTON.search(t):
         portico = next((r for r in portal.get("obra") or [] if "portico" in _n(r.get("r", ""))), None)
         if portico:
@@ -2735,7 +2758,7 @@ def _pregunta_especial(text_in: str, cliente: dict, estado: dict, tema):
             if not _con_posesion(portal):
                 r += f" Hoy, en {portal['barrio']}, la posesión todavía no se entregó."
             return r
-        if _PLANOS.search(t) and portal and not construir:
+        if _PLANOS.search(t) and portal:
             loc = _localidad(cliente)
             r = ("Sí. Para construir hace falta un proyecto hecho por un profesional matriculado (arquitecto o maestro "
                  "mayor de obras) y el permiso de edificación" + (f" de {loc}" if loc else "") + ".")
@@ -2800,7 +2823,11 @@ _PREGUNTA_PERSONA = re.compile(r"\b(persona|humano|alguien\s+real|hay\s+alguien)
 _RESPUESTA_NO_PERSONA = (f"No, soy {BOT_NOMBRE} y te respondo de forma automática, con la información de cada barrio. "
                          "Lo que no sepa, lo dejo anotado para que lo vea el equipo. Contame en qué te ayudo.")
 _REUNION_VECINOS = re.compile(r"reunion(es)?\s+(de|con\s+los)\s+vecinos|asamblea|encuentro\s+de\s+vecinos|"
-                              r"reunion\s+informativa|charla\s+informativa|grupo\s+de\s+(whatsapp|wpp|vecinos)")
+                              r"reunion\s+informativa|charla\s+informativa")
+# Web, redes y grupos de WhatsApp: el bot no los menciona (lo pidio marketing).
+_REDES = re.compile(r"instagram|\binsta\b|facebook|redes(\s+sociales)?|tik\s*tok|linkedin|pagina\s+web|\bweb\b|"
+                    r"sitio|grupo\s+de\s+(whatsapp|wpp|wsp|vecinos)|grupo\s+(del|de\s+los)\s+(barrio|vecinos|propietarios)")
+_SOBRE_REDES = "Todo lo de tu lote y tu barrio te lo respondo yo por acá. Contame qué necesitás saber."
 _REGLAMENTO = re.compile(r"reglamento|manual\s+del\s+vecino|normas?\s+(de\s+)?(construcci|edificaci)|"
                          r"codigo\s+de\s+edificaci|que\s+se\s+puede\s+construir")
 _PLANOS = re.compile(r"\bplanos?\b|proyecto\s+de\s+(la|mi)\s+casa|permiso\s+de\s+(obra|edificaci)")
@@ -4238,11 +4265,11 @@ def selftest():
         r = build_reply("cuanto tarda la escritura en darte santa fe?", npo)
         assert r.startswith("Sobre la escritura de Campo Madero: hoy el barrio está en la etapa de")
         assert "no damos tiempos estimados" in r and "Catastro" in r
-        r = build_reply("puedo empezar a construir?", npo)   # la posesion todavia no se entrego
-        assert "todavía no se entregó" in r and "acta" not in r and not r.startswith("Sí"), r
-        assert "todavía no se entregó la posesión" in build_reply("cuando me dan la posesion?", npo)
-        r = build_reply("tengo que presentar planos?", npo)
-        assert r.startswith("Sí.") and "gestion@somosgruporoma.com" in r and "Ibarlucea" in r, r
+        r = build_reply("puedo empezar a construir?", npo)   # Campo Madero tiene posesion
+        assert r.startswith("Sí.") and "gestion@somosgruporoma.com" in r, r
+        assert "todavía no se entregó" not in build_reply("cuando me dan la posesion?", npo)
+        assert "Instagram" not in build_reply("tienen instagram?", npo)
+        assert "35/9" in build_reply("hay colectivo cerca?", npo)
         assert "barrio abierto" in build_reply("hay porton de ingreso?", npo)
         assert "Ibarlucea" in build_reply("hay reglamento de construccion?", npo)
         assert "gestion@" in build_reply("tienen un mail?", npo)
