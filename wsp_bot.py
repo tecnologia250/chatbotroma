@@ -566,7 +566,7 @@ _SIN_NOVEDAD = [
 ]
 _SIN_NOVEDAD_INSISTE = [
     "Te entiendo, es lógico que quieras ver avances. Por ahora no hay un paso concreto nuevo para "
-    "contarte.{foco} Cuando se concrete, lo vas a ver en el panel de propietarios y te lo cuento por acá.",
+    "contarte.{foco} Cuando se concrete, lo vas a ver en el panel de adherentes y te lo cuento por acá.",
     "Estoy atento a cualquier novedad del barrio. Por ahora no hay un avance concreto nuevo.{foco} "
     "Apenas haya algo, sos de los primeros en enterarte.",
     "Lo tengo presente. Todavía no hay un avance concreto nuevo para pasarte.{foco} "
@@ -636,7 +636,7 @@ def _sin_novedad(p: dict, estado: dict) -> str:
         texto = texto.replace("{foco}", " " + contexto.replace("{", "(").replace("}", ")"))
     var, url = portales.PANELES.get(p.get("nombre"), ("", ""))
     if not (url or os.environ.get(var or "-")):   # el barrio no tiene panel de propietarios
-        texto = texto.replace("lo vas a ver en el panel de propietarios y te lo cuento por acá", "te lo cuento por acá")
+        texto = texto.replace("lo vas a ver en el panel de adherentes y te lo cuento por acá", "te lo cuento por acá")
     return texto.format(foco=random.choice(_FOCO).format(x=foco) if foco else "")
 
 
@@ -981,7 +981,8 @@ _TEMAS = [
         r"el\s+encargado|el\s+responsable|cofano)|comunicarme\s+con|"
         r"atenci[o]n\s+humana|una\s+persona\s+real|pas[a]me\s+(un|el)\s+(numero|telefono|contacto)|"
         r"quiero\s+un\s+asesor|un\s+ejecutivo|\breuni[o]n|\bturno\b|\bagend|\bcita\b|"
-        r"que\s+me\s+llamen|\bllamada\b|juntarme|verme\s+con")),
+        r"que\s+me\s+llamen|\bllamada\b|juntarme|verme\s+con|"
+        r"(pasame|pasa|comunicame|derivame|conectame)\s+con\s+(alguien|una\s+persona|un\s+humano|un\s+asesor|el\s+equipo)")),
     # Quiere que el equipo siga su consulta por escrito: ticket, como siempre.
     ("equipo", re.compile(
         r"derivame|pas(a|ale|ales)\s+(mi\s+|la\s+|esta\s+)?consulta|consult(a|alo)\s+con\s+el\s+equipo")),
@@ -1103,13 +1104,39 @@ _ANOTADO_PERSONA = ("Entiendo. Ya dejé anotado tu pedido para el equipo, junto 
                     "Mientras tanto, cualquier cosa sobre tu lote o tu barrio te la respondo por acá.")
 
 
+# En vez de una reunion, el bot ofrece el panel de adherentes del barrio (si tiene).
+_PANEL_ADHERENTES = ("Entiendo. Ya dejé anotado tu pedido para el equipo, junto con tu consulta. Mientras tanto, en el "
+                     "panel de adherentes de {barrio} tenés toda la información del barrio, actualizada: {link}\n\n"
+                     "Entrás con el código de tu lote. Si no lo tenés, avisame y lo dejo anotado para que te lo pasen.")
+_PANEL_LINK = ("Este es el panel de adherentes de {barrio}, con el avance de obra, los trámites y las novedades: "
+               "{link}\n\nEntrás con el código de tu lote. Si no lo tenés, avisame y lo dejo anotado para que te lo pasen.")
+_PIDE_PANEL = re.compile(r"\bpanel\b|\blink\b|pagina\s+(del\s+barrio|de\s+adherentes|de\s+propietarios)|"
+                         r"donde\s+(veo|puedo\s+ver|miro|consulto)\s+(el\s+|los\s+)?(avance|novedades|tramites|info)")
+
+
+def _link_panel(cliente: dict) -> tuple:
+    """(barrio, link) del panel de adherentes del cliente, o ('', '') si su barrio no tiene."""
+    barrio = clientes.panel_nombre((cliente or {}).get("Proyecto")) or ""
+    var, defecto = portales.PANELES.get(barrio, ("", ""))
+    link = (os.environ.get(var) if var else "") or defecto
+    return (barrio, link) if link else ("", "")
+
+
 def _pedido_humano(numero: str, estado: dict, cliente: dict, text_in: str, sin_id: bool = False) -> str:
     if not estado.get("pidio_humano"):
         estado["pidio_humano"] = True
         return _HUMANO_PRIMERO_SIN_ID if sin_id else _HUMANO_PRIMERO
     contexto = (estado.get("recientes") or "").split(" | ")[-3:]
     _registrar(numero, cliente, "reunion", " | ".join([*contexto, text_in])[-300:])
-    return _TURNO.format(link=CALENDLY_URL) if OFRECER_AGENDA else _ANOTADO_PERSONA
+    if OFRECER_AGENDA:
+        return _TURNO.format(link=CALENDLY_URL)
+    barrio, link = _link_panel(cliente)
+    if link and estado.get("panel_dado"):
+        return _YA_ANOTADO_PERSONA   # ya tiene el link: no se lo repite
+    if link:
+        estado["panel_dado"] = True
+        return _PANEL_ADHERENTES.format(barrio=barrio, link=link)
+    return _ANOTADO_PERSONA
 # Lo que el bot no puede contestar queda anotado para el equipo, sin ofrecer nada:
 # pasar una consulta o pedir una reunion tiene que salir del cliente.
 _PAGOS = ["Eso lo ve el área de administración. Ya lo dejo anotado para que te escriban."]
@@ -1955,7 +1982,15 @@ def _paso_texto(text_in: str, estado: dict) -> str | None:
             v["pendiente"] = text_in   # se contesta apenas termine la verificacion
         if dni:
             return DNI_POR_LINK.format(link=_link_web(estado))
-        return _preguntar(estado, VERIF_WEB_RECORDATORIO.format(link=_link_web(estado)), False)[1]
+        if _clasificar(text_in) == "gracias" or re.search(r"\b(chau|adios|hasta\s+luego|nos\s+vemos)\b", _n(text_in)):
+            return "¡Hasta luego! Cuando completes la verificación, te escribo por acá."
+        v["recordatorios"] = v.get("recordatorios", 0) + 1
+        if v["recordatorios"] == 1:
+            return VERIF_WEB_RECORDATORIO.format(link=_link_web(estado))
+        if v["recordatorios"] == 2:
+            return ("Anoté tu pregunta y te la respondo apenas completes la verificación en el link que te pasé. "
+                    "Es por seguridad, para darte la información solo a vos.")
+        return "Quedó anotado. Te respondo apenas termines la verificación."
     if dni and not v.get("filas") and paso in ("nombre", "dni", "barrio", "nombre_completo"):
         return _paso_dni(dni, estado)
     es_nombre = paso in ("nombre", "nombre_completo") and _nombre_dado(text_in) and not _clasificar(text_in)
@@ -2259,11 +2294,11 @@ _SOBRA = [
     (re.compile(r"\bHubo\s+(dos|tres|cuatro|cinco)\s+causas\s+principales\.", re.I), "Hubo varias causas."),
     # textos escritos para el panel: por WhatsApp "este panel" no se entiende, y el
     # bot no ofrece el telefono de Postventa (regla: no ofrece contacto humano)
-    (re.compile(r"\b[Ee]n\s+este\s+panel\b"), "En el panel de propietarios de tu barrio"),
-    (re.compile(r"\beste\s+panel\b"), "el panel de propietarios"),
+    (re.compile(r"\b[Ee]n\s+este\s+panel\b"), "En el panel de adherentes de tu barrio"),
+    (re.compile(r"\beste\s+panel\b"), "el panel de adherentes"),
     (re.compile(r"\s*[^.]*\b(Postventa|341\s*712)[^.]*\.?", re.I), ""),
     (re.compile(r"\s*[^.]*\b(final|pie|abajo)\s+de\s+la\s+p[aá]gina[^.]*\.?", re.I), ""),
-    (re.compile(r",?\s*la\s+vas\s+a\s+ver\s+en\s+el\s+panel\s+de\s+propietarios", re.I), ", te avisamos por acá"),
+    (re.compile(r",?\s*la\s+vas\s+a\s+ver\s+en\s+el\s+panel\s+de\s+(propietarios|adherentes)", re.I), ", te avisamos por acá"),
     # el TGI se explica si lo preguntan, sin dramatizar
     (re.compile(r",\s*un\s+punto\s+cr[ií]tico\s+que\s+no\s+estaba\s+previsto", re.I), ""),
     (re.compile(r"Es\s+un\s+punto\s+cr[ií]tico\s+que\s+no\s+estaba\s+previsto,\s+y\s+destrabarlo\s+es\s+la\s+"
@@ -2314,7 +2349,8 @@ _SALUDO_INICIAL = f"¡Hola! Soy {BOT_NOMBRE}, de Grupo Roma. ¿Cómo estás? Con
 _NO_ENTENDI_SIN_ID = "No te terminé de entender. ¿Me contás un poco más qué necesitás?"
 # "Tengo una consulta" a secas: se le pide que la cuente, sin contarlo como fallo.
 _CONSULTA_VAGA = re.compile(r"\b(tengo|tenia|te\s+hago|hacer(te)?|queria\s+hacer(te)?)\s+(una|un|unas)\s+"
-                            r"(duda|consulta|pregunta)s?\b|\bquer[ií]a\s+(consultar|preguntar)(te)?\s*\W*$")
+                            r"(duda|consulta|pregunta)s?\b|\bquer[ií]a\s+(consultar|preguntar)(te)?\s*\W*$|"
+                            r"^\W*(una\s+)?(consulta|pregunta|duda)\W*$")
 _CONTAME = "¡Dale! Contame cuál es tu consulta."
 # Pregunta por su lote con otras palabras ("tengo una consulta sobre mi lote").
 _HABLA_DEL_LOTE = re.compile(r"\blotes?\b|\bmi\s+(casa|terreno)\b|\bpostventa\b|\bbarrio\b")
@@ -2353,6 +2389,10 @@ def _sin_verificar(text_in: str, estado: dict, numero: str):
             _iniciar_verificacion(estado)["intro"] = True
             return pre + "\n\n" + _INQUIETUD_VERIFICAR
         return pre + "\n\n" + _siguiente_paso(estado)
+    if tema not in ("inquietud",):
+        empresa = _info_fija(_n(text_in), text_in, {}, estado, {})   # horario, oficina, mail: no piden verificacion
+        if empresa:
+            return empresa
     if v is not None:
         return _paso_texto(text_in, estado)
 
@@ -2600,6 +2640,12 @@ def _info_fija(t: str, text_in: str, cliente: dict, estado: dict, portal: dict):
         faqs = portal.get("faq") or []
         if any(re.search(r"constru|posesi", _n(f.get("pregunta", ""))) for f in faqs):
             return None   # el portal tiene su respuesta (CEPE, El Naranjo)
+        if re.search(r"que\s+necesito|requisito|que\s+hace\s+falta|que\s+tengo\s+que", t):
+            loc = _localidad(cliente)
+            return ("Cuando se habilite la posesión, vas a necesitar un proyecto hecho por un profesional matriculado "
+                    "(arquitecto o maestro mayor de obras) y el permiso de edificación" + (f" de {loc}" if loc else "")
+                    + (", con el visado previo de Grupo Roma" if barrio in _MAIL_VISADO else "")
+                    + f". Hoy, en {barrio}, la posesión todavía no se entregó: te avisamos por acá cuando se habilite.")
         return (f"Para construir primero hace falta la posesión del lote, y en {barrio} todavía no se entregó. "
                 "Cuando se habilite, te avisamos por acá y te contamos los pasos para empezar tu casa.")
     if sin_posesion and _Q_VIVIENDO.search(t):
@@ -2655,6 +2701,19 @@ def _pregunta_especial(text_in: str, cliente: dict, estado: dict, tema):
     if _REUNION_VECINOS.search(t):
         _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
         return random.choice(_NO_LO_TENGO_VARIAS)
+    if re.search(r"codigo\s+(de(l)?\s+)?(mi\s+)?lote|codigo\s+(para|del)\s+(entrar|ingresar|panel)|no\s+(tengo|se|encuentro)\s+el\s+codigo", t):
+        _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
+        return "Ya lo dejo anotado para que el equipo te pase el código de tu lote por acá."
+    if _PIDE_PANEL.search(t) and tema not in ("inquietud", "pagos"):
+        barrio, link = _link_panel(cliente)
+        if not link and re.search(r"\bpanel\b|\blink\b", t):
+            return ("Tu barrio todavía no tiene panel de adherentes. Las novedades te las cuento yo por acá: "
+                    "preguntame lo que necesites.")
+        if link and estado.get("panel_dado"):
+            return f"Es este: {link}"
+        if link:
+            estado["panel_dado"] = True
+            return _PANEL_LINK.format(barrio=barrio, link=link)
     if tema not in ("inquietud", "pagos"):
         fija = _info_fija(t, text_in, cliente, estado, portal)
         if fija:
@@ -3012,8 +3071,12 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
             respuesta = _SIN_TEXTO.format(tipo=tipo)
     else:
         respuesta = _responder(text_in, estado, from_number, reengancha)
-    if respuesta and respuesta == estado.get("_ultima") and respuesta in _TEXTOS_DERIVA:
-        respuesta = _YA_ANOTADO_PERSONA if respuesta == _ANOTADO_PERSONA else _YA_ANOTADO
+    if respuesta and respuesta in _TEXTOS_DERIVA:
+        dados = estado.setdefault("derivas_dadas", [])
+        if respuesta == estado.get("_ultima") or respuesta in dados:   # ya se lo dijimos: no repetir igual
+            respuesta = _YA_ANOTADO_PERSONA if respuesta == _ANOTADO_PERSONA else _YA_ANOTADO
+        else:
+            dados.append(respuesta)
     if respuesta:
         estado["_ultima"] = respuesta
         respuesta = _sin_fechas_respuesta(_sin_culpa(respuesta)) or None
@@ -4138,7 +4201,8 @@ def selftest():
         r = build_reply("quiero hablar con una persona", nh)
         assert "lo vemos por acá" in r and "calendly" not in r          # primero intenta
         r = build_reply("quiero una reunion", nh)
-        assert r == _ANOTADO_PERSONA and CALENDLY_URL not in r            # insiste: anotado, sin reunion
+        assert "panel de adherentes" in r and "script.google.com" in r and CALENDLY_URL not in r, r  # insiste: panel
+        assert "script.google.com" in build_reply("me pasas el link del panel?", nh)
         assert build_reply("pasale mi consulta al equipo", nh) == _YA_ANOTADO_PERSONA   # no repite ni promete
         globals()["OFRECER_AGENDA"] = True                                  # si la Direccion lo habilita
         try:
@@ -4155,7 +4219,7 @@ def selftest():
         # el pedido trae una pregunta: primero se contesta la pregunta
         r = build_reply("pasale mi consulta al equipo: como viene el pavimento?", nh3)
         assert "40%" in r and CALENDLY_URL not in r
-        assert build_reply("igual quiero hablar con alguien", nh3) == _ANOTADO_PERSONA   # insiste
+        assert "panel de adherentes" in build_reply("igual quiero hablar con alguien", nh3)   # insiste: panel
         for frase in ("necesito un turno", "quiero agendar una cita", "que me llamen por favor"):
             assert _clasificar(frase) == "humano", frase
         assert _clasificar("pasale mi consulta al equipo") == "equipo"
@@ -4350,7 +4414,7 @@ def selftest():
             "Hubo varias causas. Hoy está todo aprobado."
         assert _sin_duraciones("Absorbió el aumento, y eso hizo más lenta la obra. Fin.") == "Absorbió el aumento. Fin."
         assert _sin_duraciones("En este panel, que se actualiza. Para consultas, escribí a Postventa Grupo Roma: 341 712-1804.") == \
-            "En el panel de propietarios de tu barrio, que se actualiza."
+            "En el panel de adherentes de tu barrio, que se actualiza."
         assert _sin_duraciones("Lote de 2000 m² y caños de 160 mm.") == "Lote de 2000 m² y caños de 160 mm."
         assert _entre_parentesis("Entrega del lote para tu casa. Frenada hasta resolver el TGI.") == " (entrega del lote para tu casa)"
         _po = {"barrio": "X", "localidad": "Soldini", "aportes": ["Plaza nueva."],
