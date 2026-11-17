@@ -1011,6 +1011,10 @@ _TEMAS = [
         r"tomada?\s+de\s+pelo|tomadura|falta\s+de\s+respeto|defensa\s+del\s+consumidor|"
         r"mintieron|me\s+mienten|una\s+mentira|enojad[oa]|indignad[oa]|decepcionad[oa]|una\s+burla|\bverso\b|chamuyo|"
         r"carta\s+documento|un\s+desastre|siempre\s+lo\s+mismo|una\s+falta\s+de|"
+        r"me\s+canse|un\s+robo|nos\s+robaron|me\s+robaron|que\s+pasa\s+con\s+mi\s+plata|no\s+me\s+dan\s+nada|"
+        r"me\s+dijeron\s+que|me\s+habian\s+dicho|no\s+hay\s+nadie\s+(en|trabajando)|apur(ense|arse|en\s+un\s+poco)|"
+        r"(re|muy|super|tan|re\s+contra)\s+(atrasad|demorad|lent)|estan\s+(atrasad|demorad)|atrasadisim|"
+        r"tardan\s+(mucho|una\s+eternidad|demasiado)|no\s+avanzan|nunca\s+(terminan|avanzan)|"
         r"no\s+puede\s+ser|nadie\s+(me\s+)?(responde|contesta|atiende)|"
         r"nunca\s+(contestan|responden)|me\s+tienen\s+(cansad|hart|podrid|de)|"
         r"hace\s+((un|dos|tres|cuatro|cinco|\d+|mucho|muchos|varios)\s+)?"
@@ -1032,7 +1036,7 @@ _TEMAS = [
     ("pagos", re.compile(
         r"\bcuota|\bpag(o|ar|ue|os)\b|cuanto\s+debo|mi\s+deuda|estado\s+de\s+cuenta|"
         r"cup[o]n|factura|comprobante|transferenc|adelantar\s+cuota|\bsaldo\b|expensas?|"
-        r"donde\s+pago|como\s+pago|\bcbu\b|\balias\b|resumen\s+de\s+cuenta|\binteres|recargo|\bmora\b|"
+        r"donde\s+pago|como\s+pago|\bcbu\b|\balias\b|resumen\s+de\s+cuenta|\bintereses\b|\binteres\s+(por|de|si)|recargo|\bmora\b|estoy\s+al\s+dia|al\s+dia\s+con|"
         r"me\s+atrase|atrasad[oa]\s+con|en\s+dolares|\bdeb[oe]\b.*\b(plata|algo|cuota)|ya\s+pague")),
     # Vender o ceder su lote: lo coordina el equipo comercial.
     ("venta", re.compile(
@@ -1071,7 +1075,7 @@ _TEMAS = [
     ("gracias", re.compile(
         r"^(gracias|muchas\s+gracias|mil\s+gracias|genial|buenisimo|perfecto|joya|"
         r"de\s+diez|barbaro|excelente|ok\s+gracias|dale\s+gracias|chau+|adios|nos\s+vemos|hasta\s+luego|"
-        r"saludos|buenas\s+noches\s+gracias|un\s+abrazo)[\s!.]*$")),
+        r"saludos|buenas\s+noches\s+gracias|un\s+abrazo)(\s+(gracias|muchas\s+gracias|mil\s+gracias))?[\s!.]*$")),
 ]
 
 # palabra del cliente -> (gatillos en el mensaje, fragmentos del nombre del rubro en el panel)
@@ -1622,7 +1626,8 @@ _PIDE_AVANCE = re.compile(
     r"novedad|avance|avanz|como\s+(viene|va|anda|esta|estan|sigue|siguen|vamos)\b|\bobras?\b|"
     r"\bestado\b|que\s+hay|contame|actualiz|progreso|\binfo|quiero\s+saber|saber\s+(de|del|como)|"
     # insiste: "nada todavia?", "y ahora?", "algo nuevo?", "seguimos igual?"
-    r"nada\s+(todavia|aun|nuevo)|(todavia|aun)\s+nada|algo\s+nuevo|^\W*y\s+ahora\W*$|^\W*y\W*$|"
+    r"nada\s+(todavia|aun|nuevo)|^\W*y\s+entonces\W*$|hay\s+alguien\s+trabajando|estan\s+trabajando|"
+    r"(todavia|aun)\s+nada|algo\s+nuevo|^\W*y\s+ahora\W*$|^\W*y\W*$|"
     r"seguimos\s+igual|sigue\s+(todo\s+)?igual|se\s+movio\s+algo|"
     r"para\s+mi\s+lote|en\s+que\s+me\s+(afecta|cambia|beneficia)")
 
@@ -1637,7 +1642,7 @@ _BAJA = re.compile(
     r"no\s+me\s+(contacten|escrib\w*|manden|molesten|hablen)|"
     r"no\s+quiero\s+que\s+me\s+(contacten|escriban|hablen|manden)|"
     r"dejen\s+de\s+(escribir|contactar|molestar|mandar)|sacame\s+de\s+la\s+lista|"
-    r"no\s+me\s+manden\s+mas", re.I)
+    r"no\s+me\s+manden\s+mas|doy\s+de\s+baja|no\s+me\s+interesa(n)?\s+(los\s+)?(mensajes|avisos)", re.I)
 # Volver despues de una baja: intencion clara de retomar.
 _VUELVE = re.compile(r"^\s*(hola|buenas|buen\s?dia|alta|volver|reactiv|quiero\s+(saber|consultar)|consulta)\b", re.I)
 
@@ -2529,6 +2534,15 @@ def _charla(text_in: str, estado: dict):
         return random.choice(["¡Qué bueno! ¿Te ayudo con algo más?", "¡Me alegro! Cualquier cosa, me escribís."])
     if _ELOGIO.search(t):
         return random.choice(["¡Gracias! Para eso estoy. ¿Necesitás algo más?", "¡Qué amable! Acá estoy para lo que necesites."])
+    if re.search(r"\b(soy|habla)\s+(el|la)\s+(hij[oa]|espos[oa]|herman[oa]|pareja|marido|mujer|familiar)|"
+                 r"(mi|es\s+mi)\s+(espos[oa]|marido|mujer|pareja|padre|madre|papa|mama)\s+(es\s+)?(el|la)\s+titular", t):
+        return "Dale, no hay problema. Contame qué necesitás saber del lote."
+    if re.match(r"^\W*(no|nop|no\s+gracias|nada\s+mas|eso\s+es\s+todo|nada)\W*$", t):
+        return random.choice(["Dale. Si necesitás algo más, me escribís.", "Perfecto. Cualquier cosa, acá estoy."])
+    if re.match(r"^\W*(que|como|eh|ah)\W*$", t):
+        return "Perdón si no fui clara. ¿Qué parte querés que te explique mejor?"
+    if re.search(r"(te|les)\s+escribo\s+(mas\s+tarde|manana|despues|luego|otro\s+dia)|despues\s+te\s+escribo|hablamos\s+(manana|despues|luego)", t):
+        return random.choice(["¡Dale! Acá estoy cuando quieras.", "Perfecto, escribime cuando quieras."])
     if _PERDON_HORA.search(t):
         return "No hay problema, escribime cuando quieras: te respondo a cualquier hora. Contame."
     if text_in.strip() and not re.search(r"\w", text_in):   # solo emojis o signos
@@ -2601,7 +2615,7 @@ _Q_OFICINA = re.compile(r"\boficinas?\b|\bdireccion\b|donde\s+(estan|quedan?)\s+
                         r"donde\s+los\s+encuentro|ir\s+a\s+verlos")
 _Q_MAIL = re.compile(r"(tienen|tenes|cual\s+es\s+el|pasas?|algun|hay)\s+(un\s+|el\s+|algun\s+)?(mail|correo|e-?mail)|"
                      r"a\s+que\s+(mail|correo)|(mail|correo)\s+(de\s+contacto|para\s+escribir)")
-_Q_POSESION = re.compile(r"posesi")
+_Q_POSESION = re.compile(r"posesi|quiero\s+(mi|el)\s+(lote|terreno)|(cuando|para\s+cuando)\s+me\s+(dan|entregan)\s+(mi|el)\s+(lote|terreno)|entreg\w*\s+(mi|el)\s+(lote|terreno)")
 _Q_CONSTRUIR = re.compile(r"(puedo|podemos|cuando\s+(puedo|podemos|se\s+puede)|que\s+necesito\s+para|se\s+puede|quiero|"
                           r"arrancar\s+a)\s+(empezar\s+a\s+|ya\s+)?(construir|edificar|hacer\s+(la|mi)\s+casa)")
 _Q_VIVIENDO = re.compile(r"(vecinos|gente|alguien|familias?)\s+(viviendo|que\s+viv)|(vive|viven)\s+(alguien|gente)|"
@@ -2768,6 +2782,14 @@ def _pregunta_especial(text_in: str, cliente: dict, estado: dict, tema):
     if re.search(r"codigo\s+(de(l)?\s+)?(mi\s+)?lote|codigo\s+(para|del)\s+(entrar|ingresar|panel)|no\s+(tengo|se|encuentro)\s+el\s+codigo", t):
         _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
         return "Ya lo dejo anotado para que el equipo te pase el código de tu lote por acá."
+    if re.search(r"(cual|que\s+numero)\s+(es\s+)?(de\s+)?(mi\s+)?lote|mi\s+lote\s+cual|en\s+que\s+manzana|"
+                 r"numero\s+de\s+(mi\s+)?lote|cual\s+es\s+mi\s+(manzana|lote)", t) and cliente.get("Lote"):
+        return (f"Tu lote es el {cliente.get('Lote')} de la manzana {cliente.get('Manzana') or '-'}, en "
+                f"{_barrio(cliente)}.")
+    if re.search(r"cambi\w*\s+(el\s+|mi\s+|de\s+)?(numero|celular|telefono|mail|correo|email|domicilio|direccion)|"
+                 r"nuevo\s+(numero|celular|mail|correo)|actualizar\s+mis\s+datos", t):
+        _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
+        return "Dale, lo dejo anotado para que el equipo actualice tus datos. Si querés, pasame el dato nuevo por acá."
     if _PIDE_PANEL.search(t) and tema not in ("inquietud", "pagos"):
         barrio, link = _link_panel(cliente)
         if not link and re.search(r"\bpanel\b|\blink\b", t):
@@ -2979,6 +3001,12 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
 
     if _PIDE_FOTO.search(_n(text_in)) and tema not in (
             "inquietud", "humano", "equipo", "pagos", "comercial", "visita", "garantia"):
+        if re.search(r"mas\s+info|informacion|\btodo\b|detalle|resumen|complet", _n(text_in)):
+            p, err = _panel_de(cliente)   # fotos y mas info: el desglose completo con varias fotos
+            d = _desglose(p) if not err else ""
+            if d:
+                estado["fotos_extra"] = 3
+                return _con_foto(d.replace("Entiendo que quieras ver avances. ", ""), cliente, estado)
         return _foto_obra(cliente, estado, temas=text_in, pedida=True)
 
     # La escritura: en que etapa esta, nunca plazos.
@@ -4006,6 +4034,8 @@ def selftest():
         r = build_reply("y? algo nuevo?", n)
         assert "*Obras terminadas*" in r and "• " in r, r
         assert "*Obras terminadas*" not in build_reply("algo nuevo?", n)   # una vez por dia
+        assert "*Obras terminadas*" in build_reply("fotos y mas informacion tenes?", n)
+        assert _clasificar("Están re atrasados") == "inquietud"
 
         # Reenganche SIN cambios: se re-presenta y dice que no hubo novedades,
         # NO repite todo el detalle.

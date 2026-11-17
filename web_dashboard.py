@@ -1004,7 +1004,10 @@ function burbuja(m) {
   const de = m.tipo === 'cliente' ? '' : m.tipo === 'bot' ? '<span class="de">Bot</span>' : `<span class="de">${esc(m.quien || 'Equipo')}</span>`;
   let extra = '';
   if (m.media) extra += `<a href="/foto/${encodeURIComponent(m.media)}" target="_blank"><img loading="lazy" src="/foto/${encodeURIComponent(m.media)}" alt="foto del cliente" onerror="this.replaceWith('(la foto ya no está disponible)')"></a>`;
-  for (const f of (m.obra || [])) extra += `<a href="/obra/${encodeURI(f)}" target="_blank"><img loading="lazy" src="/obra/${encodeURI(f)}" alt="foto de obra"></a>`;
+  for (const f of (m.obra || [])) {
+    const u = f.startsWith('drive:') ? '/obra-drive/' + encodeURIComponent(f.slice(6)) : '/obra/' + encodeURI(f);
+    extra += `<a href="${u}" target="_blank"><img loading="lazy" src="${u}" alt="foto de obra" onerror="this.replaceWith('(foto de obra)')"></a>`;
+  }
   return `<div class="msg ${esc(m.tipo)}">${de}${esc(m.texto)}${extra}<span class="t">${esc(hora(m.ts))}</span></div>`;
 }
 
@@ -2512,6 +2515,30 @@ def foto(media_id):
 def foto_obra(archivo):
     """Fotos de obra que manda el bot (estan en el repo, en portales/fotos)."""
     return send_from_directory(CARPETA_FOTOS_OBRA, archivo, max_age=86400)
+
+
+_FOTOS_DRIVE = {}   # id -> (bytes, tipo): cache chica en memoria
+
+
+@app.route('/obra-drive/<fid>')
+def foto_obra_drive(fid):
+    """Fotos de obra que estan en Drive (compartidas con el link): el panel las trae por aca."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{20,80}", fid or ""):
+        return Response("", 404)
+    if fid not in _FOTOS_DRIVE:
+        try:
+            r = requests.get("https://drive.google.com/uc", params={"export": "download", "id": fid}, timeout=20)
+            tipo = r.headers.get("Content-Type", "")
+            if r.status_code != 200 or not tipo.startswith("image/"):
+                return Response("", 404)
+            if len(_FOTOS_DRIVE) > 60:
+                _FOTOS_DRIVE.clear()
+            _FOTOS_DRIVE[fid] = (r.content, tipo)
+        except Exception as e:
+            logger.error(f"Foto de Drive {fid}: {e}")
+            return Response("", 404)
+    datos, tipo = _FOTOS_DRIVE[fid]
+    return Response(datos, 200, {"Content-Type": tipo, "Cache-Control": "private, max-age=86400"})
 
 
 # ------------------- verificacion de titular (pagina publica) -------------------
