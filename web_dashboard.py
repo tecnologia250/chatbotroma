@@ -892,12 +892,14 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
       <button type="button" class="activa" data-tab="chats">Charlas</button>
       <button type="button" data-tab="sem">Semáforo</button>
       <button type="button" data-tab="barrios">Barrios</button>
+      <button type="button" data-tab="anot">Anotadas</button>
       <button type="button" data-tab="verif">Verif.</button>
       <button type="button" data-tab="envios">Envíos</button>
     </div>
     <div class="buscar" id="buscarBox"><input id="buscar" placeholder="Buscar por nombre, número o barrio"></div>
     <div class="lista" id="lista"><div class="vacio">Cargando…</div></div>
     <div class="lista" id="verifs" hidden><div class="vacio">Cargando…</div></div>
+    <div class="lista" id="anots" hidden><div class="vacio">Cargando…</div></div>
     <div id="semLado" class="lado-sem" hidden>
       <div class="filtros" id="semFiltros">
         <button type="button" class="filtro activo" data-f="atender">Para atender</button>
@@ -1077,6 +1079,38 @@ async function cambiarPausa(c) {
   ultimoJson = ''; await cargar();
 }
 
+// ---------------------------------------------------------------- Anotadas
+// Todo lo que el bot le dijo al cliente "lo dejo anotado": el equipo lo ve y lo marca respondido.
+const CAT_TXT = {consulta: 'Pregunta sin dato', reunion: 'Quiere reunión', inquietud: 'Queja', pagos: 'Pagos',
+  escritura: 'Legales', comercial: 'Comercial', venta: 'Venta', visita: 'Visita', garantia: 'Garantía', motivo: 'Demora'};
+let filtroAnot = 'pend';
+async function cargarAnotadas() {
+  const box = document.getElementById('anots');
+  let lista = [];
+  try { lista = await api('/api/anotadas'); } catch (e) { box.innerHTML = '<div class="vacio">No se pudo cargar.</div>'; return; }
+  const pend = lista.filter(a => !a.ok).length;
+  const ver = lista.filter(a => filtroAnot === 'todas' || !a.ok);
+  box.innerHTML = `<div class="filtros"><button type="button" class="filtro ${filtroAnot === 'pend' ? 'activo' : ''}" data-fa="pend">Pendientes (${pend})</button>
+    <button type="button" class="filtro ${filtroAnot === 'todas' ? 'activo' : ''}" data-fa="todas">Todas (${lista.length})</button></div>` +
+    (ver.map(a => `<div class="verif" style="${a.ok ? 'opacity:.55' : ''}"><b>${esc(CAT_TXT[a.cat] || a.cat)}</b> · ${esc(a.quien)} · ${esc(a.barrio)}
+      <div style="margin:4px 0">${esc(a.texto)}</div>
+      <span class="sub">${esc(a.id)}</span>
+      <button type="button" class="gris" data-chat="${esc(a.numero)}">Ver charla</button>
+      ${a.ok ? '<span class="sub">Respondida</span>' : `<button type="button" data-ok="${esc(a.id)}">Marcar respondida</button>`}</div>`).join('')
+      || '<div class="vacio">No hay nada pendiente.</div>');
+}
+document.getElementById('anots').addEventListener('click', async e => {
+  const f = e.target.closest('[data-fa]');
+  if (f) { filtroAnot = f.dataset.fa; return cargarAnotadas(); }
+  const ok = e.target.closest('[data-ok]');
+  if (ok) { await api('/api/anotadas', {id: ok.dataset.ok}); return cargarAnotadas(); }
+  const ch = e.target.closest('[data-chat]');
+  if (ch && ch.dataset.chat) {
+    pestana('chats'); abierto = ch.dataset.chat; fichaAbierta = null;
+    document.getElementById('app').classList.add('abierta'); pintarLista(); pintarCharla(true);
+  }
+});
+
 async function cargarVerifs() {
   const lista = await (await fetch('/api/verificaciones')).json();
   const box = document.getElementById('verifs');
@@ -1103,6 +1137,8 @@ document.getElementById('actualizar').addEventListener('click', () => {
 function pestana(tab) {
   document.querySelectorAll('.pestanas button').forEach(x => x.classList.toggle('activa', x.dataset.tab === tab));
   document.getElementById('verifs').hidden = tab !== 'verif';
+  document.getElementById('anots').hidden = tab !== 'anot';
+  if (tab === 'anot') cargarAnotadas();
   document.getElementById('lista').hidden = tab !== 'chats';
   document.getElementById('buscarBox').hidden = tab !== 'chats';
   document.getElementById('enviosLado').hidden = tab !== 'envios';
@@ -2247,6 +2283,50 @@ def api_barrios():
         return jsonify({"barrios": portales.resumenes(), "otros": {}, "no_entendidas": [], "kpi": {}})
 
 
+_ANOTADA = re.compile(r"^\[([^\]-]+(?:-[^\]-]+)*)-([A-Z_]+)\]\s+(.*?)\s+\((.*?), lote (.*?), mz (.*?)\)\s+(\S*)\s+→\s+(.*)$", re.S)
+
+
+def obtener_anotadas() -> list:
+    """Lo que el bot dejo anotado para el equipo (las mas nuevas primero)."""
+    if not (UPSTASH_URL and UPSTASH_TOKEN):
+        return []
+    try:
+        crudas = _redis("LRANGE", "derivaciones", "-300", "-1") or []
+        hechas = set(_redis("SMEMBERS", "derivaciones_ok") or [])
+    except Exception as e:
+        logger.error(f"Anotadas: {e}")
+        return []
+    salida = []
+    for linea in reversed(crudas):
+        m = _ANOTADA.match(linea or "")
+        if not m:
+            continue
+        tid, cat, quien, proyecto, lote, mz, numero, texto = m.groups()
+        barrio = (portales_nombre(proyecto) if proyecto != "?" else "") or ("" if proyecto == "?" else proyecto)
+        salida.append({"id": tid, "cat": cat.lower(), "quien": quien,
+                       "barrio": f"{barrio} · lote {lote} mz {mz}" if lote != "?" else (barrio or "sin verificar"),
+                       "numero": numero, "texto": texto, "ok": tid in hechas})
+    return salida
+
+
+def portales_nombre(proyecto: str) -> str:
+    try:
+        import clientes
+        return clientes.panel_nombre(proyecto) or ""
+    except Exception:
+        return ""
+
+
+@app.route('/api/anotadas', methods=["GET", "POST"])
+def api_anotadas():
+    if request.method == "POST":
+        tid = str((request.get_json(silent=True) or {}).get("id") or "")[:40]
+        if tid:
+            _redis("SADD", "derivaciones_ok", tid)
+        return jsonify({"ok": bool(tid)})
+    return jsonify(obtener_anotadas())
+
+
 @app.route('/api/verificaciones')
 def api_verificaciones():
     return jsonify(obtener_verificaciones())
@@ -2655,6 +2735,12 @@ def selftest():
             return listas.get(c[1], [])[int(c[2]):] if c[1] in listas else []
         if op == "LPOP":
             return listas.get(c[1], []).pop(0) if listas.get(c[1]) else None
+        if op == "SADD":
+            conj = listas.setdefault(c[1], [])
+            conj.extend(x for x in c[2:] if x not in conj)
+            return 1
+        if op == "SMEMBERS":
+            return list(listas.get(c[1], []))
         raise AssertionError(c)
 
     class _Resp:
@@ -2694,6 +2780,12 @@ def selftest():
         assert c.get("/api/chats", headers=dict(auth, **{"X-Forwarded-For": "9.9.9.9"})).status_code == 429
         assert c.get("/api/chats", headers=auth).status_code == 200            # otra conexion sigue entrando
         base.pop("login_fail:9.9.9.9")
+        listas["derivaciones"] = ["[ABC123456-CONSULTA] Perez Juan (CAMPO MADERO - IBARLUCEA, lote 45, mz G) 5493410000011 → hay escuelas cerca?",
+                                  "[XYZ654321-REUNION] sin identificar (?, lote ?, mz ?) 5493410000099 → quiero una reunion"]
+        an = c.get("/api/anotadas", headers=auth).get_json()
+        assert len(an) == 2 and an[0]["cat"] == "reunion" and an[1]["barrio"].startswith("Campo Madero"), an
+        assert c.post("/api/anotadas", json={"id": "ABC123456"}, headers=dict(auth, **{"X-Panel": "1"})).get_json()["ok"]
+        assert [a["ok"] for a in c.get("/api/anotadas", headers=auth).get_json()] == [False, True]
         lista = c.get("/api/chats", headers=auth).get_json()
         assert [x["numero"] for x in lista] == ["5493411111111", "5493412222222"]   # la mas reciente primero
         assert lista[0]["puede_escribir"] and not lista[1]["puede_escribir"]      # ventana de 24 h
