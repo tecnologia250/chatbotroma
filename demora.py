@@ -3,8 +3,8 @@
 Demoras "humanas" para el bot de WhatsApp.
 
 El bot no contesta al instante: cada mensaje del cliente queda en una cola y la
-respuesta sale entre unos minutos y una hora despues, solo en horario de oficina
-(lun-vie 9 a 18, hora de Argentina, sin feriados). Si el cliente manda varios
+respuesta sale unos 20 min despues (entre 15 y 25), solo en horario de oficina
+(lun-vie 9 a 17, hora de Argentina, sin feriados). Si el cliente manda varios
 mensajes seguidos mientras espera, se leen todos juntos y se contesta una vez,
 como haria una persona.
 
@@ -43,7 +43,7 @@ import requests
 logger = logging.getLogger("chatbot")
 
 TZ = ZoneInfo("America/Argentina/Buenos_Aires")
-HORA_ABRE, HORA_CIERRA = 9, 18          # horario de oficina [9, 18)
+HORA_ABRE, HORA_CIERRA = 9, 17          # horario de oficina [9, 17)
 DIAS_HABILES = {0, 1, 2, 3, 4}          # lunes a viernes
 # Horario "razonable" para contestar fuera de oficina cuando la ventana de 24 h
 # de WhatsApp no deja esperar a la proxima apertura.
@@ -70,14 +70,13 @@ FERIADOS = _feriados()
 
 
 def sortear_demora() -> float:
-    """Segundos de espera, variable hasta una hora: la mayoria entre 10 y 35 min,
-    a veces rapido, a veces cerca de la hora."""
-    r = random.random()
-    if r < 0.25:
-        return random.uniform(2, 10) * 60
-    if r < 0.80:
-        return random.uniform(10, 35) * 60
-    return random.uniform(35, 60) * 60
+    """Segundos de espera: unos 20 minutos, variando entre 15 y 25 para que no
+    parezca un reloj. Se puede cambiar en Render con DEMORA_MIN="15,25"."""
+    try:
+        lo, hi = (float(x) for x in os.environ.get("DEMORA_MIN", "15,25").split(","))
+    except ValueError:
+        lo, hi = 15.0, 25.0
+    return random.uniform(lo, hi) * 60
 
 
 def _dia_habil(d: date) -> bool:
@@ -257,8 +256,11 @@ def selftest():
     t0 = local(2026, 12, 7, 17, 55)
     ts = hora_de_envio(t0, 20 * 60)
     assert ver(ts).date() == date(2026, 12, 8) and ts <= t0 + VENTANA - MARGEN_VENTANA
-    # la demora sorteada nunca pasa la hora
-    assert all(60 <= sortear_demora() <= 3600 for _ in range(2000))
+    # la demora sorteada queda entre 15 y 25 minutos
+    assert all(15 * 60 <= sortear_demora() <= 25 * 60 for _ in range(2000))
+    # 16:50 + 20 min = 17:10, ya cerrado -> dia siguiente a la manana
+    t = ver(hora_de_envio(local(2026, 10, 21, 16, 50), 20 * 60))
+    assert t.date() == date(2026, 10, 22) and t.hour == 9
 
     # cola en memoria: el segundo mensaje se suma a la respuesta ya programada
     c = Cola()
