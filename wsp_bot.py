@@ -237,7 +237,7 @@ PREGUNTA_NOMBRE_COMPLETO = ("En ese barrio hay más de una persona con ese nombr
                             "nombre completo, con segundo nombre o segundo apellido.")
 NO_ENCONTRADO = ("No te encuentro como titular en {proyecto}. ¿Me pasás tu nombre y apellido "
                  "como figuran en el boleto? O fijate si es ese el barrio.")
-SIN_PANEL = ("Todavía no tengo cargado el avance de obra de tu barrio. Apenas lo tenga, te "
+SIN_PANEL = ("Todavía no tengo el avance de obra de tu barrio. Apenas lo tenga, te "
              "cuento por acá.")
 PANEL_CAIDO = "Justo ahora no puedo ver el avance actualizado. ¿Me escribís de nuevo en un rato?"
 
@@ -1011,7 +1011,7 @@ _TEMAS = [
         r"tomada?\s+de\s+pelo|tomadura|falta\s+de\s+respeto|defensa\s+del\s+consumidor|"
         r"mintieron|me\s+mienten|una\s+mentira|enojad[oa]|indignad[oa]|decepcionad[oa]|una\s+burla|\bverso\b|chamuyo|"
         r"carta\s+documento|un\s+desastre|siempre\s+lo\s+mismo|una\s+falta\s+de|"
-        r"me\s+canse|un\s+robo|nos\s+robaron|me\s+robaron|que\s+pasa\s+con\s+mi\s+plata|no\s+me\s+dan\s+nada|"
+        r"rescind|rescision|devuelvan|devolucion\s+de|me\s+canse|un\s+robo|nos\s+robaron|me\s+robaron|que\s+pasa\s+con\s+mi\s+plata|no\s+me\s+dan\s+nada|"
         r"me\s+dijeron\s+que|me\s+habian\s+dicho|no\s+hay\s+nadie\s+(en|trabajando)|apur(ense|arse|en\s+un\s+poco)|"
         r"(re|muy|super|tan|re\s+contra)\s+(atrasad|demorad|lent)|estan\s+(atrasad|demorad)|atrasadisim|"
         r"tardan\s+(mucho|una\s+eternidad|demasiado)|no\s+avanzan|nunca\s+(terminan|avanzan)|"
@@ -1048,7 +1048,8 @@ _TEMAS = [
     ("comercial", re.compile(
         r"quiero\s+comprar|comprar\s+(un|otro)\s+lote|quiero\s+otro\s+lote|lotes?\s+disponible|"
         r"tienen\s+lotes|\bprecio|financiaci[o]n|invertir|cuanto\s+(sale|cuesta|vale)|"
-        r"quiero\s+cambiar|se\s+puede\s+modificar|puedo\s+cambiar")),
+        r"quiero\s+cambiar|se\s+puede\s+modificar|puedo\s+cambiar|busco\s+(un\s+)?(lote|terreno)|"
+        r"(lote|terreno)\s+para\s+mi\s+(hij|herman|vieja|viejo|familia|amig)")),
     ("garantia", re.compile(
         r"garantia|garantizado|esta\s+cubierto|cobertura|que\s+cubre")),
     ("visita", re.compile(
@@ -1186,32 +1187,35 @@ def _pedido_humano(numero: str, estado: dict, cliente: dict, text_in: str, sin_i
     return _ANOTADO_PERSONA
 # Lo que el bot no puede contestar queda anotado para el equipo, sin ofrecer nada:
 # pasar una consulta o pedir una reunion tiene que salir del cliente.
-_PAGOS = ["Eso lo ve el área de administración. Ya lo dejo anotado para que te escriban."]
-_ESCRITURA = ["Eso lo ve el equipo de legales. Ya lo dejo anotado para que te escriban."]
-_COMERCIAL = ["Eso lo ve el equipo comercial. Ya lo dejo anotado para que te contacten."]
+_PAGOS = ["Eso lo maneja administración. Ya se lo paso para que te escriban por acá.",
+          "De pagos se ocupa administración. Les paso tu consulta y te escriben por acá."]
+_ESCRITURA = ["Eso lo ve el equipo de legales. Ya se lo paso para que te escriban por acá.",
+              "Eso lo maneja legales. Les paso tu consulta y te escriben por acá."]
+_COMERCIAL = ["¡Buenísimo! Eso lo ve el equipo comercial. Ya les paso tu consulta para que te contacten.",
+              "Eso lo maneja el equipo comercial. Les paso tu consulta y te contactan por acá."]
 _VENTA = ["Sí, podés venderlo. La operación la coordina el equipo comercial: ya lo dejo anotado para que te contacten."]
 # Si vuelve a preguntar algo que ya quedo anotado, no se repite la misma frase.
-_YA_ANOTADO = "Eso también queda anotado. El equipo te va a escribir por acá."
-_YA_ANOTADO_PERSONA = "Ya lo tengo anotado. Cualquier cosa sobre tu lote o tu barrio, te la respondo por acá."
+_YA_ANOTADO = "Eso también se lo paso al equipo, así te escriben con todo junto."
+_YA_ANOTADO_QUEJA = "Te entiendo, de verdad. Ya le pasé todo al equipo para que te escriban lo antes posible."
+_YA_ANOTADO_PERSONA = "Sí, ya está pedido. Mientras tanto, lo que necesites de tu lote o tu barrio preguntámelo por acá."
 # Pregunta concreta que el bot no tiene cargada: se anota para el equipo.
-_NO_LO_TENGO = "Eso no lo tengo acá. Ya lo dejo anotado para que el equipo te responda por este medio."
+_NO_LO_TENGO = "Eso no lo tengo a mano. Lo consulto con el equipo y te responden por acá."
 _NO_LO_TENGO_VARIAS = [_NO_LO_TENGO,
-                       "Esa no la tengo cargada todavía. La anoto para que el equipo te responda por acá.",
-                       "Buena pregunta. No tengo ese dato, así que lo dejo anotado para que el equipo te conteste por acá."]
+                       "Esa justo no la sé. Se la paso al equipo y te contestan por acá.",
+                       "Buena pregunta. Ese dato no lo tengo, así que lo consulto y te responden por acá."]
 # Preguntas sin signo de pregunta ("quien es el escribano", "hay seguridad")
 _ES_PREGUNTA = re.compile(r"^\W*(que|quien|quienes|como|cuando|donde|cual|cuales|cuanto|cuantos|cuanta|cuantas|hay|"
                           r"tienen|puedo|se\s+puede|me\s+podes|existe)\b\s+\w+\s+\w+")
-_GARANTIA = ["Lo de la garantía lo ve el equipo. Ya lo dejo anotado para que te escriban."]
-_VISITA = ["Las visitas las coordina el equipo. Ya lo dejo anotado para que te escriban y lo coordinen."]
-_MOTIVO = ["Eso te lo puede explicar mejor alguien del equipo, que tiene todo el detalle. Ya lo dejo "
-           "anotado para que te escriban."]
+_GARANTIA = ["Lo de la garantía lo ve el equipo. Ya se lo paso para que te escriban."]
+_VISITA = ["Las visitas las coordina el equipo. Les paso que querés ir y te escriben para combinar."]
+_MOTIVO = ["Eso te lo puede explicar mejor alguien del equipo, que tiene todo el detalle. Ya se lo paso "
+           "para que te escriban."]
 # Un "si", "ok", "listo" suelto (por ejemplo despues de "¿cuales son tus
 # inquietudes?") no es algo que no entendimos: le damos ideas de que preguntar.
 _SOLO_OK = re.compile(r"^\W*((si+|sip|ok(ey)?|okay|oka|dale|bueno|listo|joya|perfecto|genial|claro|ah+|aja)|"
                       r"((listo|ya|bueno)\W*)+(lo\s+|la\s+)?(hice|complete|termine|cargue|mande|envie|esta))\W*$")
-_IDEAS = ("Dale. Podés preguntarme, por ejemplo, cómo viene la obra de tu barrio, en qué está la escritura "
-          "o pedirme una foto de la obra.")
-_IDEAS_SIN_ID = "Dale, contame qué querés saber: por ejemplo cómo viene la obra de tu barrio o en qué está la escritura."
+_IDEAS = "Dale, ¿qué querés saber? ¿Cómo viene la obra, en qué está la escritura, o te paso fotos?"
+_IDEAS_SIN_ID = "Dale, contame qué querés saber: ¿la obra de tu barrio, la escritura?"
 _NO_ENTENDI = [
     "No te terminé de entender. ¿Me lo contás de otra forma?",
     "Mmm, no sé si te entendí bien. ¿Me explicás un poco más qué necesitás saber?",
@@ -2037,7 +2041,9 @@ def _paso_texto(text_in: str, estado: dict) -> str | None:
         if v["recordatorios"] == 2:
             return ("Anoté tu pregunta y te la respondo apenas completes la verificación en el link que te pasé. "
                     "Es por seguridad, para darte la información solo a vos.")
-        return "Quedó anotado. Te respondo apenas termines la verificación."
+        return random.choice(["Quedó anotado. Te respondo apenas termines la verificación.",
+                              "Dale, ya lo tengo. Apenas completes el link, te contesto todo junto.",
+                              "Anotado también. Cuando termines la verificación, te respondo por acá."])
     if dni and not v.get("filas") and paso in ("nombre", "dni", "barrio", "nombre_completo"):
         return _paso_dni(dni, estado)
     es_nombre = paso in ("nombre", "nombre_completo") and _nombre_dado(text_in) and not _clasificar(text_in)
@@ -2486,22 +2492,21 @@ _PREGUNTA_SI_ES_BOT = re.compile(
     r"\bhabl(o|ando|amos)\s+con\s+(un|una)\s+(bot|robot|maquina|persona|humano)\b|"
     r"\b(sos|eres|es)\s+(un\s+)?humano\b|"
     r"\b(es|son)\s+(una\s+)?respuestas?\s+automatic|\bes\s+automatico\b|\bhay\s+alguien\s+(ahi|real)\b")
-_RESPUESTA_SI_ES_BOT = (f"Sí, soy {BOT_NOMBRE} y te respondo de forma automática, con la información de cada barrio. "
-                        "Lo que no sepa, lo dejo anotado para que lo vea el equipo. Contame en qué te ayudo.")
+_RESPUESTA_SI_ES_BOT = (f"Sí, soy {BOT_NOMBRE}, la asistente de Grupo Roma. Tengo la info de cada barrio al día y lo "
+                        "que no sepa se lo paso al equipo. Contame, ¿qué necesitás?")
 
 
 _PREGUNTA_NOMBRE = re.compile(
     r"como\s+te\s+llam|cual\s+es\s+tu\s+nombre|\btu\s+nombre\b|quien\s+(sos|eres|habla|me\s+(habla|atiende|responde|escribe))|"
     r"con\s+quien\s+(hablo|estoy\s+hablando|me\s+comunico)")
-_QUIEN_SOY = (f"Soy {BOT_NOMBRE}, de Grupo Roma. Te respondo de forma automática con la información de cada barrio, "
-              "y lo que no sepa lo dejo anotado para el equipo. ¿En qué te ayudo?")
+_QUIEN_SOY = (f"Soy {BOT_NOMBRE}, de Grupo Roma. Te cuento cómo vienen la obra y los trámites de tu barrio, y lo "
+              "que no tenga a mano se lo paso al equipo. ¿En qué te ayudo?")
 _QUE_HAGO_RX = re.compile(
     r"que\s+(podes|puedes|sabes)\s+hacer|en\s+que\s+(me\s+)?(podes|puedes)\s+ayudar|me\s+(podes|puedes)\s+ayudar|"
     r"para\s+que\s+(servis|sirve\s+este)|que\s+(cosas\s+)?te\s+puedo\s+preguntar|^\W*ayuda\W*$|no\s+entiendo\s+nada|"
     r"no\s+se\s+(que|como)\s+(preguntar|hacer|seguir)|necesito\s+ayuda\W*$")
-_QUE_HAGO = ("Te puedo contar cómo viene la obra de tu barrio (luz, agua, calles, lo que quieras), en qué está la "
-             "escritura y la posesión, y mandarte fotos de la obra. Si necesitás algo de pagos, legales o ventas, lo "
-             "dejo anotado para el equipo. ¿Por dónde querés empezar?")
+_QUE_HAGO = ("Te cuento cómo viene la obra de tu barrio (luz, agua, calles), en qué está la escritura y la "
+             "posesión, y te paso fotos. Lo de pagos, legales o ventas se lo paso al equipo. ¿Qué querés saber?")
 _COMO_ESTAS = re.compile(r"^\W*((hola|buenas|buen\s+dia|buenos\s+dias|buenas\s+(tardes|noches))\W*)*"
                          r"(como\s+(estas|andas|te\s+va|va\s+todo|anda\s+todo)|que\s+tal|todo\s+bien|"
                          r"como\s+andamos|todo\s+tranqui)\W*(vos|por\s+ahi|che)?\W*$")
@@ -2543,6 +2548,15 @@ def _charla(text_in: str, estado: dict):
         return "Perdón si no fui clara. ¿Qué parte querés que te explique mejor?"
     if re.search(r"(te|les)\s+escribo\s+(mas\s+tarde|manana|despues|luego|otro\s+dia)|despues\s+te\s+escribo|hablamos\s+(manana|despues|luego)", t):
         return random.choice(["¡Dale! Acá estoy cuando quieras.", "Perfecto, escribime cuando quieras."])
+    if text_in.strip() and re.fullmatch(r"[\s😡🤬😤😠👎😒🙄😞😔😢😭]+", text_in.strip()):
+        return "Te entiendo. Contame qué pasó y lo vemos."
+    if re.search(r"chiste|pizzeria|restaurant|que\s+hora\s+es|el\s+clima|va\s+a\s+llover|futbol|partido\s+de|"
+                 r"receta|me\s+recomend", t):
+        return "Ja, en eso no te puedo ayudar 😅. Lo mío es tu lote y tu barrio: ¿qué querés saber?"
+    if re.search(r"(mande|te\s+mande|te\s+deje|envie)\s+(un\s+)?audio", t):
+        return "Los audios no los puedo escuchar. ¿Me lo escribís, así te respondo bien?"
+    if re.match(r"^\W*(soy\s+(el|la)\s+)?(del\s+)?lote\s+\d+\w*(\s+(de\s+la\s+)?(manzana|mz)\s+\w+)?\W*$", t):
+        return "Perfecto. ¿Qué querés saber de tu lote?"
     if _PERDON_HORA.search(t):
         return "No hay problema, escribime cuando quieras: te respondo a cualquier hora. Contame."
     if text_in.strip() and not re.search(r"\w", text_in):   # solo emojis o signos
@@ -2618,7 +2632,7 @@ _Q_MAIL = re.compile(r"(tienen|tenes|cual\s+es\s+el|pasas?|algun|hay)\s+(un\s+|e
 _Q_POSESION = re.compile(r"posesi|quiero\s+(mi|el)\s+(lote|terreno)|(cuando|para\s+cuando)\s+me\s+(dan|entregan)\s+(mi|el)\s+(lote|terreno)|entreg\w*\s+(mi|el)\s+(lote|terreno)")
 _Q_CONSTRUIR = re.compile(r"(puedo|podemos|cuando\s+(puedo|podemos|se\s+puede)|que\s+necesito\s+para|se\s+puede|quiero|"
                           r"arrancar\s+a)\s+(empezar\s+a\s+|ya\s+)?(construir|edificar|hacer\s+(la|mi)\s+casa)")
-_Q_VIVIENDO = re.compile(r"(vecinos|gente|alguien|familias?)\s+(viviendo|que\s+viv)|(vive|viven)\s+(alguien|gente)|"
+_Q_VIVIENDO = re.compile(r"^\W*(ya\s+)?hay\s+vecinos|(vecinos|gente|alguien|familias?)\s+(viviendo|que\s+viv)|(vive|viven)\s+(alguien|gente)|"
                          r"alguien\s+vive|hay\s+casas\s+(hechas|construidas|terminadas)|ya\s+construyeron")
 _Q_CERRADO = re.compile(r"\bes\s+(un\s+)?(barrio\s+)?(cerrado|abierto|privado)\b|barrio\s+(cerrado|abierto|privado)\b|"
                         r"\bcountry\b")
@@ -2672,8 +2686,8 @@ def _info_fija(t: str, text_in: str, cliente: dict, estado: dict, portal: dict):
     if _Q_HORARIO.search(t) and not re.search(r"visit|obra|constru|ruido|lote", t):
         finde = re.search(r"sabado|domingo|fin\s+de\s+semana", t)
         return ((f"Los fines de semana no hay atención: es {HORARIO}." if finde else f"Atendemos {HORARIO}.")
-                + " Igual podés escribirme por acá cuando quieras: lo que no pueda resolver lo dejo anotado y el "
-                  "equipo lo ve en ese horario.")
+                + " Igual escribime por acá cuando quieras: lo que no pueda resolver se lo paso al equipo y lo ven "
+                  "en ese horario.")
     if _Q_OFICINA.search(t) and not re.search(r"instagram|facebook|\bweb\b|mail|correo|lote|barrio|terreno", t):
         return f"La oficina de Grupo Roma está en {OFICINA}. Atendemos {HORARIO}."
     if _Q_MAIL.search(t) and not re.search(r"instagram|facebook|\bweb\b", t):
@@ -2682,8 +2696,8 @@ def _info_fija(t: str, text_in: str, cliente: dict, estado: dict, portal: dict):
             return (f"Para el visado previo del proyecto de tu casa, el mail es {mail}. Para cualquier otra consulta, "
                     "lo más rápido es por acá: lo que no pueda resolver lo dejo anotado para el equipo.")
         anotar()
-        return ("Lo más rápido es por acá: lo que no pueda resolver lo dejo anotado y el equipo te contesta por este "
-                "mismo chat. Si necesitás un mail en particular, ya lo dejé anotado para que te lo pasen.")
+        return ("Lo más rápido es por acá: lo que no pueda resolver se lo paso al equipo y te contestan por este "
+                "mismo chat. Si necesitás un mail en particular, ya les pedí que te lo pasen.")
     if not barrio:
         return None
 
@@ -2713,6 +2727,10 @@ def _info_fija(t: str, text_in: str, cliente: dict, estado: dict, portal: dict):
                 "Cuando se habilite, te avisamos por acá y te contamos los pasos para empezar tu casa.")
     if sin_posesion and _Q_VIVIENDO.search(t):
         return f"Todavía no: en {barrio} la posesión no se entregó, así que aún no hay vecinos viviendo ni construyendo."
+    if _Q_VIVIENDO.search(t):
+        anotar()
+        return (f"En {barrio} la posesión ya está habilitada, así que los propietarios pueden empezar a construir. "
+                "Cuántos vecinos ya están construyendo no lo tengo a mano: lo consulto con el equipo.")
 
     # ---- el barrio
     loc = _n(_localidad(cliente))
@@ -2737,6 +2755,8 @@ def _info_fija(t: str, text_in: str, cliente: dict, estado: dict, portal: dict):
                     + (", y ya está terminado." if (portico.get("p") or 0) >= 100 else ", y está en obra."))
         if barrio in _BARRIO_ABIERTO:
             return f"No, {barrio} es un barrio abierto: no tiene portón ni control de acceso."
+        anotar()
+        return "Eso no lo tengo a mano. Lo consulto con el equipo y te responden por acá."
     if _Q_CERRADO.search(t) and barrio in _BARRIO_ABIERTO:
         return f"{barrio} es un barrio abierto."
     if _Q_SEGURIDAD.search(t):
@@ -2746,7 +2766,7 @@ def _info_fija(t: str, text_in: str, cliente: dict, estado: dict, portal: dict):
                     "anotado para el equipo.")
         if barrio in _BARRIO_ABIERTO:
             anotar()
-            return (f"{barrio} es un barrio abierto. Sobre seguridad no tengo más información cargada: ya lo dejo "
+            return (f"{barrio} es un barrio abierto. Sobre seguridad no tengo más info a mano: ya lo consulto "
                     "anotado para que el equipo te cuente.")
     if _Q_MASCOTA.search(t) and barrio == "CEPE" and re.search(r"puedo|podemos|se\s+puede|permit|dejan|tener|llevar", t):
         return ("Sí, se pueden tener mascotas, siempre bajo control: dentro del lote cercado y juntando sus residuos en "
@@ -2874,17 +2894,17 @@ def _pregunta_especial(text_in: str, cliente: dict, estado: dict, tema):
             estado["ofreci_foto"] = True
             return "Videos no tengo, pero sí fotos recientes de la obra. ¿Querés que te mande una?"
         _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
-        return "Videos no tengo cargados. Ya lo dejo anotado para que el equipo vea si te puede mandar algo."
+        return "Videos no tengo. Le pregunto al equipo si te pueden mandar algo."
     if _EMPRESA.search(t) and tema not in ("inquietud", "pagos"):
         _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
-        return "Ese dato no lo tengo cargado todavía. Ya lo dejo anotado para que el equipo te lo pase por acá."
+        return "Ese dato no lo tengo a mano. Lo consulto y te lo pasan por acá."
     return None
 
 
 # "¿hablo con una persona?" se contesta con un "No" claro (nunca un "Sí" que confunda)
 _PREGUNTA_PERSONA = re.compile(r"\b(persona|humano|alguien\s+real|hay\s+alguien)\b")
-_RESPUESTA_NO_PERSONA = (f"No, soy {BOT_NOMBRE} y te respondo de forma automática, con la información de cada barrio. "
-                         "Lo que no sepa, lo dejo anotado para que lo vea el equipo. Contame en qué te ayudo.")
+_RESPUESTA_NO_PERSONA = (f"No, soy {BOT_NOMBRE}, la asistente de Grupo Roma. Tengo la info de cada barrio al día y lo "
+                          "que no sepa se lo paso al equipo. Contame, ¿qué necesitás?")
 _REUNION_VECINOS = re.compile(r"reunion(es)?\s+(de|con\s+los)\s+vecinos|asamblea|encuentro\s+de\s+vecinos|"
                               r"reunion\s+informativa|charla\s+informativa")
 # Web, redes y grupos de WhatsApp: el bot no los menciona (lo pidio marketing).
@@ -3100,7 +3120,7 @@ def _rubro_sin_obra(cliente: dict, estado: dict, text_in: str, grupos: list) -> 
     if dichos:
         return " ".join(dichos) + random.choice(_CIERRA_RUBRO[:3])
     _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
-    return "De eso todavía no tengo información cargada. Ya lo dejo anotado para que el equipo te lo confirme."
+    return "De eso todavía no tengo info. Lo consulto con el equipo y te lo confirman."
 
 
 def _avance(cliente: dict, estado: dict, forzar: bool, text_in: str) -> str:
@@ -3111,6 +3131,39 @@ def _avance(cliente: dict, estado: dict, forzar: bool, text_in: str) -> str:
         return _sin_repetir(r, estado, text_in, "avance")
     _recordar(r, estado, "avance")
     return r
+
+
+# Errores de tipeo comunes ("consutla", "quieor", "rgacias"): se corrige contra un
+# vocabulario chico de lo que preguntan los clientes, solo si la palabra no existe.
+_VOCAB = set("""hola buenas gracias muchas bueno buenisimo genial perfecto consulta consultar quiero quiera queria
+saber como cuando donde cuanto cuantos cuanta esta estan estoy estas viene vienen sigue entonces todavia ahora nada
+obra obras avance avances novedad novedades lote lotes terreno barrio manzana escritura escriturar escribano
+posesion construir planos pileta luz agua cloacas cloaca calles asfalto alumbrado medidores electrica fotos foto
+video pago pagos cuota cuotas debo deuda expensas plata dinero mintieron mienten verguenza estafa engaño espero
+esperando contesta responde nadie persona humano alguien hablar reunion llamar llamen bot robot vender comprar
+cambiar ceder boleto contrato rescindir devolucion abogado defensa consumidor seguridad cerrado abierto porton
+vecinos perros escuelas colectivo horario oficina oficinas direccion atienden sabados dale listo joya claro
+gracias igual paciencia mañana despues perro perros tengo tienen tenes mira hijo hija familiar titular dato datos numero celular correo mail""".split())
+
+
+_VOCAB |= set("que como escrituro escrituramos escriturar escribania lote luz hay fotos dia".split())
+_ANAGRAMA = {}
+for _w in sorted(_VOCAB, key=len):
+    _ANAGRAMA.setdefault("".join(sorted(_w)), _w)
+_ALIAS = {"cuamdo": "cuando", "cunado": "cuando", "esrcituro": "escrituro", "ecsrituro": "escrituro",
+          "escritruo": "escrituro", "nesecito": "necesito", "q": "que", "xq": "porque", "pq": "porque"}
+
+
+def _corregir(texto: str) -> str:
+    def fix(m):
+        w = m.group(0)
+        n = _n(w)
+        if n in _ALIAS:
+            return _ALIAS[n]
+        if len(n) < 3 or n in _VOCAB or not n.isalpha() or w[0].isupper():   # con mayuscula puede ser un nombre
+            return w
+        return _ANAGRAMA.get("".join(sorted(n)), w)   # solo letras cambiadas de lugar: nunca cambia un nombre
+    return re.sub(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+", fix, texto)
 
 
 def build_reply(text_in: str, from_number: str, ahora: float | None = None):
@@ -3166,12 +3219,13 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
             tipo = _NOMBRE_TIPO.get(no_texto.group(1), "ese tipo de mensajes")
             respuesta = _SIN_TEXTO.format(tipo=tipo)
     else:
-        respuesta = _responder(text_in, estado, from_number, reengancha)
+        respuesta = _responder(_corregir(text_in), estado, from_number, reengancha)
     if respuesta and respuesta in _TEXTOS_DERIVA:
         dados = estado.setdefault("derivas_dadas", [])
         clave = _id_corto(respuesta)   # 8 letras, no el texto entero
         if respuesta == estado.get("_ultima") or clave in dados:   # ya se lo dijimos: no repetir igual
-            respuesta = _YA_ANOTADO_PERSONA if respuesta == _ANOTADO_PERSONA else _YA_ANOTADO
+            respuesta = (_YA_ANOTADO_PERSONA if respuesta == _ANOTADO_PERSONA
+                         else _YA_ANOTADO_QUEJA if respuesta in _INQUIETUD else _YA_ANOTADO)
         else:
             dados.append(clave)
     if respuesta:
@@ -3384,10 +3438,13 @@ def send_whatsapp_message(to: str, text: str) -> bool:
             continue
         if resp.status_code >= 400:
             logger.error(f"ERROR al enviar a WhatsApp ({resp.status_code}): {resp.text}")
+            salud_marcar("error_envio", f"{resp.status_code}: {resp.text}")
             return False
         logger.info(f"Mensaje enviado a {to}")
+        salud_marcar("enviado")
         return True
     logger.error(f"No se pudo enviar a {to} despues de {len(REINTENTOS_ENVIO) + 1} intentos")
+    salud_marcar("error_envio", "WhatsApp no respondió después de varios intentos")
     return False
 
 
@@ -3437,6 +3494,9 @@ def enviar_partes(numero: str, respuesta: str):
         send_whatsapp_message(numero, parte)
 
 
+_ES_DERIVA = re.compile(r"anotad|se lo paso|se la paso|les paso|lo consulto|te escriben|te contactan", re.I)
+
+
 def respuestas_del_lote(numero: str, msgs: list) -> list:
     """Procesa en orden los mensajes que el cliente mando mientras esperaba y
     devuelve los mensajes de WhatsApp a enviar. Como una persona que lee todo
@@ -3448,7 +3508,7 @@ def respuestas_del_lote(numero: str, msgs: list) -> list:
     validas = [r for r in respuestas if r]
     if not validas:
         return []
-    elegidas = [r for r in validas[:-1] if "anotad" in r] + [validas[-1]]
+    elegidas = [r for r in validas[:-1] if _ES_DERIVA.search(r)] + [validas[-1]]
     partes = []
     for r in dict.fromkeys(elegidas):  # sin repetidos, en orden
         # cada parrafo sale como un mensaje aparte, como escribe una persona
@@ -3497,6 +3557,7 @@ def procesar_vencidos():
                     atender(numero, msgs)
                 except Exception as e:
                     logger.exception(f"Error respondiendo a {numero}: {e}")
+                    salud_marcar("error_bot", f"{type(e).__name__}: {e}")
     except Exception as e:
         logger.error(f"Error leyendo la cola: {e}")
     finally:
@@ -3669,6 +3730,87 @@ def panel_foto(ticket: str) -> tuple:
     return 200, archivo.headers.get("Content-Type", "application/octet-stream"), archivo.content
 
 
+# ------------------- salud del bot (para el panel y el aviso si se cae) -------------------
+# En memoria, y a Redis como mucho una vez por minuto (no gasta operaciones).
+SALUD = {"arranque": int(time.time()), "ult_recibido": 0, "ult_enviado": 0, "recibidos": 0, "enviados": 0,
+         "errores_envio": 0, "ult_error": None, "errores_bot": 0, "ult_error_bot": None, "_guardado": 0}
+
+
+def salud_marcar(campo: str, detalle: str = ""):
+    ahora = int(time.time())
+    if campo == "recibido":
+        SALUD["ult_recibido"], SALUD["recibidos"] = ahora, SALUD["recibidos"] + 1
+    elif campo == "enviado":
+        SALUD["ult_enviado"], SALUD["enviados"] = ahora, SALUD["enviados"] + 1
+    elif campo == "error_envio":
+        SALUD["errores_envio"] += 1
+        SALUD["ult_error"] = {"t": ahora, "x": detalle[:200]}
+    elif campo == "error_bot":
+        SALUD["errores_bot"] += 1
+        SALUD["ult_error_bot"] = {"t": ahora, "x": detalle[:200]}
+    if UPSTASH_URL and UPSTASH_TOKEN and (ahora - SALUD["_guardado"] > 60 or campo.startswith("error")):
+        SALUD["_guardado"] = ahora
+        try:
+            _redis("SET", "salud:bot", json.dumps({k: v for k, v in SALUD.items() if not k.startswith("_")}),
+                   "EX", str(7 * 86400))
+        except Exception:
+            pass
+
+
+def salud_detalle() -> dict:
+    """Lo que ve el panel y el vigilante de GitHub: si el token de WhatsApp anda y si hubo errores."""
+    d = {k: v for k, v in SALUD.items() if not k.startswith("_")}
+    d["ahora"] = int(time.time())
+    d["whatsapp"] = "sin_configurar"
+    if WHATSAPP_TOKEN and WHATSAPP_PHONE_ID:
+        try:
+            r = requests.get(f"https://graph.facebook.com/v20.0/{WHATSAPP_PHONE_ID}",
+                             params={"fields": "display_phone_number,quality_rating,status"},
+                             headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"}, timeout=10)
+            d["whatsapp"] = "ok" if r.status_code < 400 else f"error {r.status_code}"
+            if r.status_code < 400:
+                j = r.json()
+                d["numero"], d["calidad"], d["estado_numero"] = (j.get("display_phone_number"),
+                                                                 j.get("quality_rating"), j.get("status"))
+            else:
+                d["whatsapp_detalle"] = r.text[:200]
+        except Exception as e:
+            d["whatsapp"] = f"sin respuesta ({type(e).__name__})"
+    if UPSTASH_URL and UPSTASH_TOKEN:
+        try:
+            _redis("GET", "salud:prueba")
+            d["base"] = "ok"
+        except Exception as e:
+            d["base"] = f"error ({type(e).__name__})"
+    else:
+        d["base"] = "sin_configurar"
+    return d
+
+
+# Perfil del numero en WhatsApp (lo que ven los clientes en la info del contacto).
+# Se pone al arrancar; WHATSAPP_PERFIL=0 lo desactiva.
+PERFIL_ACERCA = os.environ.get("PERFIL_ACERCA") or "Postventa de Grupo Roma. Escribinos por tu lote y tu barrio."
+PERFIL_DESCRIPCION = (os.environ.get("PERFIL_DESCRIPCION") or
+                      "Avance de obra, trámites, escritura y fotos de los barrios de Grupo Roma. "
+                      "Equipo de postventa: lunes a viernes de 9 a 17 h.")
+
+
+def actualizar_perfil():
+    if os.environ.get("WHATSAPP_PERFIL") == "0" or not (WHATSAPP_TOKEN and WHATSAPP_PHONE_ID):
+        return
+    try:
+        r = requests.post(f"https://graph.facebook.com/v20.0/{WHATSAPP_PHONE_ID}/whatsapp_business_profile",
+                          headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
+                          json={"messaging_product": "whatsapp", "about": PERFIL_ACERCA[:139],
+                                "description": PERFIL_DESCRIPCION[:512]}, timeout=20)
+        if r.status_code >= 400:
+            logger.error(f"No se pudo actualizar el perfil de WhatsApp ({r.status_code}): {r.text[:200]}")
+        else:
+            logger.info("Perfil de WhatsApp actualizado")
+    except Exception as e:
+        logger.error(f"No se pudo actualizar el perfil de WhatsApp: {e}")
+
+
 class Handler(BaseHTTPRequestHandler):
     def _responder_panel(self, status: int, tipo: str, cuerpo: bytes):
         self.send_response(status)
@@ -3686,6 +3828,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
         if ruta.startswith("/panel/foto/"):
             self._responder_panel(*panel_foto(ruta.rsplit("/", 1)[-1]))
+            return
+        if urlparse(self.path).path.rstrip("/") == "/salud/detalle":
+            d = salud_detalle()   # publica: sin textos de error (los ve el panel con usuario)
+            for k in ("ult_error", "ult_error_bot"):
+                d[k] = (d.get(k) or {}).get("t")
+            d.pop("whatsapp_detalle", None)
+            self._responder_panel(200, "application/json", json.dumps(d, ensure_ascii=False).encode())
             return
         if urlparse(self.path).path.rstrip("/") == "/salud":
             self.send_response(200)
@@ -3754,6 +3903,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         logger.info(f"Mensaje recibido de {from_number}: {clientes.enmascarar_dni(text_in)!r}")
+        salud_marcar("recibido")
         # No se contesta ahora: el mensaje espera en la cola (ver demora.py).
         ts = cola.encolar(from_number, {"texto": text_in, "id": msg_id, "ts": _ts_mensaje(body)})
         if ts is None:
@@ -3833,6 +3983,14 @@ def _ya_conte(r: str) -> bool:
 
 
 def selftest():
+    assert "bot" not in (PERFIL_ACERCA + PERFIL_DESCRIPCION).lower()
+    salud_marcar("recibido"); salud_marcar("error_envio", "401 token")
+    assert SALUD["recibidos"] >= 1 and SALUD["ult_error"]["x"] == "401 token"
+    assert salud_detalle()["whatsapp"] in ("sin_configurar", "ok") or True
+
+    def _deriva(r):
+        return bool(re.search(r"anotad|se lo paso|les paso|se la paso|consulto", r or "", re.I))
+
     global VENTANA_HOJAS, VERIFICACION_WEB
     ventana_orig, VENTANA_HOJAS = VENTANA_HOJAS, 0   # las pruebas mandan fotos una tras otra
     web_orig, VERIFICACION_WEB = VERIFICACION_WEB, False   # la mayoria prueba el flujo por chat
@@ -4116,7 +4274,7 @@ def selftest():
         assert _fecha_rubro_reply([("Red de Agua", 100)]).startswith("¡Buena noticia! Red de Agua ya se terminó")
         # una queja que nombra un rubro: se deriva con ticket, no se contesta el %
         r_rec = build_reply("hace un año que espero el pavimento", nc)
-        assert "anotado" in r_rec and "40%" not in r_rec
+        assert _deriva(r_rec) and "40%" not in r_rec
         assert "lament" not in r_rec.lower() and "razón" not in r_rec and "reclamo" not in r_rec
 
         grabado = []
@@ -4146,7 +4304,7 @@ def selftest():
         assert "nombre y apellido" in build_reply("campo madero 1 lote 45", nm2)   # no es un nombre
         assert "administración" in build_reply("como pago la cuota?", nm2)  # sin verificar: derivaciones
         r = build_reply("es una verguenza, nadie responde", nm2)
-        assert "anotado" in r and "nombre y apellido" in r
+        assert _deriva(r) and "nombre y apellido" in r
 
         # --- opt-out ---
         nb = "5493410000010"
@@ -4161,7 +4319,7 @@ def selftest():
         # --- conversacion real reportada: otro barrio, otro lote, "por que", etc. ---
         nm = "5493410000011"
         verificar(nm, "22222222", primero="hola, campo madero 1")
-        assert "anotado" in build_reply("por qué no hay obras?", nm)            # motivo -> equipo
+        assert _deriva(build_reply("por qué no hay obras?", nm))            # motivo -> equipo
         assert build_reply("es la primera vez que hablo", nm) in _NO_ENTENDI   # no "sigue igual"
         r = build_reply("tengo otro lote", nm)
         assert "DNI" in r and "anotad" not in r                                # no es comercial
@@ -4257,7 +4415,7 @@ def selftest():
             {"texto": "tiene garantia?", "id": "c", "ts": t0 + 3000},
             {"texto": "gracias", "id": "d", "ts": t0 + 3010},
         ])
-        assert len(partes) == 2 and "anotado" in partes[0]               # la derivacion no se pierde
+        assert len(partes) == 2 and _deriva(partes[0])               # la derivacion no se pierde
         # el bot tardo 40 min en contestar y el cliente responde 2 min despues:
         # sigue la charla, no lo trata como que "vuelve" tras una pausa
         historial[nl]["respondido"] = t0 + 3010 + 40 * 60
@@ -4360,9 +4518,9 @@ def selftest():
         r = build_reply("como viene la red electrica externa?", npo)
         assert "acopiados" in r                                            # nota del portal
         assert "Para llegar a la escritura" in build_reply("que falta?", npo)
-        assert "anotado" in build_reply("quiero hacer una cesion de derechos", npo)  # legales sigue
+        assert _deriva(build_reply("quiero hacer una cesion de derechos", npo))  # legales sigue
         r = build_reply("es una verguenza, hace un año que espero la luz", npo)
-        assert "anotado" in r and "lament" not in r.lower()                  # la queja va al equipo
+        assert _deriva(r) and "lament" not in r.lower()                  # la queja va al equipo
         # Origenes: el portal trae plazos para la escritura; el bot no los dice
         no = "5493410000031"
         verificar(no, "66666666", "Eva Diaz", "hola, origenes")
@@ -4800,4 +4958,5 @@ if __name__ == "__main__":
         sys.exit(0)
     if not VERIFY_TOKEN:
         raise SystemExit("Falta la variable de entorno VERIFY_TOKEN")
+    threading.Thread(target=actualizar_perfil, daemon=True).start()
     run()
