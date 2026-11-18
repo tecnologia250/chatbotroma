@@ -946,18 +946,6 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
       <p>Podés leer lo que habló cada cliente con el bot y contestarle vos desde el mismo número.
          Cuando escribís, el bot se pausa con ese cliente por __HORAS__ h.</p>
       <p id="actualizado" style="margin-top:10px;font-size:12px"></p>
-      <details class="reinicio">
-        <summary>Borrar la memoria del bot</summary>
-        <p>Borra todas las charlas, el historial completo, el semáforo, las oportunidades, las delegaciones,
-           las notas, las anotadas, las estadísticas y las verificaciones. Los clientes van a tener que
-           verificarse de nuevo. No se puede deshacer. Se conservan las respuestas del equipo, las respuestas
-           rápidas, la información de los barrios y las bajas de difusión.</p>
-        <div class="fila-borrar">
-          <input id="confirmaBorrar" placeholder="Escribí BORRAR" autocomplete="off">
-          <button type="button" id="borrarMemoria">Borrar todo</button>
-        </div>
-        <p id="estadoBorrar"></p>
-      </details>
     </div>
   </main>
 </div>
@@ -1780,13 +1768,6 @@ document.addEventListener('click', async e => {
   await cargarDifusiones();
   if (!r.ok) { const box = document.getElementById('difLista'); box.insertAdjacentHTML('afterbegin', `<p class="mal">${esc(r.mensaje)}</p>`); }
 });
-document.addEventListener('click', async e => {
-  if (e.target.id !== 'borrarMemoria') return;
-  const est = document.getElementById('estadoBorrar'), conf = document.getElementById('confirmaBorrar').value;
-  if (conf.trim().toUpperCase() !== 'BORRAR') { est.textContent = 'Escribí BORRAR para confirmar.'; return; }
-  e.target.disabled = true; est.textContent = 'Borrando… (si el bot está dormido puede tardar un minuto)';
-  try {
-    const r = await api('/api/reiniciar', {confirmar: conf});
     est.textContent = r.mensaje;
     if (r.ok) { document.getElementById('confirmaBorrar').value = ''; ultimoJson = ''; cargar(); }
   } catch (err) { est.textContent = 'No se pudo. Probá de nuevo.'; }
@@ -1795,7 +1776,6 @@ document.addEventListener('click', async e => {
 // Solo la charla abierta se refresca, y solo con la pestaña a la vista.
 
 // ---------------------------------------------------------------- Inicio
-const REINICIO_HTML = (document.querySelector('.reinicio') || {}).outerHTML || '';
 let datosInicio = null;
 
 function ponerBadge(tab, n, tipo) {
@@ -2008,7 +1988,7 @@ function pintarInicio() {
       </div>
       <div class="tarjeta reglas">
         <p id="actualizado"></p>
-        ${REINICIO_HTML}
+        
       </div>
     </div>`;
   document.getElementById('volver').onclick = () => document.getElementById('app').classList.remove('abierta');
@@ -2461,22 +2441,28 @@ def api_pausa():
     return jsonify({"ok": True})
 
 
-@app.route('/api/reiniciar', methods=["POST"])
-def api_reiniciar():
-    datos = request.get_json(silent=True) or {}
-    if str(datos.get("confirmar", "")).strip().upper() != "BORRAR":
-        return jsonify({"ok": False, "mensaje": "Escribí BORRAR para confirmar."})
+LIMPIEZA_PRUEBAS = "limpieza:pruebas-2026-11-18"
+
+
+def limpiar_pruebas_una_vez() -> int:
+    """Borra UNA sola vez todo lo de las pruebas (charlas, registro, semaforo...). Desde
+    el lanzamiento el registro es permanente: el panel ya no tiene boton para borrar."""
+    if not (UPSTASH_URL and UPSTASH_TOKEN):
+        return 0
     try:
+        if _redis("SET", LIMPIEZA_PRUEBAS, str(int(time.time())), "NX") is None:
+            return 0                       # ya se hizo antes
         n = borrar_memoria()
+        _reiniciar_bot()
+        logger.warning(f"Limpieza de pruebas antes del lanzamiento: {n} registros borrados")
+        return n
     except Exception as e:
-        logger.error(f"No se pudo borrar la memoria: {e}")
-        return jsonify({"ok": False, "mensaje": "No se pudo borrar. Probá de nuevo en un rato."})
-    bot = _reiniciar_bot()
-    logger.warning(f"Memoria del bot borrada por {_quien()} ({n} claves, bot avisado: {bot})")
-    msg = f"Listo: memoria borrada ({n} registros)."
-    if not bot:
-        msg += " El bot no respondió; si estaba despierto, se limpia solo en 2 h o al reiniciarlo en Render."
-    return jsonify({"ok": True, "mensaje": msg})
+        logger.error(f"No se pudo hacer la limpieza de pruebas: {e}")
+        try:
+            _redis("DEL", LIMPIEZA_PRUEBAS)   # que lo reintente en el proximo arranque
+        except Exception:
+            pass
+        return 0
 
 
 def _protegido(fn, defecto):
@@ -2840,6 +2826,8 @@ def selftest():
         if op == "GET":
             return base.get(c[1])
         if op == "SET":
+            if "NX" in c[3:] and c[1] in base:
+                return None
             base[c[1]] = c[2]
             return "OK"
         if op == "DEL":
@@ -3205,21 +3193,19 @@ def selftest():
         registro.configurar(None)
         assert "Semáforo" in c.get("/", headers=auth).get_data(as_text=True)
 
-        # --- borrar la memoria del bot ---
-        h = dict(auth, **{"X-Panel": "1"})
+        # --- limpieza unica de las pruebas (sin boton en el panel) ---
         base.update({"mem:5493411111111": "{}", "verificado:5493411111111": "{}", "verificaciones": "[]",
-                     "pend:5493419999999": "[]", "media:CEPE|x": "M"})
-        assert not c.post("/api/reiniciar", json={"confirmar": "no"}, headers=h).get_json()["ok"]
-        assert "mem:5493411111111" in base
-        assert c.post("/api/reiniciar", json={"confirmar": "BORRAR"}, headers=auth).status_code == 403
+                     "pend:5493419999999": "[]", "media:CEPE|x": "M", "log:5493411111111": "[]",
+                     "faq_equipo": "[]", "optout:5493411111111": "1"})
+        assert c.post("/api/reiniciar", json={"confirmar": "BORRAR"}, headers=dict(auth, **{"X-Panel": "1"})).status_code in (404, 405)
         requests.post = lambda url, **kw: (enviados.append((url, kw)), _Resp())[1]
-        r = c.post("/api/reiniciar", json={"confirmar": "borrar"}, headers=h).get_json()
-        assert r["ok"], r
-        assert not [k for k in base if k.split(":")[0] in ("hist", "mem", "verificado", "equipo", "media")
+        assert limpiar_pruebas_una_vez() > 0
+        assert not [k for k in base if k.split(":")[0] in ("hist", "mem", "verificado", "equipo", "media", "log")
                     or k == "verificaciones"], base.keys()
-        assert "pend:5493419999999" in base                                       # la cola pendiente queda
+        assert "pend:5493419999999" in base and "faq_equipo" in base and "optout:5493411111111" in base
         assert enviados[-1][0].startswith(BOT_URL + "/panel/reiniciar/")
-        assert json.loads(base["panel:" + enviados[-1][0].rsplit("/", 1)[-1]]) == {"accion": "reiniciar"}
+        base["log:5493411111112"] = "[]"
+        assert limpiar_pruebas_una_vez() == 0 and "log:5493411111112" in base       # una sola vez
         assert c.get("/api/chats", headers=auth).get_json() == []
         assert c.get("/obra/../wsp_bot.py", headers=auth).status_code == 404
         assert c.get("/foto/..%2Fx", headers=auth).status_code in (400, 404)
@@ -3233,5 +3219,6 @@ if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
         selftest()
         sys.exit(0)
+    threading.Thread(target=limpiar_pruebas_una_vez, daemon=True).start()
     port = int(os.environ.get('PORT', '5000'))
     app.run(host='0.0.0.0', port=port, debug=False)

@@ -20,13 +20,13 @@ import time
 
 logger = logging.getLogger("registro")
 
-LOG_MAX = 400                   # mensajes por cliente (1600 clientes: memoria acotada)
-TTL = 2 * 365 * 24 * 3600       # se renueva con cada mensaje
+LOG_MAX = 20000                 # mensajes por cliente: en la practica, todo (registro permanente)
+TTL = None                      # el registro y la ficha no vencen nunca
 LARGO = 800
 LARGO_BOT = 400                 # las respuestas del bot se guardan resumidas
 NO_ENTENDIDAS_MAX = 200
 VENTANA = 14 * 24 * 3600        # el semaforo mira las ultimas 2 semanas
-SENALES_MAX = 20                # marcas por tipo de señal
+SENALES_MAX = 10                # marcas por tipo de señal
 STATS_TTL = 120 * 24 * 3600     # contadores por dia (para el grafico de actividad)
 _TZ_AR = datetime.timezone(datetime.timedelta(hours=-3))
 
@@ -63,6 +63,33 @@ _CONFORME = re.compile(r"\b(gracias|genial|excelente|buenisimo|perfecto|joya|bar
 _REUNION = re.compile(r"reunion|reunirme|llamad[oa]|llamame|llamen|hablar con (alguien|una persona|un humano|"
                       r"alguno|el due|pablo|el ceo|gerente|encargad)|atencion personal|persona real|humano|"
                       r"turno|cita\b|visitar(los|las)? (la )?oficina|ir a la oficina|que me (llamen|contacten)", re.I)
+
+# Oportunidades: lo que el cliente deja ver aunque no lo pida directo. Quedan en la
+# ficha (una entrada por tipo, se pisa: no crece) y el panel las muestra 60 dias.
+OPORTUNIDADES = {
+    "compra": ("Oportunidad de venta: quiere otro lote", re.compile(
+        r"(comprar|otro|un segundo|mas)\s+(un\s+)?lotes?|(lotes?|terrenos?)\s+(en\s+venta|disponibles?|a\s+la\s+venta)|"
+        r"(tienen|hay|quedan)\s+(lotes?|terrenos?)|invertir|inversion|cuanto\s+(sale|cuesta|valen?)\s+(un|los)\s+lotes?|"
+        r"precio\s+de\s+(un|los)\s+lotes?|para\s+(mi|un)\s+(hij[oa]|herman[oa]|amig[oa]|familiar|vieja|viejo)|"
+        r"me\s+interesa\s+(otro|comprar)|ampliar|lote\s+(de\s+al\s+lado|lindero|vecino)", re.I)),
+    "cambio": ("Quiere cambiar de lote", re.compile(
+        r"cambi\w*\s+(de|el|mi)\s+lote|cambio\s+de\s+lote|permut|otro\s+lote\s+en\s+(otro|el\s+otro)\s+barrio|"
+        r"pasar(me)?\s+a\s+otro\s+(lote|barrio)|mudar\s+(el|mi)\s+lote|canje|reubic", re.I)),
+    "venta": ("Quiere vender o ceder su lote", re.compile(
+        r"vender\s+(mi|el)\s+lote|vendo\s+(mi|el)\s+lote|ceder|cesion|traspas|transferir\s+(mi|el)\s+lote|"
+        r"quiero\s+vender|desprenderme", re.I)),
+    "riesgo": ("Riesgo de baja: habla de rescindir o devolución", re.compile(
+        r"rescind|rescision|devuelv|devoluci|quiero\s+mi\s+plata|recuperar\s+(mi\s+)?(plata|dinero)|"
+        r"abogad|carta\s+documento|defensa\s+del\s+consumidor|denunci", re.I)),
+    "reunion": ("Quiere una reunión con alguien", _REUNION),
+}
+OPORT_VENTANA = 60 * 24 * 3600
+
+
+def oportunidades(texto: str) -> list:
+    t = _norm(texto)
+    return [k for k, (_, rx) in OPORTUNIDADES.items() if rx.search(t)]
+
 
 NOMBRES = {
     "enojo": "Molesto o con una queja",
@@ -144,9 +171,8 @@ def anotar(numero: str, texto_cliente: str | None, respuesta: str | None, *, cli
         if nuevas:
             _r("RPUSH", f"log:{numero}", *nuevas)
             _r("LTRIM", f"log:{numero}", str(-LOG_MAX), "-1")
-            _r("EXPIRE", f"log:{numero}", str(TTL))
         _actualizar_ficha(ficha, numero, texto_cliente, respuesta, cliente, tema, extra, ts)
-        _r("SET", f"ficha:{numero}", json.dumps(ficha, ensure_ascii=False), "EX", str(TTL))
+        _r("SET", f"ficha:{numero}", json.dumps(ficha, ensure_ascii=False))
         if texto_cliente is not None:
             _contar_dia(numero, ts, era_nuevo, bool(extra and extra.get("no_entendido")))
         if extra and extra.get("no_entendido") and texto_cliente:
@@ -210,11 +236,10 @@ def anotar_equipo(numero: str, texto: str, quien: str, ts: float | None = None) 
     try:
         _r("RPUSH", f"log:{numero}", _entrada("e", f"{texto}", ts, quien[:40] or None))
         _r("LTRIM", f"log:{numero}", str(-LOG_MAX), "-1")
-        _r("EXPIRE", f"log:{numero}", str(TTL))
         ficha = _json(_r("GET", f"ficha:{numero}"), {})
         ficha["ultima"] = int(ts)
         ficha["ult_equipo"] = int(ts)
-        _r("SET", f"ficha:{numero}", json.dumps(ficha, ensure_ascii=False), "EX", str(TTL))
+        _r("SET", f"ficha:{numero}", json.dumps(ficha, ensure_ascii=False))
     except Exception as e:
         logger.error(f"No se pudo guardar el mensaje del equipo: {e}")
 
@@ -232,6 +257,11 @@ def _actualizar_ficha(f: dict, numero, texto, respuesta, cliente, tema, extra, t
         f["n"] = f.get("n", 0) + 1
         f["ult_cli"] = int(ts)
         f["ult_txt"] = texto[:200]
+        op = f.setdefault("oport", {})
+        for k in oportunidades(texto):
+            op[k] = {"t": int(ts), "x": texto[:160]}   # se pisa: queda lo ultimo, no crece
+        if not op:
+            f.pop("oport")
         if tema:
             temas = f.setdefault("temas", {})
             temas[tema] = temas.get(tema, 0) + 1
@@ -281,8 +311,12 @@ def semaforo(ficha: dict, deleg: dict | None = None, ahora: float | None = None)
     malos = recientes.get("enojo", 0) * 2 + recientes.get("no_entendido", 0) + recientes.get("insiste", 0)
     buenos = recientes.get("conforme", 0)
     animo = "molesto" if recientes.get("enojo") else ("conforme" if buenos > malos else "neutral")
+    oport = [{"tipo": k, "txt": OPORTUNIDADES[k][0], "x": v.get("x", ""), "t": v.get("t", 0)}
+             for k, v in (ficha.get("oport") or {}).items()
+             if k in OPORTUNIDADES and v.get("t", 0) > max(ahora - OPORT_VENTANA, ficha.get("oport_ok", 0))]
+    oport.sort(key=lambda o: -o["t"])
     return {"color": color, "motivos": motivos, "animo": animo,
-            "reunion": bool({"reunion", "agenda"} & set(recientes))}
+            "reunion": bool({"reunion", "agenda"} & set(recientes)), "oport": oport}
 
 
 def historial(numero: str, cuantos: int = 300) -> list:
@@ -342,6 +376,11 @@ def selftest():
     f = json.loads(base["ficha:549341"])
     assert f["barrio"] == "CEPE" and f["primera"] == t0 - 100 and f["n"] == 1 and f["lote"] == "9"
     assert semaforo(f, ahora=t0 + 10)["color"] == "verde"
+    assert oportunidades("hola, quiero comprar otro lote para mi hijo") == ["compra"]
+    assert oportunidades("me puedo cambiar de lote?") == ["cambio"]
+    assert oportunidades("quiero vender mi lote") == ["venta"]
+    assert oportunidades("quiero rescindir y que me devuelvan la plata") == ["riesgo"]
+    assert oportunidades("como viene la luz?") == []
     # insiste sin novedades y despues se enoja
     anotar("549341", "y? nada todavia?", "Todavía no…", cliente=cli, extra={"sin_novedad": 2}, ts=t0 + 50)
     s = semaforo(json.loads(base["ficha:549341"]), ahora=t0 + 60)
