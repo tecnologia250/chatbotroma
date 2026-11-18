@@ -1,0 +1,46 @@
+# Vigilante del bot. Cada 30 minutos, todo el dia, se fija que el bot responda y
+# que WhatsApp lo acepte. Si algo falla, esta tarea queda en rojo y GitHub manda un
+# mail automatico a la cuenta del proyecto (tecnologia250). El detalle tambien se
+# ve en el panel, en Inicio > Estado del bot.
+name: vigilar bot
+
+on:
+  schedule:
+    - cron: "15,45 * * * *"
+  workflow_dispatch:
+
+jobs:
+  vigilar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Revisar el bot
+        env:
+          BOT_URL: ${{ vars.BOT_URL || 'https://chatbotroma.onrender.com' }}
+        run: |
+          # hasta 3 intentos: si Render estaba dormido, el primero tarda ~1 minuto
+          for i in 1 2 3; do
+            if curl -sS -m 90 "$BOT_URL/salud/detalle" -o salud.json; then break; fi
+            sleep 20
+          done
+          if [ ! -s salud.json ]; then
+            echo "::error::El bot no responde en $BOT_URL. Revisar Render."
+            exit 1
+          fi
+          python3 - <<'EOF'
+          import json, sys, time
+          d = json.load(open("salud.json"))
+          print(json.dumps(d, ensure_ascii=False, indent=1))
+          mal = []
+          if d.get("whatsapp") not in ("ok", "sin_configurar"):
+              mal.append(f"WhatsApp no acepta al bot ({d.get('whatsapp')}): token vencido o numero desconectado")
+          if d.get("base") not in ("ok", "sin_configurar"):
+              mal.append(f"La base de datos no responde ({d.get('base')})")
+          if (d.get("ult_error") or 0) > time.time() - 3600:
+              mal.append("En la ultima hora fallo el envio de mensajes por WhatsApp (ver panel > Inicio)")
+          if d.get("calidad") == "RED":
+              mal.append("Meta puso la calidad del numero en rojo")
+          for m in mal:
+              print(f"::error::{m}")
+          sys.exit(1 if mal else 0)
+          EOF
