@@ -83,8 +83,13 @@ VERIF_MAX_POR_IP = 30                # intentos fallidos de verificacion por hor
 # (solo cuentan los fallidos: muchos clientes del mismo celular/proveedor comparten IP)
 # Lo que borra "Borrar la memoria del bot". Quedan la cola de respuestas pendientes
 # (pend:/cola, se vacia sola en minutos), los tickets del panel y la dedup de Meta.
-PREFIJOS_MEMORIA = ("hist:", "mem:", "verificado:", "equipo:", "pausa:", "vweb:", "vok:", "media:", "vip:")
-LISTAS_MEMORIA = ("verificaciones", "derivaciones", "tickets_asignados")
+# "Borrar todo": charlas, fichas, registro permanente, semaforo, delegaciones, notas,
+# estadisticas y anotadas. NO borra: respuestas del equipo, respuestas rapidas,
+# info de barrios, ni las bajas de difusion (optout: quien pidio no recibir mas).
+PREFIJOS_MEMORIA = ("hist:", "mem:", "verificado:", "equipo:", "pausa:", "vweb:", "vok:", "media:", "vip:",
+                    "log:", "ficha:", "deleg:", "notas:", "st:", "salud:")
+LISTAS_MEMORIA = ("verificaciones", "derivaciones", "derivaciones_ok", "tickets_asignados", "no_entendidas",
+                  "delegaciones")
 
 
 def _ip() -> str:
@@ -448,6 +453,7 @@ def inicio() -> dict:
     semana = act[-7:]
     m, ne = sum(x["mensajes"] for x in semana), sum(x.get("no_entendidos", 0) for x in semana)
     b["kpi"]["entendio"] = round(100 * (m - ne) / m) if m else None
+    b["kpi"]["oport"] = sum(1 for f in todas if f.get("oport"))
     try:
         horas = registro.horarios(14) if (UPSTASH_URL and UPSTASH_TOKEN) else []
     except Exception as e:
@@ -719,6 +725,14 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
           background: var(--aviso); color: #6b5300; font-weight: 600; }
   .chip.baja { background: #fde0e0; color: var(--rojo); }
   .chip.espera { background: #dcf8c6; color: #1f6f3f; }
+  #bannerSalud { background: var(--rojo); color: #fff; padding: 8px 16px; font-size: 14px; position: sticky; top: 0; z-index: 50; }
+  #bannerSalud a { color: #fff; text-decoration: underline; margin-left: 6px; }
+  .aviso-salud { background: #fff6dc; border-left: 3px solid #c99a00; padding: 6px 10px; border-radius: 4px; margin: 6px 0; }
+  .chip.oport-compra, .chip.oport-cambio { background: #d7f0ff; color: #0b5c8a; }
+  .chip.oport-venta { background: #ece3ff; color: #5b3aa8; }
+  .chip.oport-riesgo { background: #fde0e0; color: var(--rojo); }
+  .chip.oport-reunion { background: #f0f2f5; color: var(--texto); }
+  .oportunidad { border-left: 3px solid #0b5c8a; padding: 4px 8px; margin: 6px 0; background: #f5fbff; border-radius: 4px; }
   .reinicio { margin-top: 28px; text-align: left; max-width: 420px; font-size: 13px; }
   .reinicio summary { cursor: pointer; color: var(--suave); }
   .fila-borrar { display: flex; gap: 8px; margin-top: 8px; }
@@ -905,6 +919,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
         <button type="button" class="filtro activo" data-f="atender">Para atender</button>
         <button type="button" class="filtro" data-f="rojo">Rojo</button>
         <button type="button" class="filtro" data-f="amarillo">Amarillo</button>
+        <button type="button" class="filtro" data-f="oport">Oportunidades</button>
         <button type="button" class="filtro" data-f="reunion">Quieren reunión</button>
         <button type="button" class="filtro" data-f="deleg">Delegados</button>
         <button type="button" class="filtro" data-f="mios">Mis casos</button>
@@ -933,9 +948,10 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
       <p id="actualizado" style="margin-top:10px;font-size:12px"></p>
       <details class="reinicio">
         <summary>Borrar la memoria del bot</summary>
-        <p>Borra todas las charlas, lo que el bot recuerda de cada cliente, las verificaciones y los pedidos
-           de contacto. Los clientes van a tener que verificarse de nuevo. No se puede deshacer. El historial
-           completo de charlas y el semáforo se conservan.</p>
+        <p>Borra todas las charlas, el historial completo, el semáforo, las oportunidades, las delegaciones,
+           las notas, las anotadas, las estadísticas y las verificaciones. Los clientes van a tener que
+           verificarse de nuevo. No se puede deshacer. Se conservan las respuestas del equipo, las respuestas
+           rápidas, la información de los barrios y las bajas de difusión.</p>
         <div class="fila-borrar">
           <input id="confirmaBorrar" placeholder="Escribí BORRAR" autocomplete="off">
           <button type="button" id="borrarMemoria">Borrar todo</button>
@@ -1185,15 +1201,17 @@ function pasaFiltro(c) {
   const resp = document.getElementById('semResp').value;
   if (resp && !(abiertoDeleg && d.a === resp)) return false;
   switch (filtroSem) {
-    case 'atender': return c.color === 'rojo' || c.color === 'amarillo';
+    case 'atender': return c.color === 'rojo' || c.color === 'amarillo' || (c.oport || []).length > 0;
     case 'rojo': case 'amarillo': return c.color === filtroSem;
     case 'reunion': return c.reunion;
+    case 'oport': return (c.oport || []).length > 0;
     case 'deleg': return abiertoDeleg;
     case 'mios': return abiertoDeleg && (d.a || '').toLowerCase() === (yo.nombre || '').toLowerCase();
     default: return true;
   }
 }
 
+const OPORT_CORTO = {compra: 'Venta', cambio: 'Cambio de lote', venta: 'Vende/cede', riesgo: 'Riesgo', reunion: 'Reunión'};
 function pintarSemaforo(error) {
   const q = document.getElementById('semBuscar').value.toLowerCase().trim();
   const vis = semaforo.filter(pasaFiltro).filter(c => !q || (nomSem(c) + ' ' + c.numero + ' ' + c.barrio).toLowerCase().includes(q));
@@ -1206,8 +1224,9 @@ function pintarSemaforo(error) {
   box.innerHTML = vis.map(c => {
     const d = c.deleg || {};
     const chip = (['pendiente', 'en_curso'].includes(d.estado) ? `<span class="chip">${esc(d.a)}</span>` : '') +
-                 (c.atrasado ? '<span class="chip baja">Atrasado</span>' : '');
-    const mot = c.motivos[0] || (c.color === 'verde' ? 'Sin alertas' : '');
+                 (c.atrasado ? '<span class="chip baja">Atrasado</span>' : '') +
+                 (c.oport || []).map(o => `<span class="chip oport-${esc(o.tipo)}" title="${esc(o.x)}">${esc(OPORT_CORTO[o.tipo] || o.tipo)}</span>`).join('');
+    const mot = c.motivos[0] || ((c.oport || [])[0] || {}).txt || (c.color === 'verde' ? 'Sin alertas' : '');
     return `<div class="item${fichaAbierta === c.numero ? ' activo' : ''}" data-n="${esc(c.numero)}">
       <span class="nom"><span class="punto ${esc(c.color)}"></span>${esc(nomSem(c))}${chip}</span><span class="hora">${esc(cuando(c.ult_cli || c.ultima))}</span>
       <span class="prev">${esc(c.barrio || 'Sin identificar')} · ${esc(mot)}</span></div>`;
@@ -1259,6 +1278,7 @@ async function pintarFicha(cargarHist) {
           <div class="dato">Último mensaje<b>${esc(c.ult_cli ? dia(c.ult_cli) + ' ' + hora(c.ult_cli) : '—')}</b></div>
         </div>
         <label>Lo que más consulta</label><div>${temas}</div>
+        ${(c.oport || []).length ? `<label>Lo que detectó el bot</label>` + c.oport.map(o => `<div class="oportunidad"><b>${esc(o.txt)}</b><div class="sub">"${esc(o.x)}" · ${esc(dia(o.t))}</div></div>`).join('') : ''}
       </div>
       <div class="tarjeta">
         <h3>Delegar</h3>
@@ -1867,6 +1887,30 @@ document.addEventListener('mousemove', e => {
   tip.style.left = x + 'px'; tip.style.top = Math.max(0, e.clientY - r.top - 44) + 'px';
 });
 
+// ---------------------------------------------------------------- Salud del bot
+let saludBot = null;
+async function revisarSalud() {
+  try { saludBot = await api('/api/salud'); } catch (e) { saludBot = {color: 'rojo', problemas: ['No se pudo consultar el estado del bot.'], avisos: []}; }
+  pintarSalud();
+}
+function pintarSalud() {
+  const s = saludBot; if (!s) return;
+  let ban = document.getElementById('bannerSalud');
+  if (!ban) { ban = document.createElement('div'); ban.id = 'bannerSalud'; ban.setAttribute('role', 'alert'); document.body.prepend(ban); }
+  ban.hidden = s.color !== 'rojo';
+  ban.innerHTML = s.color === 'rojo' ? `<b>Atención: el bot tiene un problema.</b> ${esc(s.problemas[0] || '')} <a href="#" id="verSalud">Ver detalle</a>` : '';
+  const box = document.getElementById('saludBot'); if (!box) return;
+  const txt = {verde: 'Funcionando bien', amarillo: 'Funciona, con avisos', rojo: 'Tiene un problema'}[s.color];
+  box.innerHTML = `<h3><span class="punto ${esc(s.color)}"></span> Estado del bot: ${esc(txt)}</h3>
+    ${(s.problemas || []).map(p => `<p class="mal">${esc(p)}</p>`).join('')}
+    ${(s.avisos || []).map(p => `<p class="aviso-salud">${esc(p)}</p>`).join('')}
+    <p class="sub">${s.numero ? 'Número: ' + esc(s.numero) + ' · ' : ''}Último mensaje recibido: ${s.ult_recibido ? esc(cuando(s.ult_recibido)) : '—'} · Último enviado: ${s.ult_enviado ? esc(cuando(s.ult_enviado)) : '—'}${s.ms ? ' · Respondió en ' + (s.ms / 1000).toFixed(1) + ' s' : ''}</p>
+    <p class="sub">Si el bot se cae, además llega un mail automático a la cuenta de GitHub del proyecto (se revisa cada 30 minutos).</p>`;
+}
+document.addEventListener('click', e => { if (e.target.id === 'verSalud') { e.preventDefault(); irAInicio(); } });
+revisarSalud();
+setInterval(() => { if (document.visibilityState === 'visible') revisarSalud(); }, 5 * 60 * 1000);
+
 async function irAInicio() {
   abierto = null; fichaAbierta = null;
   document.querySelectorAll('.lista .item.activo').forEach(x => x.classList.remove('activo'));
@@ -1876,6 +1920,7 @@ async function irAInicio() {
   try { datosInicio = await api('/api/inicio'); } catch (e) { if (!datosInicio) { main.innerHTML = '<div class="bienvenida"><p>No se pudo cargar. Probá Actualizar.</p></div>'; return; } }
   if (abierto || fichaAbierta) return;     // mientras cargaba, abrieron otra cosa
   pintarInicio();
+  pintarSalud();
 }
 
 function pintarInicio() {
@@ -1917,11 +1962,13 @@ function pintarInicio() {
     </div>
     <div class="envios">
       ${d.error ? `<p class="mal">${esc(d.error)}</p>` : ''}
+      <div class="tarjeta" id="saludBot"><h3>Estado del bot</h3><p class="sub">Revisando…</p></div>
       <div class="kpis">
         <button type="button" class="kpi" data-ir="todos">Escribieron hoy<b>${esc(k.hoy ?? 0)}</b></button>
         <button type="button" class="kpi" data-ir="todos">Esta semana<b>${esc(k.semana ?? 0)}</b></button>
         <button type="button" class="kpi" data-ir="todos">Clientes con charla<b>${esc(k.clientes ?? 0)}</b></button>
         <button type="button" class="kpi ${k.rojo ? 'kpi-rojo' : ''}" data-ir="rojo">En rojo<b>${esc(k.rojo ?? 0)}</b></button>
+        <button type="button" class="kpi" data-ir="oport" title="Quieren otro lote, cambiar de lote, vender o hay riesgo de baja">Oportunidades<b>${esc(k.oport ?? 0)}</b></button>
         <button type="button" class="kpi" data-ir="reunion">Quieren reunión<b>${esc(k.reunion ?? 0)}</b></button>
         <button type="button" class="kpi ${k.atrasados ? 'kpi-rojo' : ''}" data-ir="deleg">Delegados abiertos<b>${esc(k.delegados ?? 0)}${k.atrasados ? ` <small>(${k.atrasados} atrasados)</small>` : ''}</b></button>
         <div class="kpi" title="Porcentaje de mensajes de esta semana que el bot supo contestar">El bot entendió<b>${k.entendio === null || k.entendio === undefined ? '—' : k.entendio + '%'}</b></div>
@@ -2318,6 +2365,57 @@ def portales_nombre(proyecto: str) -> str:
         return clientes.panel_nombre(proyecto) or ""
     except Exception:
         return ""
+
+
+def estado_bot() -> dict:
+    """Salud del bot en palabras: si responde, si WhatsApp acepta los envios y si hubo errores."""
+    t0 = time.time()
+    d, problemas, avisos = {}, [], []
+    try:
+        r = requests.get(f"{BOT_URL}/salud/detalle", timeout=75)   # si Render dormia, tarda ~1 minuto
+        d = r.json() if r.status_code == 200 else {}
+        if r.status_code != 200:
+            problemas.append(f"El bot respondió con un error ({r.status_code}).")
+    except Exception:
+        problemas.append("El bot no responde. Puede estar caído o reiniciándose: si sigue así en 5 minutos, revisá Render.")
+    ms = int(1000 * (time.time() - t0))
+    guardado = {}
+    if UPSTASH_URL and UPSTASH_TOKEN:
+        try:
+            guardado = json.loads(_redis("GET", "salud:bot") or "{}")
+        except Exception:
+            pass
+    ahora = int(time.time())
+    wa = d.get("whatsapp")
+    if wa and wa != "ok":
+        problemas.append("WhatsApp no acepta al bot (" + str(wa) + "). Suele ser el token vencido: hay que renovarlo en Meta.")
+    if d.get("base") and d.get("base") != "ok":
+        problemas.append("La base de datos no responde: el bot contesta, pero no guarda las charlas.")
+    err = guardado.get("ult_error") or {}
+    if err.get("t", 0) > ahora - 3600:
+        problemas.append("En la última hora falló el envío de mensajes por WhatsApp: " + str(err.get("x", ""))[:140])
+    elif err.get("t", 0) > ahora - 86400:
+        avisos.append("Hoy falló algún envío por WhatsApp: " + str(err.get("x", ""))[:140])
+    eb = guardado.get("ult_error_bot") or {}
+    if eb.get("t", 0) > ahora - 86400:
+        avisos.append("El bot tuvo un error interno al responder (el cliente igual recibió respuesta o queda en la cola): "
+                      + str(eb.get("x", ""))[:120])
+    if d.get("calidad") in ("YELLOW", "RED"):
+        (problemas if d["calidad"] == "RED" else avisos).append(
+            "Meta bajó la calidad del número (" + ("roja" if d["calidad"] == "RED" else "amarilla") +
+            "): muchos bloqueos o reportes. Conviene frenar las difusiones.")
+    ult = max(d.get("ult_recibido") or 0, guardado.get("ult_recibido") or 0)
+    if ult and ahora - ult > 2 * 86400:
+        avisos.append("Hace más de 2 días que no llega ningún mensaje: revisá que el número siga conectado al bot.")
+    return {"color": "rojo" if problemas else "amarillo" if avisos else "verde", "problemas": problemas, "avisos": avisos,
+            "ms": ms, "numero": d.get("numero"), "ult_recibido": ult or None,
+            "ult_enviado": max(d.get("ult_enviado") or 0, guardado.get("ult_enviado") or 0) or None,
+            "arranque": d.get("arranque"), "recibidos": d.get("recibidos"), "enviados": d.get("enviados")}
+
+
+@app.route('/api/salud')
+def api_salud():
+    return jsonify(estado_bot())
 
 
 @app.route('/api/anotadas', methods=["GET", "POST"])
@@ -2811,6 +2909,23 @@ def selftest():
         assert len(an) == 2 and an[0]["cat"] == "reunion" and an[1]["barrio"].startswith("Campo Madero"), an
         assert c.post("/api/anotadas", json={"id": "ABC123456"}, headers=dict(auth, **{"X-Panel": "1"})).get_json()["ok"]
         assert [a["ok"] for a in c.get("/api/anotadas", headers=auth).get_json()] == [False, True]
+        orig_get = requests.get
+        try:
+            requests.get = lambda *a, **k: (_ for _ in ()).throw(requests.ConnectionError("caido"))
+            sal = c.get("/api/salud", headers=auth).get_json()
+            assert sal["color"] == "rojo" and "no responde" in sal["problemas"][0], sal
+
+            class _R:
+                status_code = 200
+                def json(self):
+                    return {"whatsapp": "error 401", "base": "ok", "ult_recibido": int(time.time())}
+            requests.get = lambda *a, **k: _R()
+            sal = c.get("/api/salud", headers=auth).get_json()
+            assert sal["color"] == "rojo" and "token" in sal["problemas"][0], sal
+            _R.json = lambda self: {"whatsapp": "ok", "base": "ok", "ult_recibido": int(time.time())}
+            assert c.get("/api/salud", headers=auth).get_json()["color"] == "verde"
+        finally:
+            requests.get = orig_get
         lista = c.get("/api/chats", headers=auth).get_json()
         assert [x["numero"] for x in lista] == ["5493411111111", "5493412222222"]   # la mas reciente primero
         assert lista[0]["puede_escribir"] and not lista[1]["puede_escribir"]      # ventana de 24 h
