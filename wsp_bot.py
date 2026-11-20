@@ -161,7 +161,8 @@ def _memoria_de(estado: dict) -> dict:
     d = {k: int(v) for k, v in (estado.get("dichos") or {}).items()
          if ahora - v <= MEMORIA_DICHOS_DIAS * 86400}
     mem = {"d": d, "f": (estado.get("fotos_vistas") or [])[-MEMORIA_FOTOS:],
-           "p": estado.get("proyectos") or {}}
+           "p": estado.get("proyectos") or {},
+           "a": estado.get("areas") or {}}
     return {k: v for k, v in mem.items() if v}
 
 
@@ -169,6 +170,7 @@ def _aplicar_memoria(estado: dict, mem: dict):
     estado["dichos"] = dict(mem.get("d") or {})
     estado["fotos_vistas"] = list(mem.get("f") or [])
     estado["proyectos"] = dict(mem.get("p") or {})
+    estado["areas"] = dict(mem.get("a") or {})
 
 
 def cargar_memoria(numero: str) -> dict | None:
@@ -2925,6 +2927,184 @@ def _sin_pedido_de_persona(text_in: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"^[\W_]+|[\W_]+$", "", t)).strip()
 
 
+# ------------------- pedidos a un area puntual -------------------
+# "Quiero hablar con legales": Romi le pregunta que quiere consultar, lo anota
+# para esa area (pestana Anotadas del panel) y le avisa que se lo comunica.
+# Si despues vuelve a preguntar "que paso con lo de legales?" y el area todavia
+# no lo marco como respondido en el panel, Romi no inventa respuestas ni
+# promete fechas: le confirma que el pedido sigue en manos del area y le deja
+# al equipo un recordatorio (uno por dia y por area, como "Vuelve a preguntar").
+# (clave, nombre para el cliente, categoria en Anotadas, palabras del area)
+_AREAS = [
+    ("legales", "Legales", "escritura", r"legal(es)?|abogad[oa]s?|escriban[oa]s?|juridic[oa]s?"),
+    ("administracion", "Administración", "pagos",
+     r"administracion|cobranzas?|tesoreria|contaduria|contador[ae]?s?|facturacion"),
+    ("comercial", "Comercial", "comercial", r"comercial(es)?|ventas|vendedor[ae]?s?"),
+    ("obra", "Obra", "obra", r"obras?|ingenier[oa]s?|arquitect[oa]s?|capataz"),
+    ("gestion", "Gestión", "gestion", r"gestion|gestor[ae]?s?"),
+    ("direccion", "Dirección", "reunion", r"gerencia|gerente|director[ae]?s?|direccion\s+general"),
+]
+_VERBO_AREA = (r"(hablar|comunicarme|comunicarnos|contactarme|contactar|charlar|consultarle|consultarles|"
+               r"escribirle|escribirles|pasame|pasarme|pasenme|derivame|derivarme|comunicame|conectame|"
+               r"me\s+(comunican|comunicas|pasan|pasas|derivan|derivas|contactan|contactas))")
+_RELLENO_AREA = (r"(\s+(con|a|al|del|de|la|el|los|las|un|una|su|sus|area|sector|equipo|departamento|gente|"
+                 r"alguien|alguno|alguna|persona|asesor[a]?|encargad[oa]|responsable|contacto|numero|"
+                 r"telefono|mail|correo|whatsapp))*")
+_AREA_INFO = {}
+_AREAS_RX = []
+for _clave, _nombre, _cat, _pal in _AREAS:
+    _AREA_INFO[_clave] = (_nombre, _cat, re.compile(rf"\b({_pal})\b"))
+    _AREAS_RX.append((_clave, re.compile(
+        rf"\b{_VERBO_AREA}{_RELLENO_AREA}\s+({_pal})\b"
+        rf"|\b(alguien|area|sector|departamento)\s+de\s+({_pal})\b"
+        rf"|\b(con|a)\s+quien\s+(hablo|me\s+comunico|consulto|le\s+escribo|puedo\s+hablar)\s+"
+        rf"(de|por|sobre|en)\s+({_pal})\b")))
+_RELLENO_PEDIDO = re.compile(
+    r"\b(hola|buenas|buen\s+dia|buenos\s+dias|buenas\s+tardes|quiero|quisiera|queria|necesito|necesitaria|"
+    r"puedo|podria|podes|podrias|me\s+gustaria|como\s+hago|hay\s+forma|para|y|por\s+favor|porfa|"
+    r"gracias|el|la|los|las|un|una|que|q|me|con|de|del|urgente|ya|ahora)\b")
+_SEGUIMIENTO = re.compile(
+    r"\b(que|q)\s+(paso|pasa|hay|onda)\s+(con|de)\s+(lo\s+de\s+|mi\s+|la\s+|el\s+)?"
+    r"(consulta|pedido|reclamo|pregunta|legal|abogad|administracion|comercial|obra|gestion|gerencia|"
+    r"lo\s+que\s+(te\s+)?(pedi|pregunte|consulte|dije))"
+    r"|\b(nadie|no|todavia\s+no|aun\s+no|nunca)\s+me\s+(contest|respond|escrib|llam|dij)"
+    r"|\b(alguna\s+)?(novedad|novedades|respuesta)\s+(de|sobre|con|del)\s+(mi\s+|la\s+|lo\s+de\s+|el\s+)?"
+    r"(consulta|pedido|reclamo|legal|abogad|administracion|comercial|obra|gestion|gerencia|area)"
+    r"|\bme\s+iban\s+a\s+(escribir|llamar|contestar|responder)"
+    r"|\b(sigo|estoy|seguimos)\s+esperando\s+(la\s+|una\s+|su\s+)?(respuesta|que\s+me|que\s+lo)"
+    r"|\b(ya\s+)?(le|les)\s+(pasaste|comunicaste|avisaste|preguntaste)"
+    r"|\b(contestaron|respondieron)\s+(algo|lo\s+de|mi)")
+_NO_DETALLE = re.compile(r"^\W*(no|nop|nada|no\s+gracias|despues|luego|mas\s+tarde|ok|okey|dale|listo|"
+                         r"bueno|gracias|muchas\s+gracias|chau)\W*$")
+AREA_ESPERA_SEG = 6 * 3600       # cuanto se espera el motivo despues de "quiero hablar con X"
+AREA_VIGENCIA_SEG = 45 * 86400   # cuanto se recuerda un pedido a un area
+
+_AREA_QUE_QUIERE = [
+    "Dale, se lo comunico al área de {area}. ¿Qué te gustaría consultarles? Contame y se lo paso con todo "
+    "el detalle, así no tenés que repetirlo.",
+    "Perfecto, le aviso al área de {area}. ¿Sobre qué querés hablar con ellos? Así les llega tu consulta completa.",
+]
+_AREA_ANOTADA = [
+    "Listo, ya le pasé tu consulta al área de {area}. Te van a escribir por acá. Mientras tanto, si querés "
+    "saber algo de tu lote o tu barrio, preguntame.",
+    "Perfecto, se lo comuniqué al área de {area} con tu consulta. Te responden por acá. ¿Te ayudo con algo "
+    "más mientras tanto?",
+]
+_AREA_SEGUIMIENTO = [
+    "Tu consulta al área de {area} quedó registrada {desde} y la tienen ellos. Apenas tengan la respuesta te "
+    "escriben por acá. Igual les dejo un recordatorio para que la tengan presente.",
+    "Ya le volví a avisar al área de {area} que estás esperando la respuesta a tu consulta, que quedó "
+    "registrada {desde}. Hay consultas que llevan un poco más porque tienen que revisar el caso, pero te "
+    "van a escribir por acá.",
+    "Te entiendo, sé que estás esperando. Tu consulta sigue en manos del área de {area} y ya les marqué que "
+    "volviste a preguntar, para que la prioricen. Mientras tanto, lo que necesites de tu lote o tu barrio "
+    "lo vemos por acá.",
+]
+_AREA_RESPONDIDA = ("Por lo que veo, el área de {area} ya marcó tu consulta como respondida. Si no te llegó "
+                    "la respuesta o te quedó alguna duda, contame y se lo vuelvo a pasar.")
+
+
+def _area_pedida(t: str):
+    """(clave, match) del area que pide el mensaje normalizado, o None."""
+    for clave, rx in _AREAS_RX:
+        m = rx.search(t)
+        if m:
+            return clave, m
+    return None
+
+
+def _resto_del_pedido(t: str, m) -> str:
+    """Lo que el cliente escribio ademas de "quiero hablar con X" (el motivo)."""
+    resto = _RELLENO_PEDIDO.sub(" ", t[:m.start()] + " " + t[m.end():])
+    return " ".join(re.findall(r"\w+", resto))
+
+
+def _desde(ts: float) -> str:
+    tz = datetime.timezone(datetime.timedelta(hours=-3))
+    d = datetime.datetime.fromtimestamp(ts, tz).date()
+    dias = (datetime.datetime.now(tz).date() - d).days
+    if dias <= 0:
+        return "hoy"
+    if dias == 1:
+        return "ayer"
+    return "el " + d.strftime("%d/%m")
+
+
+def _derivacion_hecha(tid: str) -> bool:
+    """El equipo marco la anotada como respondida en el panel."""
+    if not (tid and UPSTASH_URL and UPSTASH_TOKEN):
+        return False
+    try:
+        return str(_redis("SISMEMBER", "derivaciones_ok", tid)) in ("1", "True", "true")
+    except Exception as e:
+        logger.error(f"Redis SISMEMBER fallo: {e}")
+        return False
+
+
+def _marcar_derivacion_hecha(tid: str):
+    if tid and UPSTASH_URL and UPSTASH_TOKEN:
+        try:
+            _redis("SADD", "derivaciones_ok", tid)
+        except Exception as e:
+            logger.error(f"Redis SADD fallo: {e}")
+
+
+def _pedido_area(text_in: str, estado: dict, numero: str):
+    """Respuesta si el mensaje pide un area o vuelve a preguntar por un pedido; si no, None."""
+    t = _n(text_in)
+    ahora = time.time()
+    cliente = estado.get("cliente") or {}
+    areas = {c: a for c, a in (estado.get("areas") or {}).items()
+             if c in _AREA_INFO and ahora - a.get("t", 0) < AREA_VIGENCIA_SEG}
+    estado["areas"] = areas
+    pedido = _area_pedida(t)
+
+    # 1) Vuelve a preguntar por lo que ya se le paso a un area.
+    nombradas = [c for c in _AREA_INFO if _AREA_INFO[c][2].search(t)]
+    if areas and _SEGUIMIENTO.search(t) and (not nombradas or any(c in areas for c in nombradas)):
+        nombrada = [c for c in nombradas if c in areas]
+        clave = nombrada[0] if nombrada else max(areas, key=lambda c: areas[c].get("t", 0))
+        a, nombre = areas[clave], _AREA_INFO[clave][0]
+        estado.pop("area_esperando", None)
+        if _derivacion_hecha(a.get("tid")):
+            areas.pop(clave, None)
+            return _AREA_RESPONDIDA.format(area=nombre)
+        hoy = int(ahora // 86400)
+        if a.get("rec") != hoy:     # un recordatorio por dia, no uno por mensaje
+            a["rec"] = hoy
+            _registrar(numero, cliente, "seguimiento",
+                       f"Vuelve a preguntar por su consulta a {nombre} (registrada {_desde(a['t'])}, "
+                       f"ticket {a.get('tid') or '?'}): {text_in}")
+        veces = a.get("v", 0)
+        a["v"] = veces + 1
+        return _AREA_SEGUIMIENTO[veces % len(_AREA_SEGUIMIENTO)].format(area=nombre, desde=_desde(a["t"]))
+
+    # 2) Le preguntamos que queria consultar: este mensaje es el motivo.
+    esp = estado.pop("area_esperando", None)
+    if esp and not pedido and esp.get("c") in _AREA_INFO and ahora - esp.get("t", 0) < AREA_ESPERA_SEG:
+        if _NO_DETALLE.match(t) or len(re.findall(r"\w{3,}", t)) < 2:
+            return None     # "ok", "no, nada": el pedido ya quedo anotado igual
+        nombre, cat, _ = _AREA_INFO[esp["c"]]
+        tid = _registrar(numero, cliente, cat, f"Para {nombre}: {text_in}")
+        _marcar_derivacion_hecha(esp.get("tid0"))   # reemplaza al "pidio hablar con..." sin motivo
+        areas[esp["c"]] = {"t": ahora, "tid": tid}
+        return random.choice(_AREA_ANOTADA).format(area=nombre)
+
+    # 3) Pide hablar con un area.
+    if pedido:
+        clave, m = pedido
+        nombre, cat, _ = _AREA_INFO[clave]
+        if len(re.findall(r"\w{3,}", _resto_del_pedido(t, m))) >= 2:   # ya dijo el motivo
+            tid = _registrar(numero, cliente, cat, f"Para {nombre}: {text_in}")
+            areas[clave] = {"t": ahora, "tid": tid}
+            return random.choice(_AREA_ANOTADA).format(area=nombre)
+        tid0 = _registrar(numero, cliente, cat, f"Pidió hablar con {nombre}, todavía sin decir el motivo: {text_in}")
+        areas[clave] = {"t": ahora, "tid": tid0}
+        estado["area_esperando"] = {"c": clave, "t": ahora, "tid0": tid0}
+        return random.choice(_AREA_QUE_QUIERE).format(area=nombre)
+    return None
+
+
 def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False, sin_cambio: bool = False):
     if _PREGUNTA_SI_ES_BOT.search(_n(text_in)):
         return _RESPUESTA_NO_PERSONA if _PREGUNTA_PERSONA.search(_n(text_in)) else _RESPUESTA_SI_ES_BOT
@@ -2940,6 +3120,12 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
         estado["baja"] = False
         envios.alta(numero)
         reengancha = bool(estado.get("cliente"))  # lo tratamos como que vuelve
+
+    # Pide hablar con un area puntual (legales, administracion...) o vuelve a
+    # preguntar por lo que ya se le paso a un area: se anota para esa area.
+    por_area = _pedido_area(text_in, estado, numero)
+    if por_area:
+        return por_area
 
     if estado["cliente"] is None:   # nombre, DNI, foto del boleto y selfie
         charla = _charla(text_in, estado) if estado.get("saludo_visto") or estado.get("verif") else None
@@ -4102,6 +4288,16 @@ def selftest():
         assert "97" in build_reply("dale porfa", n)
         assert _es_sin_novedad(build_reply("y, como viene?", n))
         assert "97" in build_reply("me pasas el detalle completo?", n)  # palabra clave
+    # pedido a un area: pregunta el motivo, lo anota para esa area y avisa;
+    # si vuelve a preguntar, confirma que el pedido sigue en esa area
+    r = build_reply("y para hablar con legal ?", n)
+    assert "área de Legales" in r and "aprob" not in r, r
+    r = build_reply("quiero saber si puedo transferir el boleto a mi hermano", n)
+    assert "Legales" in r and ("pasé tu consulta" in r or "comuniqué" in r), r
+    r = build_reply("que paso con lo de legales?", n)
+    assert "Legales" in r and "registrada" in r, r
+    assert historial[n]["areas"]["legales"]["v"] == 1
+    assert "Legales" not in (build_reply("que paso con la obra?", n) or "")
 
         # lo que pregunto al principio se contesta apenas termina la verificacion
         n2 = "5493410000002"
