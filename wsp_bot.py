@@ -4288,16 +4288,16 @@ def selftest():
         assert "97" in build_reply("dale porfa", n)
         assert _es_sin_novedad(build_reply("y, como viene?", n))
         assert "97" in build_reply("me pasas el detalle completo?", n)  # palabra clave
-    # pedido a un area: pregunta el motivo, lo anota para esa area y avisa;
-    # si vuelve a preguntar, confirma que el pedido sigue en esa area
-    r = build_reply("y para hablar con legal ?", n)
-    assert "área de Legales" in r and "aprob" not in r, r
-    r = build_reply("quiero saber si puedo transferir el boleto a mi hermano", n)
-    assert "Legales" in r and ("pasé tu consulta" in r or "comuniqué" in r), r
-    r = build_reply("que paso con lo de legales?", n)
-    assert "Legales" in r and "registrada" in r, r
-    assert historial[n]["areas"]["legales"]["v"] == 1
-    assert "Legales" not in (build_reply("que paso con la obra?", n) or "")
+        # pedido a un area: pregunta el motivo, lo anota para esa area y avisa;
+        # si vuelve a preguntar, confirma que el pedido sigue en esa area
+        r = build_reply("y para hablar con legal ?", n)
+        assert "área de Legales" in r and "aprob" not in r, r
+        r = build_reply("quiero saber si puedo transferir el boleto a mi hermano", n)
+        assert "Legales" in r and ("pasé tu consulta" in r or "comuniqué" in r), r
+        r = build_reply("que paso con lo de legales?", n)
+        assert "Legales" in r and "registrada" in r, r
+        assert historial[n]["areas"]["legales"]["v"] == 1
+        assert "Legales" not in (build_reply("que paso con la obra?", n) or "")
 
         # lo que pregunto al principio se contesta apenas termina la verificacion
         n2 = "5493410000002"
