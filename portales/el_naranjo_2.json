@@ -12,11 +12,6 @@
   },
   "bitacora": [
     {
-      "fecha": "03/11/2026",
-      "titulo": "Firmamos el convenio con la Cooperativa",
-      "texto": "Firmamos ante la Cooperativa el convenio que nos permite avanzar hacia el comienzo de las obras. Antes se completaron las firmas y los sellados ante el Colegio de Ingenieros. Ahora coordinamos con la Cooperativa las definiciones para organizar el inicio de los trabajos, y vamos a informar cómo se organizan apenas esté confirmado."
-    },
-    {
       "fecha": "01/10/2026",
       "titulo": "Certificado Hídrico 2: en evaluación técnica",
       "texto": "El Certificado Hídrico 2 de El Naranjo 2 está en evaluación técnica en la Secretaría de Recursos Hídricos (expediente técnico 01907-0016058-1, compartido con El Naranjo 1). Cuando se apruebe, la misma Secretaría gestiona la aprobación de Vialidad Provincial (DPV). ¿Por qué El Naranjo 1 está más avanzado? Porque ya tiene aprobados el CH2 y DPV. Hoy está en un visto bueno administrativo entre ministerios, necesario porque la Ruta 34S pertenece a Vialidad Provincial. El Naranjo 2 va a seguir ese mismo recorrido cuando se apruebe su CH2."
@@ -123,7 +118,7 @@
     {
       "nombre": "Proyecto eléctrico y aprobación de la Cooperativa",
       "estado": "en_tramite",
-      "nota": "Proyecto contratado. Convenio con la Cooperativa firmado el 03/11/2026; se coordinan las definiciones para el inicio de las obras."
+      "nota": "Proyecto contratado. La aprobación de la Cooperativa está en trámite."
     },
     {
       "nombre": "Categorización ambiental",
@@ -218,7 +213,7 @@
     {
       "titulo": "Proyecto eléctrico",
       "estado": "En curso",
-      "texto": "El proyecto eléctrico está contratado. Ya firmamos el convenio con la Cooperativa, y ahora se coordinan con ella las definiciones para organizar el comienzo de las obras.",
+      "texto": "El proyecto eléctrico está contratado. La aprobación de la Cooperativa está en trámite.",
       "impacto": "Condición previa para la red eléctrica y el alumbrado público."
     },
     {
@@ -277,7 +272,7 @@
         "agua",
         "electric"
       ],
-      "respuesta": "Agua: la red está ejecutada en su mayor parte. Luz: el proyecto eléctrico está contratado y ya firmamos el convenio con la Cooperativa; ahora se coordinan las definiciones para organizar el comienzo de las obras."
+      "respuesta": "Agua: la red está ejecutada en su mayor parte. Luz: el proyecto eléctrico está contratado y la aprobación de la Cooperativa está en trámite."
     },
     {
       "pregunta": "¿Qué falta para la escritura?",
