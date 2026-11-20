@@ -353,6 +353,40 @@ def _selftest_refresco():
         _cache.update(copia)
 
 
+# Cada barrio habla solo de si mismo. Si un dato se carga en el barrio
+# equivocado (como el convenio de Soldini que aparecio en los dos Naranjo),
+# estas reglas frenan la subida en vez de que le llegue a los clientes.
+# Palabras que identifican a cada barrio (El Naranjo 1 y 2 comparten
+# expediente tecnico y localidad, asi que pueden nombrarse entre si).
+PROPIOS = {"CEPE": ("pueblo esther", "cepe"), "Campo Madero": ("ibarlucea", "campo madero"),
+           "Orígenes": ("soldini", "origenes"), "El Naranjo 1": ("ibarlucea", "naranjo"),
+           "El Naranjo 2": ("ibarlucea", "naranjo")}
+
+
+def mezclas(nombre: str, datos) -> list:
+    """Palabras de OTRO barrio que aparecen en los datos de este barrio."""
+    texto = _norm(json.dumps(datos, ensure_ascii=False))
+    propias = set(PROPIOS.get(nombre, ()))
+    return sorted({f"{nombre} nombra '{w}' (es de {otro})"
+                   for otro, palabras in PROPIOS.items() if otro != nombre
+                   for w in palabras if w not in propias and re.search(rf"\b{w}\b", texto)})
+
+
+def novedades_repetidas(portales: dict) -> list:
+    """La misma novedad (fecha + titulo, o fecha + comienzo del texto) en dos barrios."""
+    vistas, repetidas = {}, []
+    for nombre, d in portales.items():
+        for x in d.get("bitacora") or []:
+            for clave in ((x.get("fecha"), _norm(x.get("titulo"))),
+                          (x.get("fecha"), _norm(x.get("texto"))[:80])):
+                if not clave[1]:
+                    continue
+                if clave in vistas and vistas[clave] != nombre:
+                    repetidas.append(f"{vistas[clave]} y {nombre}: {x.get('fecha')} {x.get('titulo')}")
+                vistas.setdefault(clave, nombre)
+    return list(dict.fromkeys(repetidas))
+
+
 def selftest():
     _selftest_refresco()
     r = {x["barrio"]: x for x in resumenes(datetime.date(2026, 11, 10))}
@@ -375,6 +409,14 @@ def selftest():
         for k in ("avance", "obra", "faq", "bitacora", "escritura"):
             assert k in d, (nombre, k)
         assert 0 <= d["avance"]["gestion"] <= 100 and 0 <= d["avance"]["obra"] <= 100
+    # cada barrio habla solo de si mismo (datos de los paneles y ajustes a mano)
+    assert novedades_repetidas(p) == [], novedades_repetidas(p)
+    for nombre, d in p.items():
+        assert mezclas(nombre, {k: v for k, v in d.items() if k != "fotos"}) == [], mezclas(nombre, d)
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "portales_ajustes.json"),
+              encoding="utf-8") as f:
+        for nombre, lista in json.load(f).items():
+            assert mezclas(nombre, lista) == [], mezclas(nombre, lista)
     cm = p["Campo Madero"]
     assert buscar_faq(cm, "cuando voy a tener luz?")["pregunta"] == "¿Cuándo voy a tener luz?"
     assert buscar_faq(cm, "por que no hay luz si esta todo terminado")["pregunta"].startswith("¿Por qué el barrio")
