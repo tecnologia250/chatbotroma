@@ -387,8 +387,10 @@ def selftest():
     assert etapa_actual(cepe)["nombre"] == "Posesión para construir"
     assert "Escritura" not in pendientes_escritura(cepe)
     assert "convenio" in _norm(" ".join(x["titulo"] for x in p["Orígenes"]["bitacora"][:2]))
-    for b in ("Orígenes", "El Naranjo 1", "El Naranjo 2"):   # convenio firmado (o algo posterior)
-        assert _fecha(ultima_novedad(p[b])) >= (2026, 11, 3), b
+    # el convenio con la Cooperativa del 03/11 es de Origenes (Soldini): no se mezcla con otros barrios
+    assert _fecha(ultima_novedad(p["Orígenes"])) >= (2026, 11, 3)
+    for b in ("El Naranjo 1", "El Naranjo 2"):
+        assert "03/11/2026" not in str(p[b]), b
     for nombre, d in p.items():   # toda foto declarada existe y tiene fecha
         for f in d.get("fotos", []):
             assert _fecha(f) != (0, 0, 0) and f.get("texto"), (nombre, f)
