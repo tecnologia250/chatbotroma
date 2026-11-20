@@ -1089,7 +1089,8 @@ async function cambiarPausa(c) {
 // ---------------------------------------------------------------- Anotadas
 // Todo lo que el bot le dijo al cliente "lo dejo anotado": el equipo lo ve y lo marca respondido.
 const CAT_TXT = {consulta: 'Pregunta sin dato', reunion: 'Quiere reunión', inquietud: 'Queja', pagos: 'Pagos',
-  escritura: 'Legales', comercial: 'Comercial', venta: 'Venta', visita: 'Visita', garantia: 'Garantía', motivo: 'Demora'};
+  escritura: 'Legales', comercial: 'Comercial', venta: 'Venta', visita: 'Visita', garantia: 'Garantía', motivo: 'Demora',
+  obra: 'Obra', gestion: 'Gestión', seguimiento: 'Vuelve a preguntar'};
 let filtroAnot = 'pend';
 async function cargarAnotadas() {
   const box = document.getElementById('anots');
