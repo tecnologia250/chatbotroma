@@ -1768,11 +1768,6 @@ document.addEventListener('click', async e => {
   await cargarDifusiones();
   if (!r.ok) { const box = document.getElementById('difLista'); box.insertAdjacentHTML('afterbegin', `<p class="mal">${esc(r.mensaje)}</p>`); }
 });
-    est.textContent = r.mensaje;
-    if (r.ok) { document.getElementById('confirmaBorrar').value = ''; ultimoJson = ''; cargar(); }
-  } catch (err) { est.textContent = 'No se pudo. Probá de nuevo.'; }
-  e.target.disabled = false;
-});
 // Solo la charla abierta se refresca, y solo con la pestaña a la vista.
 
 // ---------------------------------------------------------------- Inicio
