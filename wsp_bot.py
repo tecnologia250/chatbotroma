@@ -2952,13 +2952,13 @@ _RELLENO_AREA = (r"(\s+(con|a|al|del|de|la|el|los|las|un|una|su|sus|area|sector|
                  r"telefono|mail|correo|whatsapp))*")
 _AREA_INFO = {}
 _AREAS_RX = []
-for _clave, _nombre, _cat, _pal in _AREAS:
-    _AREA_INFO[_clave] = (_nombre, _cat, re.compile(rf"\b({_pal})\b"))
-    _AREAS_RX.append((_clave, re.compile(
-        rf"\b{_VERBO_AREA}{_RELLENO_AREA}\s+({_pal})\b"
-        rf"|\b(alguien|area|sector|departamento)\s+de\s+({_pal})\b"
+for _ar_clave, _ar_nombre, _ar_cat, _ar_pal in _AREAS:   # nombres propios: _clave y _nombre ya son funciones
+    _AREA_INFO[_ar_clave] = (_ar_nombre, _ar_cat, re.compile(rf"\b({_ar_pal})\b"))
+    _AREAS_RX.append((_ar_clave, re.compile(
+        rf"\b{_VERBO_AREA}{_RELLENO_AREA}\s+({_ar_pal})\b"
+        rf"|\b(alguien|area|sector|departamento)\s+de\s+({_ar_pal})\b"
         rf"|\b(con|a)\s+quien\s+(hablo|me\s+comunico|consulto|le\s+escribo|puedo\s+hablar)\s+"
-        rf"(de|por|sobre|en)\s+({_pal})\b")))
+        rf"(de|por|sobre|en)\s+({_ar_pal})\b")))
 _RELLENO_PEDIDO = re.compile(
     r"\b(hola|buenas|buen\s+dia|buenos\s+dias|buenas\s+tardes|quiero|quisiera|queria|necesito|necesitaria|"
     r"puedo|podria|podes|podrias|me\s+gustaria|como\s+hago|hay\s+forma|para|y|por\s+favor|porfa|"
