@@ -18,4 +18,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
-      - run: python pruebas_ronda.py
+      - name: ronda (el informe queda en el resumen de la corrida)
+        run: |
+          set +e
+          python pruebas_ronda.py > ronda.txt 2>&1
+          status=$?
+          cat ronda.txt
+          { echo "~~~"; cat ronda.txt; echo "~~~"; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
