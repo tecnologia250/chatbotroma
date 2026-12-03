@@ -1,0 +1,486 @@
+{
+ "barrio": "CEZA",
+ "nombre_portal": "Comunidad Evolutiva Zavalla",
+ "localidad": "Zavalla",
+ "datos_al": "02/12/2026",
+ "avance": {
+  "gestion": 61,
+  "obra": 30,
+  "gestion_texto": "Certificado Hídrico 1 aprobado. Ahora: Certificado Hídrico 2, admisibilidad y categorización ambiental, para habilitar las etapas siguientes.",
+  "obra_texto": "Comenzó la apertura de la calle Sarmiento. El resto de las redes se ejecuta a medida que se aprueban sus proyectos."
+ },
+ "bitacora": [
+  {
+   "fecha": "13/10/2026",
+   "titulo": "Observaciones al proyecto de obras",
+   "texto": "La Provincia respondió con observaciones al proyecto de obras adaptado a la nueva ley. Estamos preparando la presentación con las modificaciones que pidió."
+  },
+  {
+   "fecha": "21/07/2026",
+   "titulo": "Se aprobó el Certificado Hídrico 1",
+   "texto": "Recursos Hídricos de la Provincia aprobó el estudio de zonificación del barrio, ya bajo la Ley 13.246 de la cuenca del Ludueña. Con esta aprobación, adaptamos el proyecto de obras a los nuevos parámetros."
+  },
+  {
+   "fecha": "27/08/2024",
+   "titulo": "Presentamos el estudio hídrico",
+   "texto": "Iniciamos ante Recursos Hídricos los Certificados Hídricos 1 y 2, que se tramitan juntos (Expte. 01907-0020149-7)."
+  },
+  {
+   "fecha": "26/06/2024",
+   "titulo": "Relevamiento aéreo del predio",
+   "texto": "Registro con drone del predio y de la calle Sarmiento."
+  },
+  {
+   "fecha": "25/01/2024",
+   "titulo": "Comenzó la apertura de la calle Sarmiento",
+   "texto": "Se realizó la excavación de 50 cm de profundidad en la segunda cuadra de la calle Sarmiento, entre Irlanda y Alem."
+  },
+  {
+   "fecha": "17/02/2023",
+   "titulo": "Aprobación del Uso Conforme",
+   "texto": "La Comuna de Zavalla aprobó el uso residencial del predio."
+  },
+  {
+   "fecha": "07/12/2022",
+   "titulo": "Firma del Convenio Urbanístico",
+   "texto": "Firmamos con la Comuna de Zavalla el convenio que fija las condiciones urbanísticas del barrio."
+  },
+  {
+   "fecha": "12/2025",
+   "titulo": "Nuevos criterios para la cuenca del Ludueña",
+   "texto": "Durante 2025 la Provincia pasó a aplicar la Ley 13.246, con criterios hídricos más exigentes para la cuenca del Ludueña, donde está CEZA. Por eso rehicimos el estudio hídrico con los nuevos parámetros. Desde diciembre de 2025 la Provincia analiza juntos todos los expedientes de la cuenca."
+  },
+  {
+   "fecha": "04/2025",
+   "titulo": "Presentamos la Categorización Ambiental",
+   "texto": "Iniciamos ante la Provincia la categorización ambiental del barrio (Expte. 02102-0014860-4)."
+  },
+  {
+   "fecha": "09/2023",
+   "titulo": "Así estaba el predio antes de las obras",
+   "texto": "Vuelo de drone sobre el campo donde se desarrolla Comunidad Evolutiva Zavalla."
+  }
+ ],
+ "obra": [
+  {
+   "r": "Calzadas",
+   "p": 10,
+   "nota": "600 m de calle Sarmiento"
+  },
+  {
+   "r": "Red de Agua",
+   "p": 0
+  },
+  {
+   "r": "Red de Cloacas",
+   "p": 0
+  },
+  {
+   "r": "Alumbrado",
+   "p": 0
+  },
+  {
+   "r": "Red Eléctrica",
+   "p": 0
+  },
+  {
+   "r": "Plazas y Señalización",
+   "p": 0
+  },
+  {
+   "r": "Obras Pluviales",
+   "p": 0
+  },
+  {
+   "r": "Obra Complementaria de Agua",
+   "p": 0,
+   "nota": "Se coordina con el prestador local del servicio"
+  },
+  {
+   "r": "Obra Complementaria de Cloaca",
+   "p": 0
+  },
+  {
+   "r": "Forestación",
+   "p": 0
+  },
+  {
+   "r": "Red de Gas",
+   "p": 0
+  }
+ ],
+ "tramites": [
+  {
+   "nombre": "Convenio Urbanístico",
+   "estado": "aprobado",
+   "fecha": "07/12/2022",
+   "nota": "Acuerdo con la Comuna que fija las condiciones urbanísticas del barrio."
+  },
+  {
+   "nombre": "Uso Conforme",
+   "estado": "aprobado",
+   "fecha": "17/02/2023",
+   "nota": "La Comuna confirmó que el uso residencial es compatible con la zona."
+  },
+  {
+   "nombre": "Ordenanza de cambio de uso del suelo",
+   "estado": "aprobado",
+   "nota": "Ordenanza comunal que habilita el uso residencial del predio."
+  },
+  {
+   "nombre": "Anuencia comunal del proyecto",
+   "estado": "aprobado",
+   "nota": "La Comuna dio su conformidad al proyecto del barrio."
+  },
+  {
+   "nombre": "Anteproyectos de agua, cloaca, calzadas, alumbrado y forestación",
+   "estado": "aprobado",
+   "nota": "Presentados y aceptados para avanzar con los proyectos ejecutivos."
+  },
+  {
+   "nombre": "Prefactibilidades de agua, cloaca, residuos y gas",
+   "estado": "aprobado",
+   "nota": "Los prestadores confirmaron que pueden dar servicio al barrio."
+  },
+  {
+   "nombre": "Factibilidad de corrimiento del caño de gas (Pacífico Otero)",
+   "estado": "aprobado",
+   "nota": "Litoral Gas aprobó el corrimiento del caño existente."
+  },
+  {
+   "nombre": "Proyecto de mensura visado",
+   "estado": "aprobado",
+   "nota": "Plano de mensura del loteo visado por la Comuna."
+  },
+  {
+   "nombre": "Certificado Hídrico 1",
+   "estado": "aprobado",
+   "fecha": "21/07/2026",
+   "nota": "Estudio de zonificación aprobado por Recursos Hídricos de la Provincia, ya bajo la Ley 13.246 de la cuenca del Ludueña."
+  },
+  {
+   "nombre": "Admisibilidad del proyecto",
+   "estado": "en_tramite",
+   "nota": "Revisión general del proyecto por parte de la Provincia."
+  },
+  {
+   "nombre": "Certificado Hídrico 2",
+   "estado": "en_tramite",
+   "fecha": "27/08/2024",
+   "nota": "Aprobación del proyecto de obras hídricas. Se está adaptando a los nuevos parámetros de la cuenca y respondiendo las observaciones de la Provincia."
+  },
+  {
+   "nombre": "Categorización ambiental",
+   "estado": "en_tramite",
+   "fecha": "04/2025",
+   "nota": "Presentada en abril de 2025. Se resuelve una vez aprobado el Certificado Hídrico 2."
+  },
+  {
+   "nombre": "Prefactibilidad eléctrica (EPE)",
+   "estado": "en_tramite",
+   "nota": "Confirmación de la EPE para abastecer de energía al barrio."
+  },
+  {
+   "nombre": "CUR 1",
+   "estado": "en_tramite"
+  },
+  {
+   "nombre": "Estudio de Impacto Ambiental",
+   "estado": "proxima"
+  },
+  {
+   "nombre": "Aprobación del proyecto eléctrico (EPE)",
+   "estado": "proxima",
+   "nota": "Incluye el convenio y la factibilidad eléctrica."
+  },
+  {
+   "nombre": "Certificado Hídrico 3",
+   "estado": "proxima",
+   "nota": "Se obtiene con la obra pluvial terminada."
+  },
+  {
+   "nombre": "Convenio de Responsabilidad Empresarial",
+   "estado": "proxima"
+  },
+  {
+   "nombre": "Final de obra comunal",
+   "estado": "proxima"
+  },
+  {
+   "nombre": "Donación de calles y espacios verdes",
+   "estado": "proxima",
+   "nota": "Actas de aceptación de la Comuna."
+  },
+  {
+   "nombre": "Visado de mensura (Ministerio de Ambiente)",
+   "estado": "proxima"
+  },
+  {
+   "nombre": "Cambio de zona",
+   "estado": "proxima"
+  },
+  {
+   "nombre": "Inscripción en Catastro",
+   "estado": "proxima"
+  },
+  {
+   "nombre": "Final del Convenio Urbanístico",
+   "estado": "proxima"
+  }
+ ],
+ "escritura": {
+  "pasos": [
+   {
+    "nombre": "Convenio y uso del suelo",
+    "estado": "hecho",
+    "detalle": "Convenio Urbanístico, Uso Conforme y ordenanza de uso del suelo aprobados por la Comuna."
+   },
+   {
+    "nombre": "Estudios hídricos y factibilidades",
+    "estado": "actual",
+    "detalle": "Certificado Hídrico 1 aprobado. Falta el Certificado Hídrico 2 y la categorización ambiental."
+   },
+   {
+    "nombre": "Aprobaciones ambientales y de servicios",
+    "estado": "pendiente",
+    "detalle": "Estudio ambiental y proyectos de redes aprobados por cada empresa."
+   },
+   {
+    "nombre": "Obras de infraestructura",
+    "estado": "pendiente",
+    "detalle": "Calles, agua, cloacas, energía, alumbrado y desagües. Ya comenzó la calle Sarmiento."
+   },
+   {
+    "nombre": "Final de obra y donación de calles",
+    "estado": "pendiente",
+    "detalle": "La Comuna recibe las obras, las calles y los espacios verdes."
+   },
+   {
+    "nombre": "Mensura y Catastro",
+    "estado": "pendiente",
+    "detalle": "Plano de mensura visado e inscripto: cada lote pasa a tener su partida."
+   },
+   {
+    "nombre": "Escritura",
+    "estado": "pendiente",
+    "detalle": "Escritura de cada lote a nombre de su titular."
+   }
+  ],
+  "nota": ""
+ },
+ "temas": [
+  {
+   "titulo": "Adecuación del proyecto de obras a la Ley 13.246",
+   "estado": "En curso",
+   "texto": "Con la zonificación aprobada, se adapta el proyecto de obras hídricas a los nuevos parámetros de la cuenca del Ludueña y se responden las observaciones técnicas de la Provincia.",
+   "impacto": "Es lo que habilita el Certificado Hídrico 2 y la categorización ambiental."
+  },
+  {
+   "titulo": "Análisis conjunto de la cuenca",
+   "estado": "En curso",
+   "texto": "Desde diciembre de 2025 la Provincia analiza juntos todos los expedientes de la cuenca del Ludueña. Suma tiempos, pero asegura un análisis técnico integral.",
+   "impacto": "Define los tiempos de respuesta de Recursos Hídricos."
+  },
+  {
+   "titulo": "Factibilidad eléctrica",
+   "estado": "En curso",
+   "texto": "Gestión con la EPE para confirmar el abastecimiento de energía del barrio.",
+   "impacto": "Permite presentar el proyecto eléctrico."
+  },
+  {
+   "titulo": "Obra complementaria de agua",
+   "estado": "Planificado",
+   "texto": "Se coordina con el prestador local la obra necesaria para conectar el barrio a la red de agua.",
+   "impacto": "Define cómo se abastece de agua el barrio."
+  }
+ ],
+ "faq": [
+  {
+   "pregunta": "¿En qué etapa está el barrio?",
+   "claves": [
+    "etapa"
+   ],
+   "respuesta": "Estamos en la etapa de estudios hídricos y factibilidades. Ya están aprobados el Convenio Urbanístico, el Uso Conforme y el Certificado Hídrico 1. Ahora se tramita el Certificado Hídrico 2. En la sección Trámites ves el estado de cada aprobación."
+  },
+  {
+   "pregunta": "¿Por qué se demoró el trámite hídrico?",
+   "claves": [
+    "demor",
+    "tard",
+    "por que",
+    "tramite",
+    "hidrico"
+   ],
+   "respuesta": "Durante 2025 la Provincia empezó a aplicar la Ley 13.246 a la cuenca del Ludueña, donde está el barrio, con criterios más exigentes. Tuvimos que rehacer el estudio hídrico con los nuevos parámetros. Con ese estudio se aprobó el Certificado Hídrico 1 en julio de 2026."
+  },
+  {
+   "pregunta": "¿Cuándo voy a poder tomar posesión y construir?",
+   "claves": [
+    "poder",
+    "tomar",
+    "posesion",
+    "entregan el lote",
+    "entrega del lote",
+    "construir",
+    "edificar",
+    "planos",
+    "permiso de edificacion"
+   ],
+   "respuesta": "Todavía no hay fecha. La posesión se habilita cuando avancen las aprobaciones y las obras de infraestructura. Cuando haya novedades las vas a ver primero en la Bitácora de este panel."
+  },
+  {
+   "pregunta": "¿Qué es el Certificado Hídrico?",
+   "claves": [
+    "certif",
+    "hidrico"
+   ],
+   "respuesta": "Es la aprobación de Recursos Hídricos de la Provincia que confirma que el barrio maneja bien el agua de lluvia y no afecta a los vecinos. Se tramita en tres etapas: zonificación (aprobada), proyecto de obras (en trámite) y final de obra."
+  },
+  {
+   "pregunta": "¿Por qué la obra avanza de a poco?",
+   "claves": [
+    "obra",
+    "avanza",
+    "poco"
+   ],
+   "respuesta": "Cada red (agua, cloacas, energía, gas) necesita su proyecto aprobado por la empresa o el organismo que corresponde antes de construirse. Mientras tanto se adelantó la apertura de la calle Sarmiento."
+  },
+  {
+   "pregunta": "¿Dónde consulto por mis pagos o mi estado de cuenta?",
+   "claves": [
+    "consul",
+    "pagos",
+    "estado",
+    "cuenta"
+   ],
+   "respuesta": "Con Administración de Grupo Roma."
+  },
+  {
+   "pregunta": "¿A quién le hago otras consultas?",
+   "claves": [
+    "quien",
+    "hago",
+    "otras",
+    "consul"
+   ],
+   "respuesta": "A Postventa Grupo Roma. Te respondemos por WhatsApp."
+  }
+ ],
+ "que_hacer": {
+  "texto": "Mientras tanto, podés ir trabajando con tu arquitecto en el proyecto. Cuando se habilite la construcción, vas a tener todo listo para empezar."
+ },
+ "fotos": [
+  {
+   "fecha": "09/2023",
+   "rubro": "Antes",
+   "texto": "El predio antes de abrir la calle Sarmiento.",
+   "drive_id": "1KFjhWPOcUnWOFHhnsWl4Hywt2-xmHnn1"
+  },
+  {
+   "fecha": "26/06/2024",
+   "rubro": "Después",
+   "texto": "El mismo sector, con la calle Sarmiento abierta.",
+   "drive_id": "1dLMS_U7NVkCVg7bYohNla0PqSZJDGf4O"
+  },
+  {
+   "fecha": "26/06/2024",
+   "rubro": "Calzadas",
+   "texto": "Vista aérea de la calle Sarmiento.",
+   "drive_id": "1VtbsX6BUbkHNR4rlo3TgwA9q-4RutjpI"
+  },
+  {
+   "fecha": "26/06/2024",
+   "rubro": "Calzadas",
+   "texto": "La calle Sarmiento y el pueblo de fondo.",
+   "drive_id": "1dwNjVSNdCiXAI_oecrizF5RufhumbQj5"
+  },
+  {
+   "fecha": "26/06/2024",
+   "rubro": "Movimiento de suelo",
+   "texto": "Trabajos con máquina en el predio.",
+   "drive_id": "1PfWViKmM3JJGbjid9WGirA_6qaWjb9hb"
+  },
+  {
+   "fecha": "26/06/2024",
+   "rubro": "Movimiento de suelo",
+   "texto": "Excavación en el predio, vista desde el aire.",
+   "drive_id": "1g09EIKAiWNO1-wEYZPViI3uMVxBwxDY4"
+  },
+  {
+   "fecha": "26/06/2024",
+   "rubro": "Vista aérea",
+   "texto": "El predio y su entorno.",
+   "drive_id": "1XkT7H5X-CAkbNI7uRdUrgCwNlR0hnYk9"
+  },
+  {
+   "fecha": "26/06/2024",
+   "rubro": "Vista aérea",
+   "texto": "El predio visto desde el pueblo.",
+   "drive_id": "19q0Qr8grYbdcZ3e3c7CLyQKUDjOfgRsl"
+  },
+  {
+   "fecha": "26/06/2024",
+   "rubro": "Vista aérea",
+   "texto": "El predio junto al casco urbano de Zavalla.",
+   "drive_id": "11sntlwBvOtORFYQogzVZqblGURRE4i4t"
+  },
+  {
+   "fecha": "02/02/2024",
+   "rubro": "Calzadas",
+   "texto": "Máquina trabajando en la apertura de la calle Sarmiento.",
+   "drive_id": "1E1EOMaWoEnnTDiG1GvxLdtyM1UqCQbtU"
+  },
+  {
+   "fecha": "02/02/2024",
+   "rubro": "Calzadas",
+   "texto": "Apertura de la calle Sarmiento: excavación de la caja de la calle.",
+   "drive_id": "1Hc5pjvbQjISdWYR534jzeMA3JOyDdaOA"
+  },
+  {
+   "fecha": "02/02/2024",
+   "rubro": "Calzadas",
+   "texto": "Apertura de la calle Sarmiento, segunda cuadra.",
+   "drive_id": "11Qg2UYMvYfkPK02Wqbuk0v44_hTqoF2q"
+  },
+  {
+   "fecha": "02/02/2024",
+   "rubro": "Calzadas",
+   "texto": "La traza de la calle Sarmiento después del paso de la máquina.",
+   "drive_id": "1p5RxNFU2p7pd8JRfdCe8vl4o3KXSwb6h"
+  },
+  {
+   "fecha": "02/02/2024",
+   "rubro": "Calzadas",
+   "texto": "Suelo preparado en la traza de la calle Sarmiento.",
+   "drive_id": "19WBxhwiqa95KOvFNDO-cYtF2Jp_Kvl4G"
+  },
+  {
+   "fecha": "09/2023",
+   "rubro": "Vista aérea",
+   "texto": "El campo en 2023, antes de las obras.",
+   "drive_id": "1nvlil0PUlXplDJ0q5Zj6N_lI7p78eh8x"
+  },
+  {
+   "fecha": "09/2023",
+   "rubro": "Entorno",
+   "texto": "Ingreso a Zavalla.",
+   "drive_id": "1AtzvXdjk9YEG0lD58TnYboj9rloswElJ"
+  },
+  {
+   "fecha": "09/2023",
+   "rubro": "Entorno",
+   "texto": "Vista aérea del entorno verde de Zavalla.",
+   "drive_id": "1fWudYryFy9lQSHGkb3dNATATQsn89RYM"
+  },
+  {
+   "fecha": "01/2017",
+   "rubro": "Vista satelital",
+   "texto": "El predio en 2017, antes del proyecto.",
+   "drive_id": "1MYwJxKeXrLChNQ1lY2sMQ4UirJdZ-ibx"
+  }
+ ],
+ "datos": {
+  "hectareas": "23",
+  "lotes": 380
+ }
+}
