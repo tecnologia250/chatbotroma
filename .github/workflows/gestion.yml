@@ -1,0 +1,40 @@
+# Datos de Gestion. Todos los dias trae el tablero de Gestion (dashboardRoma) y, si
+# cambio algo, actualiza datos/gestion_roma.json. Render vuelve a publicar el bot solo
+# y el bot empieza a usar la informacion nueva. Si no cambio nada, no hace nada.
+name: datos de gestion
+
+on:
+  schedule:
+    - cron: "40 10 * * *"   # 7:40 hora argentina
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  traer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bajar el tablero de Gestion
+        run: git clone --depth 1 https://github.com/hubdeproyectos/dashboardRoma.git /tmp/tablero
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Preparar el navegador
+        run: |
+          pip install playwright==1.48.0
+          python -m playwright install --with-deps chromium
+      - name: Leer los datos
+        run: python herramientas/gestion_roma_sync.py /tmp/tablero/index.html datos/gestion_roma.json
+      - name: Probar que el bot los entiende
+        run: python gestion_roma.py
+      - name: Guardar si hubo cambios
+        run: |
+          if git diff --quiet -- datos/gestion_roma.json; then echo "Sin cambios"; exit 0; fi
+          git config user.name "datos de gestion"
+          git config user.email "actions@github.com"
+          git add datos/gestion_roma.json
+          git commit -m "Datos de Gestion actualizados desde el tablero"
+          git push
