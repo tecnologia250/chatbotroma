@@ -57,7 +57,8 @@ def _json(raw, defecto):
 _ENOJO = re.compile(r"verguenza|estafa|ladron|chant|mentir|mienten|abogad|denunci|defensa del consumidor|"
                     r"hart[oa]|cansad[oa]|podrid[oa]|indignad|inaceptable|basta\b|una burla|nadie (me )?"
                     r"(contesta|responde|hace nada)|devuelv|devoluci|rescind|rescision|carta documento|"
-                    r"no puede ser|increible|un desastre|\bhdp\b|la puta|mierda|carajo", re.I)
+                    r"no puede ser|increible|un desastre|\bhdp\b|la puta|mierda|carajo|\bjuicio\b|"
+                    r"culpa de ustedes|por culpa|\binutil|pelotud|\bverga\b|no me sirve|no entendes nada", re.I)
 _CONFORME = re.compile(r"\b(gracias|genial|excelente|buenisimo|perfecto|joya|barbaro|de diez|"
                        r"muy amable|re bien|que bueno|me encanto)\b", re.I)
 _REUNION = re.compile(r"reunion|reunirme|llamad[oa]|llamame|llamen|hablar con (alguien|una persona|un humano|"
@@ -173,6 +174,8 @@ def anotar(numero: str, texto_cliente: str | None, respuesta: str | None, *, cli
             _r("LTRIM", f"log:{numero}", str(-LOG_MAX), "-1")
         _actualizar_ficha(ficha, numero, texto_cliente, respuesta, cliente, tema, extra, ts)
         _r("SET", f"ficha:{numero}", json.dumps(ficha, ensure_ascii=False))
+        if ficha.get("prueba"):   # numero de prueba del equipo: no cuenta en estadisticas
+            return
         if texto_cliente is not None:
             _contar_dia(numero, ts, era_nuevo, bool(extra and extra.get("no_entendido")))
         if extra and extra.get("no_entendido") and texto_cliente:
@@ -245,7 +248,13 @@ def anotar_equipo(numero: str, texto: str, quien: str, ts: float | None = None) 
 
 
 def _actualizar_ficha(f: dict, numero, texto, respuesta, cliente, tema, extra, ts):
-    cliente = cliente or {}
+    cliente, extra = cliente or {}, extra or {}
+    if extra.get("prueba"):
+        f["prueba"] = True
+    if extra.get("sensible"):     # figura en la lista de clientes sensibles del tablero de Gestion
+        f["sensible"] = extra["sensible"]
+    elif "sensible" in extra and cliente.get("Proyecto"):
+        f.pop("sensible", None)
     if cliente.get("Proyecto"):
         f["nombre"] = f"{cliente.get('Nombre', '')} {cliente.get('Apellido', '')}".strip() or f.get("nombre", "")
         f["proyecto"] = cliente.get("Proyecto")
@@ -257,6 +266,12 @@ def _actualizar_ficha(f: dict, numero, texto, respuesta, cliente, tema, extra, t
         f["n"] = f.get("n", 0) + 1
         f["ult_cli"] = int(ts)
         f["ult_txt"] = texto[:200]
+        if f.get("prueba"):       # prueba: sin oportunidades ni señales (no son clientes reales)
+            f.pop("oport", None)
+            f.pop("senales", None)
+            if respuesta:
+                f["nb"] = f.get("nb", 0) + 1
+            return
         op = f.setdefault("oport", {})
         for k in oportunidades(texto):
             op[k] = {"t": int(ts), "x": texto[:160]}   # se pisa: queda lo ultimo, no crece
@@ -279,6 +294,9 @@ def semaforo(ficha: dict, deleg: dict | None = None, ahora: float | None = None)
     """{color: rojo|amarillo|verde|gris, motivos: [...], animo, reunion}. Lo que se
     resolvio (delegacion 'resuelto') despues de la ultima señal no cuenta."""
     ahora = ahora or time.time()
+    if ficha.get("prueba"):
+        return {"color": "gris", "motivos": ["Número de prueba del equipo (no cuenta en estadísticas)"],
+                "animo": "neutral", "reunion": False, "oport": [], "prueba": True}
     desde = ahora - VENTANA
     deleg = deleg or {}
     if deleg.get("estado") == "resuelto":
@@ -308,6 +326,11 @@ def semaforo(ficha: dict, deleg: dict | None = None, ahora: float | None = None)
     if deleg.get("estado") in ("pendiente", "en_curso") and color == "verde":
         color = "amarillo"
         motivos.append("Delegado, sin resolver")
+    sensible = ficha.get("sensible") if isinstance(ficha.get("sensible"), dict) else None
+    if sensible and ficha.get("ult_cli") and ficha["ult_cli"] > desde:
+        motivos.append("Cliente sensible según el tablero de Gestión")
+        if color == "verde":
+            color = "amarillo"
     malos = recientes.get("enojo", 0) * 2 + recientes.get("no_entendido", 0) + recientes.get("insiste", 0)
     buenos = recientes.get("conforme", 0)
     animo = "molesto" if recientes.get("enojo") else ("conforme" if buenos > malos else "neutral")
@@ -316,7 +339,7 @@ def semaforo(ficha: dict, deleg: dict | None = None, ahora: float | None = None)
              if k in OPORTUNIDADES and v.get("t", 0) > max(ahora - OPORT_VENTANA, ficha.get("oport_ok", 0))]
     oport.sort(key=lambda o: -o["t"])
     return {"color": color, "motivos": motivos, "animo": animo,
-            "reunion": bool({"reunion", "agenda"} & set(recientes)), "oport": oport}
+            "reunion": bool({"reunion", "agenda"} & set(recientes)), "oport": oport, "sensible": sensible}
 
 
 def historial(numero: str, cuantos: int = 300) -> list:
@@ -423,6 +446,24 @@ def selftest():
     h = horarios(1, ahora=t0 + 60)
     assert sum(h) == 8 and h[datetime.datetime.fromtimestamp(t0, _TZ_AR).hour] >= 1, h
     assert len(act) == 3
+    # numero de prueba del equipo: queda la charla, pero sin estadisticas, señales ni oportunidades
+    antes = actividad(1, ahora=t0 + 60)[-1]
+    cli_p = {"Nombre": "Pablo", "Apellido": "Cofano (prueba)", "Proyecto": "CEPE", "Lote": "prueba"}
+    anotar("549347", "quiero comprar otro lote, esto es una verguenza", "…", cliente=cli_p, tema="inquietud",
+           extra={"prueba": True, "no_entendido": True}, ts=t0)
+    fp = json.loads(base["ficha:549347"])
+    assert fp["prueba"] and not fp.get("oport") and not fp.get("senales") and fp["n"] == 1, fp
+    assert actividad(1, ahora=t0 + 60)[-1] == antes
+    assert len(listas["log:549347"]) == 2
+    sp = semaforo(fp, ahora=t0 + 1)
+    assert sp["color"] == "gris" and sp["oport"] == [] and sp["prueba"], sp
+    # cliente sensible segun el tablero de Gestion: aviso en el panel y nunca verde
+    sens = {"perfil": "Reclamos reiterados.", "protocolo": "Respuesta institucional firme.", "estado": "critico"}
+    anotar("549348", "hola, como viene la obra?", "…", cliente=cli, extra={"sensible": sens}, ts=t0)
+    ss = semaforo(json.loads(base["ficha:549348"]), ahora=t0 + 1)
+    assert ss["color"] == "amarillo" and ss["sensible"] == sens and "Cliente sensible" in ss["motivos"][-1], ss
+    anotar("549348", "gracias", "…", cliente=cli, extra={"sensible": None}, ts=t0 + 2)   # ya no figura
+    assert "sensible" not in json.loads(base["ficha:549348"])
     # sin Redis o con Redis caido: no rompe
     configurar(lambda *c: (_ for _ in ()).throw(ConnectionError("caido")))
     anotar("549346", "hola", "hola", ts=t0)

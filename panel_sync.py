@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
 """
-Descarga el panel interno de Grupo Roma y extrae los datos de obras (PROJS)
-embebidos en el HTML, para que el chatbot de WhatsApp pueda responder
-consultas de avance sin scrapear la interfaz visual.
+Datos de obra y gestion de cada barrio, del tablero de Gestion de Grupo Roma
+(https://hubdeproyectos.github.io/dashboardRoma/), para que el chatbot de WhatsApp
+pueda responder consultas de avance.
+
+De donde salen, en este orden:
+  1. datos/gestion_roma.json: lo que el tablero MUESTRA (con los ajustes que hace al
+     cargar). Lo actualiza sola la tarea "datos de gestion" de GitHub. Ver gestion_roma.py.
+  2. Si ese archivo falta o esta roto: el HTML del tablero, leido directo (sin los
+     ajustes de carga, asi que algunos porcentajes pueden ser los de antes).
 
 Uso:
     python panel_sync.py                  # imprime todos los proyectos (JSON)
@@ -22,7 +28,7 @@ import urllib.request
 
 logger = logging.getLogger("chatbot")
 
-PANEL_URL = "https://marianottzz.github.io/dashboardgeneral/"
+PANEL_URL = "https://hubdeproyectos.github.io/dashboardRoma/"   # antes: marianottzz.github.io/dashboardgeneral
 
 
 def fetch_html(url: str = PANEL_URL) -> str:
@@ -105,9 +111,47 @@ def _html_cacheado() -> str:
         return _cache["html"]
 
 
+def _fecha_tablero(f: str) -> str:
+    m = re.search(r"(\d{2})\D(\d{2})\D(\d{4})", f or "")
+    return f"{m.group(1)}/{m.group(2)}/{m.group(3)}" if m else ""
+
+
+def _desde_guardado():
+    """Proyectos desde datos/gestion_roma.json (copias, asi nadie modifica el original),
+    o None si no esta."""
+    import copy
+
+    import gestion_roma
+    d = gestion_roma.datos()
+    if not d.get("PROJS"):
+        return None
+    proyectos = copy.deepcopy(d["PROJS"])
+    meta = d.get("PROJECT_META") or {}
+    fecha = _fecha_tablero(d.get("NOVEDADES_FECHA", ""))
+    novedades = {}
+    for n in d.get("NOVEDADES") or []:
+        pid = gestion_roma.proyecto_id(n.get("barrio", "")) or gestion_roma.proyecto_id(n.get("etiqueta", ""))
+        if pid and n.get("texto"):
+            novedades.setdefault(pid, {"fecha": fecha, "texto": n["texto"]})
+    for p in proyectos:
+        for k, v in (meta.get(p.get("id")) or {}).items():
+            p.setdefault(k, copy.deepcopy(v))
+        if p.get("id") in novedades:
+            p["novedad"] = novedades[p["id"]]
+    return proyectos
+
+
 def get_projects(html: str | None = None) -> list:
-    """Proyectos del panel. A cada uno le suma lo de PROJECT_META (ej. el
+    """Proyectos del tablero. A cada uno le suma lo de PROJECT_META (ej. el
     resumen de gestion) y la ultima novedad publicada, si la hay."""
+    if html is None:
+        try:
+            guardado = _desde_guardado()
+        except Exception as e:
+            logger.error(f"No se pudo usar el tablero guardado: {e}")
+            guardado = None
+        if guardado:
+            return guardado
     html = html or _html_cacheado()
     script_match = re.search(r"<script>(.*)</script>", html, re.DOTALL)
     if not script_match:
@@ -276,6 +320,19 @@ def selftest():
         {"id": "X6", "nombre": "Orígenes", "loc": "Soldini", "avanceGestion": 1, "avanceObra": 1}
     ])
     assert len(con_tilde_en_nombre) == 1
+
+    # el tablero guardado (datos/gestion_roma.json): lo que muestra, con sus ajustes de carga
+    import gestion_roma
+    if gestion_roma.datos().get("PROJS"):
+        reales = get_projects()
+        por_nombre = {p["nombre"]: p for p in reales}
+        for nombre in ("CEPE", "Campo Madero", "El Naranjo 1", "El Naranjo 2", "Orígenes", "CEZA", "Clos del Este",
+                       "Campo Madero 2", "Vitta", "Vitta Río", "Foresta", "Los Muchachos", "Tierra de Autores"):
+            assert nombre in por_nombre, nombre        # los nombres que usa clientes.PROYECTO_PANEL
+        assert all(p.get("gestionResumen") for p in reales if p["id"] in ("CEPE", "CM", "CZ"))
+        assert por_nombre["El Naranjo 1"].get("novedad"), "la novedad de El Naranjo 1 no se cruzo"
+        reales[0]["obra"] = []   # es una copia: no toca el guardado
+        assert get_projects()[0]["obra"] or not gestion_roma.datos()["PROJS"][0].get("obra")
 
     logger.info("selftest OK")
 

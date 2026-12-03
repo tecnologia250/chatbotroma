@@ -153,9 +153,13 @@ def main() -> int:
     w.VENTANA_HOJAS = 0
     w.VERIFICACION_WEB = False
 
-    def _caido():
-        raise RuntimeError("panel caido")
-    panel_sync.get_projects = _caido   # solo los datos de los portales, como en produccion
+    # Barrios sin panel de propietarios: datos reales del tablero de Gestion guardado
+    # (datos/gestion_roma.json, sin internet). Si no esta, como si el tablero estuviera caido.
+    import gestion_roma
+    if not gestion_roma.datos().get("PROJS"):
+        def _caido():
+            raise RuntimeError("panel caido")
+        panel_sync.get_projects = _caido
     total = {}
     for i, (charla, mensajes) in enumerate(CHARLAS.items()):
         num = f"54934100{i:05d}"

@@ -390,6 +390,7 @@ def barrios(todas: list | None = None) -> dict:
     lista = pub.get("barrios") or portales.resumenes()
     if todas is None:
         todas = fichas() if (UPSTASH_URL and UPSTASH_TOKEN) else []
+    todas = [f for f in todas if not f.get("prueba")]   # numeros de prueba del equipo: no cuentan
     ahora = time.time()
     por = {}
     for f in todas:
@@ -433,7 +434,7 @@ def barrios(todas: list | None = None) -> dict:
 def inicio() -> dict:
     """La pantalla de inicio: numeros del dia, actividad, a quien atender, como
     esta cada barrio y que se pregunta."""
-    todas = fichas() if (UPSTASH_URL and UPSTASH_TOKEN) else []
+    todas = [f for f in (fichas() if (UPSTASH_URL and UPSTASH_TOKEN) else []) if not f.get("prueba")]
     b = barrios(todas)
     temas = {}
     for f in todas:
@@ -733,6 +734,7 @@ HTML_TEMPLATE = r'''<!DOCTYPE html>
   .chip.oport-riesgo { background: #fde0e0; color: var(--rojo); }
   .chip.oport-reunion { background: #f0f2f5; color: var(--texto); }
   .oportunidad { border-left: 3px solid #0b5c8a; padding: 4px 8px; margin: 6px 0; background: #f5fbff; border-radius: 4px; }
+  .oportunidad.sensible { border-left-color: var(--rojo); background: #fff5f5; }
   .reinicio { margin-top: 28px; text-align: left; max-width: 420px; font-size: 13px; }
   .reinicio summary { cursor: pointer; color: var(--suave); }
   .fila-borrar { display: flex; gap: 8px; margin-top: 8px; }
@@ -1258,7 +1260,7 @@ async function pintarFicha(cargarHist) {
     </div>
     <div class="envios">
       <div class="tarjeta">
-        <h3>${esc(COLOR_TXT[c.color] || c.color)}</h3>
+        <h3>${esc(c.prueba ? 'Número de prueba' : (COLOR_TXT[c.color] || c.color))}</h3>
         <div style="margin:6px 0 10px">${motivos}</div>
         <div class="datos">
           <div class="dato">Ánimo<b>${esc(ANIMO[c.animo] || '—')}</b></div>
@@ -1268,6 +1270,7 @@ async function pintarFicha(cargarHist) {
         </div>
         <label>Lo que más consulta</label><div>${temas}</div>
         ${(c.oport || []).length ? `<label>Lo que detectó el bot</label>` + c.oport.map(o => `<div class="oportunidad"><b>${esc(o.txt)}</b><div class="sub">"${esc(o.x)}" · ${esc(dia(o.t))}</div></div>`).join('') : ''}
+        ${c.sensible ? `<label>Cliente sensible (tablero de Gestión)</label><div class="oportunidad sensible"><b>${esc(c.sensible.perfil || 'Figura como cliente sensible')}</b>${c.sensible.protocolo ? `<div class="sub">Cómo tratarlo: ${esc(c.sensible.protocolo)}</div>` : ''}</div>` : ''}
       </div>
       <div class="tarjeta">
         <h3>Delegar</h3>

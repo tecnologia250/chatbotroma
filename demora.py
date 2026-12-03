@@ -139,21 +139,22 @@ class Cola:
         self._pend = {}   # numero -> [mensajes]
         self._lock = threading.Lock()
 
-    def encolar(self, numero: str, msg: dict, demora: float | None = None):
+    def encolar(self, numero: str, msg: dict, demora: float | None = None, inmediato: bool = False):
         """Guarda el mensaje {"texto", "id", "ts"}. Devuelve la hora de envio si
         se programo una respuesta nueva, o None si el mensaje se suma a una
-        respuesta que ya estaba programada (se van a leer juntos)."""
+        respuesta que ya estaba programada (se van a leer juntos).
+        `inmediato`: sale ya, a cualquier hora (numeros de prueba del equipo)."""
         if self.redis:
             self.redis("RPUSH", f"pend:{numero}", json.dumps(msg, ensure_ascii=False))
             self.redis("EXPIRE", f"pend:{numero}", str(self.TTL_PEND))
-            ts = hora_de_envio(msg["ts"], demora)
+            ts = msg["ts"] if inmediato else hora_de_envio(msg["ts"], demora)
             nuevo = self.redis("ZADD", "cola", "NX", str(ts), numero)
             return ts if nuevo else None
         with self._lock:
             self._pend.setdefault(numero, []).append(msg)
             if numero in self._cola:
                 return None
-            ts = hora_de_envio(msg["ts"], demora)
+            ts = msg["ts"] if inmediato else hora_de_envio(msg["ts"], demora)
             self._cola[numero] = ts
             return ts
 
@@ -329,6 +330,11 @@ def selftest():
     finally:
         del os.environ["RESPUESTA_INMEDIATA"]
     assert hora_de_envio(domingo) > domingo
+    # numeros de prueba del equipo: al instante aunque sea domingo a la noche, en memoria y con Redis
+    assert Cola().encolar("9", {"texto": "hola", "id": "p", "ts": domingo}, inmediato=True) == domingo
+    assert Cola(fake).encolar("9", {"texto": "hola", "id": "p", "ts": domingo}, inmediato=True) == domingo
+    (num, msgs), = Cola(fake).vencidos(domingo + 1)
+    assert num == "9" and msgs[0]["texto"] == "hola"
     logger.info("demora selftest OK")
 
 

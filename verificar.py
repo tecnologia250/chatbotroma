@@ -21,7 +21,8 @@ import sys
 import warnings
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
-MODULOS = ["clientes.py", "demora.py", "envios.py", "registro.py", "panel_sync.py", "portales.py", "portales_sync.py", "wsp_bot.py", "web_dashboard.py"]
+MODULOS = ["clientes.py", "demora.py", "envios.py", "gestion_roma.py", "registro.py", "panel_sync.py", "portales.py",
+           "portales_sync.py", "wsp_bot.py", "web_dashboard.py"]
 SUELTOS = {"analizar_excel.py", "arreglar_excel.py", "debug_test.py", "test_ticket_format.py"}
 
 
