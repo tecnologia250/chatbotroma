@@ -48,7 +48,15 @@ PANELES = {
     "Campo Madero": ("PANEL_URL_CAMPO_MADERO", "https://script.google.com/macros/s/"
                      "AKfycbw3yTTmW8Uoc754aCQe0xztaIa-Qzn_MnsCTmLXtI9d3pdYIzYWYByzhaXMhuGipVpz/exec"),
     "El Naranjo 1": ("PANEL_URL_EL_NARANJO_1", ""),
+    "CEZA": ("PANEL_URL_CEZA", "https://script.google.com/macros/s/"
+             "AKfycbyVYIPA_2UXudgyUQh7hkptHQBdHoA_EhFjcL7uySFfjAHeKF4fdnbtEwZGbvd94DG2ig/exec"),
 }
+# Paneles sin el agregado "datos para el bot": el bot usa la copia de portales/<barrio>.json,
+# que se arma de su planilla con herramientas/planilla_a_portal.py (no se consultan en vivo).
+SIN_DATOS_EN_VIVO = {"CEZA"}
+# Como entra el propietario a cada panel (los nuevos: numero de lote o DNI).
+INGRESO = {"CEZA": "Entrás con tu número de lote o tu DNI."}
+INGRESO_DEFECTO = "Entrás con el código de tu lote. Si no lo tenés, avisame y lo dejo anotado para que te lo pasen."
 REFRESCO = 15 * 60
 _vivo = {"t": 0.0, "hilo": None, "ultimo_ok": {}}
 
@@ -81,7 +89,7 @@ def refrescar(ahora: float | None = None) -> dict:
     ajustes = portales_sync.cargar_ajustes()
     for barrio, (var, defecto) in PANELES.items():
         url = os.environ.get(var, defecto)
-        if not url or barrio not in base:
+        if not url or barrio not in base or barrio in SIN_DATOS_EN_VIVO:
             continue
         try:
             nuevo = portales_sync.desde_panel(_leer_panel(url, clave), _archivo.get(barrio) or base[barrio])
@@ -345,6 +353,13 @@ def _selftest_refresco():
                                              if f["pregunta"] == "¿El barrio está aprobado?")
         assert _cache["CEPE"] is copia["CEPE"]                            # caido: queda la copia
         assert portales_sync.cargar_ajustes()                             # hay ajustes cargados
+        # CEZA: panel nuevo (planilla -> portales/ceza.json), con link y entrada por lote o DNI
+        cz = portal_de("CEZA")
+        assert cz and cz["nombre_portal"] == "Comunidad Evolutiva Zavalla" and cz["localidad"] == "Zavalla", cz and list(cz)
+        assert len(cz["tramites"]) >= 20 and cz["obra"] and cz["escritura"]["pasos"] and cz["faq"] and cz["fotos"]
+        assert PANELES["CEZA"][1].endswith("/exec") and "DNI" in INGRESO["CEZA"] and "CEZA" in SIN_DATOS_EN_VIVO
+        assert not re.search(r"postventa|administraci|panel de propietarios", json.dumps(
+            [cz.get("que_hacer"), cz["bitacora"][:1]], ensure_ascii=False), re.I)
     finally:
         requests.get = orig_get
         os.environ.clear()
@@ -360,7 +375,7 @@ def _selftest_refresco():
 # expediente tecnico y localidad, asi que pueden nombrarse entre si).
 PROPIOS = {"CEPE": ("pueblo esther", "cepe"), "Campo Madero": ("ibarlucea", "campo madero"),
            "Orígenes": ("soldini", "origenes"), "El Naranjo 1": ("ibarlucea", "naranjo"),
-           "El Naranjo 2": ("ibarlucea", "naranjo")}
+           "El Naranjo 2": ("ibarlucea", "naranjo"), "CEZA": ("zavalla", "ceza")}
 
 
 def mezclas(nombre: str, datos) -> list:

@@ -193,7 +193,9 @@ def desde_panel(panel: dict, anterior: dict | None = None) -> dict:
     if b.get("demoras_nota"):
         sale["demora"] = {"texto": _plano(b["demoras_nota"])}
     acciones = [x for x in sorted(panel.get("Acciones") or [], key=_orden) if x.get("texto")]
-    if acciones:
+    if len(acciones) == 1:   # una sola: sin numerar ni repetir el titulo
+        sale["que_hacer"] = {"texto": "Mientras tanto, " + _minus(acciones[0]["texto"].strip())}
+    elif acciones:
         pasos = " ".join(f"{i}) {_minus(x.get('titulo', '').strip().rstrip('.'))}: {_minus(x['texto'].strip())}"
                          for i, x in enumerate(acciones, 1))
         sale["que_hacer"] = {"texto": "Mientras tanto podés adelantar el proyecto de tu casa: " + pasos}
@@ -343,7 +345,7 @@ def selftest():
     assert "alquil" in p["faq"][1]["claves"]
     assert p["aportes"] == ["Impulsión cloacal (ejecutada): obra complementaria."]
     assert p["demora"]["texto"] == "Factores: Pandemia (2020): demoras. Inflación: subió. Hoy todo aprobado.", p["demora"]
-    assert p["que_hacer"]["texto"].endswith("1) trabajá con un profesional: es condición.")
+    assert p["que_hacer"]["texto"] == "Mientras tanto, es condición.", p["que_hacer"]   # un solo paso: sin numerar
     assert [f.get("texto") for f in p["fotos"]] == ["Vista aérea mejorada."]
     assert [f.get("texto") for f in desde_panel(dict(panel, Fotos=[]), anterior)["fotos"]] == ["Del repo."]
     assert p["contacto"] == "Postventa Grupo Roma: 341 712-1804"

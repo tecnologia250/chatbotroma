@@ -1168,11 +1168,15 @@ _ANOTADO_PERSONA = ("Entiendo. Ya dejé anotado tu pedido para el equipo, junto 
 # En vez de una reunion, el bot ofrece el panel de adherentes del barrio (si tiene).
 _PANEL_ADHERENTES = ("Entiendo. Ya dejé anotado tu pedido para el equipo, junto con tu consulta. Mientras tanto, en el "
                      "panel de adherentes de {barrio} tenés toda la información del barrio, actualizada: {link}\n\n"
-                     "Entrás con el código de tu lote. Si no lo tenés, avisame y lo dejo anotado para que te lo pasen.")
+                     "{ingreso}")
 _PANEL_LINK = ("Este es el panel de adherentes de {barrio}, con el avance de obra, los trámites y las novedades: "
-               "{link}\n\nEntrás con el código de tu lote. Si no lo tenés, avisame y lo dejo anotado para que te lo pasen.")
+               "{link}\n\n{ingreso}")
 _PIDE_PANEL = re.compile(r"\bpanel\b|\blink\b|pagina\s+(del\s+barrio|de\s+adherentes|de\s+propietarios)|"
                          r"donde\s+(veo|puedo\s+ver|miro|consulto)\s+(el\s+|los\s+)?(avance|novedades|tramites|info)")
+
+
+def _ingreso_panel(barrio: str) -> str:
+    return portales.INGRESO.get(barrio, portales.INGRESO_DEFECTO)
 
 
 def _link_panel(cliente: dict) -> tuple:
@@ -1196,7 +1200,7 @@ def _pedido_humano(numero: str, estado: dict, cliente: dict, text_in: str, sin_i
         return _YA_ANOTADO_PERSONA   # ya tiene el link: no se lo repite
     if link:
         estado["panel_dado"] = True
-        return _PANEL_ADHERENTES.format(barrio=barrio, link=link)
+        return _PANEL_ADHERENTES.format(barrio=barrio, link=link, ingreso=_ingreso_panel(barrio))
     return _ANOTADO_PERSONA
 # Lo que el bot no puede contestar queda anotado para el equipo, sin ofrecer nada:
 # pasar una consulta o pedir una reunion tiene que salir del cliente.
@@ -2371,6 +2375,7 @@ _SOBRA = [
     # textos escritos para el panel: por WhatsApp "este panel" no se entiende, y el
     # bot no ofrece el telefono de Postventa (regla: no ofrece contacto humano)
     (re.compile(r"\b[Ee]n\s+este\s+panel\b"), "En el panel de adherentes de tu barrio"),
+    (re.compile(r"\bde\s+este\s+panel\b"), "del panel de adherentes"),
     (re.compile(r"\beste\s+panel\b"), "el panel de adherentes"),
     (re.compile(r"\s*[^.]*\b(Postventa|341\s*712)[^.]*\.?", re.I), ""),
     (re.compile(r"\s*[^.]*\b(final|pie|abajo)\s+de\s+la\s+p[aá]gina[^.]*\.?", re.I), ""),
@@ -2893,7 +2898,7 @@ def _pregunta_especial(text_in: str, cliente: dict, estado: dict, tema):
             return f"Es este: {link}"
         if link:
             estado["panel_dado"] = True
-            return _PANEL_LINK.format(barrio=barrio, link=link)
+            return _PANEL_LINK.format(barrio=barrio, link=link, ingreso=_ingreso_panel(barrio))
     if tema not in ("inquietud", "pagos"):
         fija = _info_fija(t, text_in, cliente, estado, portal)
         if fija:
@@ -2977,8 +2982,7 @@ def _pregunta_especial(text_in: str, cliente: dict, estado: dict, tema):
                           f"{_enumerar(hidricos)}: son los estudios de la Provincia sobre el escurrimiento del agua y "
                           "los desagües del barrio.")
         if pluv:
-            partes.append("Las obras pluviales: " + "; ".join(_estado_rubro(r["r"], r.get("p"), r.get("nota", ""), True)
-                                                              for r in pluv) + ".")
+            partes.append(" ".join(_estado_rubro(r["r"], r.get("p"), r.get("nota", ""), True) + "." for r in pluv))
         if partes:
             return " ".join(partes) + " Si querés más detalle técnico de tu lote, lo dejo anotado para el equipo."
         _registrar(estado.get("_num", ""), cliente, "consulta", text_in)

@@ -95,7 +95,7 @@ CHARLAS = {
         "necesito hablar con legales por la cesion de mi boleto", "que paso con lo de legales?",
         "nadie me contesto todavia"],
     "Campo Madero 2 (sin portal)": _verifica("Carla Mendez", "40000006") + PREGUNTAS_BARRIO[:6],
-    "CEZA (sin portal)": _verifica("Tomas Luna", "40000007") + PREGUNTAS_BARRIO[:6],
+    "CEZA (panel nuevo)": _verifica("Tomas Luna", "40000007") + PREGUNTAS_BARRIO[:6],
 }
 for _n, _d in (("CEPE", ("Marcos Ruiz", "40000001")), ("Campo Madero", ("Lucia Sosa", "40000002")),
                ("Origenes", ("Eva Diaz", "40000003")), ("El Naranjo 1", ("Pablo Vega", "40000004")),
@@ -110,7 +110,7 @@ DE_CLIENTE = {  # que puede nombrar cada charla sin que sea mezcla
     "Juan: Campo Madero y CEPE": {"Campo Madero", "CEPE", "Ibarlucea"},
     "Ana: Naranjo 1, Naranjo 2 y Origenes": {"El Naranjo 1", "El Naranjo 2", "Orígenes", "Ibarlucea"},
     "Campo Madero 2 (sin portal)": {"Campo Madero", "Ibarlucea"},
-    "CEZA (sin portal)": set(),
+    "CEZA (panel nuevo)": set(),
 }
 _BARRIO_DE = {"CEPE": {"CEPE"}, "Campo Madero": {"Campo Madero", "Ibarlucea"}, "Origenes": {"Orígenes"},
               "El Naranjo 1": {"El Naranjo 1", "El Naranjo 2", "Ibarlucea"},
