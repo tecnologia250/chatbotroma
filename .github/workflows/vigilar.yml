@@ -40,6 +40,9 @@ jobs:
               mal.append("En la ultima hora fallo el envio de mensajes por WhatsApp (ver panel > Inicio)")
           if d.get("calidad") == "RED":
               mal.append("Meta puso la calidad del numero en rojo")
+          if (d.get("ult_error_bot") or 0) > time.time() - 3600:
+              print("::warning::En la ultima hora el bot tuvo un error interno al responder (el cliente recibio "
+                    "una respuesta de rescate). Detalle en el panel > Inicio > Estado del bot > Registro tecnico")
           for m in mal:
               print(f"::error::{m}")
           sys.exit(1 if mal else 0)
