@@ -57,6 +57,58 @@ SIN_DATOS_EN_VIVO = {"CEZA"}
 # Como entra el propietario a cada panel (los nuevos: numero de lote o DNI).
 INGRESO = {"CEZA": "Entrás con tu número de lote o tu DNI."}
 INGRESO_DEFECTO = "Entrás con el código de tu lote. Si no lo tenés, avisame y lo dejo anotado para que te lo pasen."
+# Codigo para entrar a los paneles que lo piden (CEPE, Origenes, El Naranjo 2, Campo Madero): el
+# bot se lo da al propietario ya verificado, nunca a quien no confirmo que es titular. Si el equipo
+# carga los codigos de cada lote en datos/codigos_panel.json ({"CEPE": {"K-88": "AB12CD34"}}, la
+# clave es manzana-lote) se da el de su lote; si no, la clave del barrio, que abre el mismo panel.
+# Las claves se cambian sin tocar el codigo con PANEL_CODIGO_<BARRIO> en Render.
+CODIGOS = {
+    "CEPE": ("PANEL_CODIGO_CEPE", "DEMO-CEPE"),
+    "Orígenes": ("PANEL_CODIGO_ORIGENES", "DEMO-OR"),
+    "El Naranjo 2": ("PANEL_CODIGO_EL_NARANJO_2", "DEMO-EN2"),
+    "Campo Madero": ("PANEL_CODIGO_CAMPO_MADERO", "DEMO-CM"),
+    "El Naranjo 1": ("PANEL_CODIGO_EL_NARANJO_1", ""),
+}
+_ARCHIVO_CODIGOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "datos", "codigos_panel.json")
+_codigos = {"mtime": None, "datos": {}}
+
+
+def _clave_lote(manzana, lote) -> str:
+    """'K-88' para la manzana K, lote 088 (sin ceros adelante ni espacios)."""
+    mz = re.sub(r"\s+", "", _norm(str(manzana or ""))).upper()
+    lt = re.sub(r"\s+", "", _norm(str(lote or ""))).upper().lstrip("0") or "0"
+    return f"{mz}-{lt}"
+
+
+def codigos_por_lote() -> dict:
+    """{barrio: {"MZ-LOTE": codigo}} de datos/codigos_panel.json ({} si el archivo no esta)."""
+    try:
+        mtime = os.path.getmtime(_ARCHIVO_CODIGOS)
+    except OSError:
+        return {}
+    if _codigos["mtime"] != mtime:
+        try:
+            with open(_ARCHIVO_CODIGOS, encoding="utf-8") as f:
+                crudo = json.load(f)
+            _codigos["datos"] = {b: {_clave_lote(*k.split("-", 1)) if "-" in k else _clave_lote("", k): str(c).strip()
+                                     for k, c in (lotes or {}).items() if str(c).strip()}
+                                 for b, lotes in (crudo or {}).items() if isinstance(lotes, dict)}
+        except Exception as e:
+            logger.error(f"No se pudieron leer los codigos del panel: {e}")
+            _codigos["datos"] = {}
+        _codigos["mtime"] = mtime
+    return _codigos["datos"]
+
+
+def codigo_panel(barrio: str, manzana=None, lote=None) -> str:
+    """Codigo para entrar al panel del barrio: el del lote si esta cargado, si no la clave del barrio."""
+    if lote not in (None, ""):
+        tabla = codigos_por_lote().get(barrio) or {}
+        propio = tabla.get(_clave_lote(manzana, lote)) or tabla.get(_clave_lote("", lote))
+        if propio:
+            return propio
+    var, defecto = CODIGOS.get(barrio, ("", ""))
+    return ((os.environ.get(var) if var else "") or defecto).strip()
 REFRESCO = 15 * 60
 _vivo = {"t": 0.0, "hilo": None, "ultimo_ok": {}}
 
@@ -163,7 +215,8 @@ def buscar_faq(portal: dict, texto: str, minimo: int = 1):
     el mensaje ("cuando luz" = "cuando" y "luz" en cualquier orden). Gana la
     pregunta con la clave mas larga que coincida."""
     # "buenas tardes" no es "tardaron": los saludos no cuentan como palabras de la pregunta
-    palabras = re.findall(r"[a-z0-9]+", SALUDOS.sub(" ", _norm(texto)))
+    palabras = [w for w in re.findall(r"[a-z0-9]+", SALUDOS.sub(" ", _norm(texto)))
+                if w not in ("tarde", "tardes")]   # "llego tarde la boleta" no pregunta por la demora
     mejor, puntaje = None, 0
     for faq in portal.get("faq", []):
         for clave in faq.get("claves", []):
@@ -462,7 +515,38 @@ def selftest():
     assert fotos(p["Orígenes"]) == [] and fotos(None) == []
     assert foto_por_id(cepe, foto_id(fc[0])) is fc[0]
     assert ruta_foto({"archivo": "../../wsp_bot.py"}) is None
+    _selftest_codigos()
     logger.info("portales selftest OK")
+
+
+def _selftest_codigos():
+    """El codigo del panel: el del lote si el equipo lo cargo, si no la clave del barrio (o la de Render)."""
+    import tempfile
+    global _ARCHIVO_CODIGOS
+    orig, guardado = _ARCHIVO_CODIGOS, {k: os.environ.get(v) for k, (v, _) in CODIGOS.items()}
+    try:
+        for var, _ in CODIGOS.values():
+            os.environ.pop(var, None)
+        _ARCHIVO_CODIGOS = os.path.join(tempfile.mkdtemp(), "no_existe.json")
+        assert codigo_panel("CEPE", "K", "88") == "DEMO-CEPE" and codigo_panel("Campo Madero") == "DEMO-CM"
+        assert codigo_panel("El Naranjo 1") == "" and codigo_panel("CEZA") == "" and codigo_panel("Vitta") == ""
+        os.environ["PANEL_CODIGO_CEPE"] = "CEPE-2027"
+        assert codigo_panel("CEPE", "K", "88") == "CEPE-2027"                 # Render manda sobre el defecto
+        _ARCHIVO_CODIGOS = os.path.join(tempfile.mkdtemp(), "codigos_panel.json")
+        with open(_ARCHIVO_CODIGOS, "w", encoding="utf-8") as f:
+            json.dump({"CEPE": {"K-088": "K7M2QX9A", "B - 7": "ZZ11"}, "Orígenes": {"5": "OR5"}}, f)
+        _codigos["mtime"] = None
+        assert codigo_panel("CEPE", "k", "88") == "K7M2QX9A" and codigo_panel("CEPE", "B", "07") == "ZZ11"
+        assert codigo_panel("CEPE", "K", "89") == "CEPE-2027"                 # lote sin codigo: la del barrio
+        assert codigo_panel("Orígenes", "", "5") == "OR5" and codigo_panel("Orígenes", "A", "6") == "DEMO-OR"
+        assert codigo_panel("Orígenes", "B", "5") == "OR5"                    # cargado sin manzana
+    finally:
+        _ARCHIVO_CODIGOS = orig
+        _codigos["mtime"] = None
+        for k, (var, _) in CODIGOS.items():
+            os.environ.pop(var, None)
+            if guardado[k] is not None:
+                os.environ[var] = guardado[k]
 
 
 if __name__ == "__main__":

@@ -94,6 +94,32 @@ CHARLAS = {
         "pasame con administracion", "no, nada", "quiero hablar con alguien de obra",
         "necesito hablar con legales por la cesion de mi boleto", "que paso con lo de legales?",
         "nadie me contesto todavia"],
+    # charlas reales de CEPE que mando la Direccion (09 y 10/12): "eso no es postventa, no es contencion"
+    "CEPE Pablo (09/12)": _verifica("Marcos Ruiz", "40000001") + [
+        "Estan dando posesión de los terrenos ya? Sin electricidad, agua ni desagües? Ponele que lo del gas sea la "
+        "obra final del proyecto, pero ya esta para posesión?",
+        "Aca me mandaste que estan en la etapa de posesión", "Recien me lo mandaste",
+        "Que me habian hablado en octubre del año pasado diciendo que estaban por dar la posesion",
+        "Aca me acabas de mandar que estamos en la etapa de posesión",
+        "Seguimos sin fecha de nada, me mandas cosas que no te entendes ni vos\nAhora vamos a otra consulta. Yo tengo "
+        "un contrato con ustedes que no cumplieron, yo hoy en dia tendria que estar ya viviendo en pueblo esther lo que "
+        "me genero otros gastos y daños economicos que si hubiesen cumplido no los pasaria hoy en dia, eso como van a "
+        "hacer? Que tipo de solución pueden darme?",
+        "No respondiste mi pregunta", "Por eso tendria que tener una reunión presencial",
+        "Pasame el codigo del lote por favor",
+        "Y si podes agregarme también a las difusiones que nunca me llegan también. Estoy cansado de quejarme de que "
+        "me borran de la lista",
+        "pablo.frattini31@hotmail.com", "Sigo queriendo tener la reunión presencial mañana",
+        "En donde es la reunión? En la oficina de puerto norte?", "Yo tengo una reunión a las 8am, donde es?",
+        "Necesito hablar con una persona"],
+    "CEPE Mercedes (10/12)": _verifica("Marcos Ruiz", "40000001") + [
+        "Queremos seguir pagando la cuota, y también que nos den fecha de entrega del terreno o avance sobre los lotes",
+        "Gracias",
+        "Si por favor, cobranza me pasa con este número, vos me pasas a administración, queremos repuestas ,la última "
+        "reunión que tuvimos, nos dijeron que nos podía dar una reunión con un CEO,para tener mejor información, y no "
+        "tengo respuesta claras.",
+        "No,espero repuesta", "Para poder seguí pagando", "Que me den repuestas",
+        "Que me den respuesta sobre la entrega de terrenos en comunidad evaluativa pueblo Esther", "Dni"],
     "Campo Madero 2 (sin portal)": _verifica("Carla Mendez", "40000006") + PREGUNTAS_BARRIO[:6],
     "CEZA (panel nuevo)": _verifica("Tomas Luna", "40000007") + PREGUNTAS_BARRIO[:6],
 }
@@ -118,6 +144,7 @@ _BARRIO_DE = {"CEPE": {"CEPE"}, "Campo Madero": {"Campo Madero", "Ibarlucea"}, "
 for _n, _b in _BARRIO_DE.items():
     DE_CLIENTE[f"preguntas en {_n}"] = _b
 DE_CLIENTE["CEPE enojado"] = {"CEPE"}
+DE_CLIENTE["CEPE Pablo (09/12)"] = DE_CLIENTE["CEPE Mercedes (10/12)"] = {"CEPE"}
 DE_CLIENTE["enojos"] = {"Campo Madero", "Ibarlucea"}
 DE_CLIENTE["pedidos por area"] = {"Orígenes"}
 
@@ -138,8 +165,14 @@ def marcas(charla, msg, r, previa):
             out.append(f"MEZCLA({barrio})")
     if "03/11" in r and "Orígenes" not in permitidos:
         out.append("MEZCLA(convenio 03/11)")
-    if r in w._NO_ENTENDI or t.startswith(("mmm, no se si te entendi", "no te termine de entender")):
+    if r in w._TEXTOS_NO_ENTENDI or t.startswith(("mmm, no se si te entendi", "no te termine de entender")):
         out.append("NO_ENTENDI")
+    if re.search(r"\bperdon|disculp|tenes razon|me exprese mal", t):
+        out.append("PIDE_PERDON")   # el bot no pide perdon ni dice que la empresa hizo algo mal
+    if "equipo te pase el codigo" in t and charla.startswith("CEPE"):
+        out.append("CODIGO_DEL_EQUIPO")   # el codigo del panel lo da el bot
+    if re.search(r"contrato|danos|solucion", _norm(msg)) and "tgi" in t:
+        out.append("NO_RESPONDE")   # un reclamo por el contrato no se contesta con la pregunta frecuente
     if previa and r[:150] == previa[:150]:
         out.append("REPITE")
     if NO_DATO.search(t) and "?" not in msg and not re.search(r"\b(hay|tienen|cuando|cuanto|que)\b", _norm(msg)):

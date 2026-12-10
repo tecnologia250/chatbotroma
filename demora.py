@@ -138,6 +138,9 @@ class Cola:
         self._cola = {}   # numero -> ts de envio
         self._pend = {}   # numero -> [mensajes]
         self._lock = threading.Lock()
+        # cuanto tarde salio la respuesta mas atrasada de la ultima vuelta (segundos): si el
+        # bot estaba dormido a la hora de mandar, sale cuando algo lo despierta
+        self.ultimo_atraso = 0.0
 
     def encolar(self, numero: str, msg: dict, demora: float | None = None, inmediato: bool = False):
         """Guarda el mensaje {"texto", "id", "ts"}. Devuelve la hora de envio si
@@ -171,8 +174,13 @@ class Cola:
         entrega una sola vez aunque haya varios procesos mirando la cola."""
         ahora = time.time() if ahora is None else ahora
         out = []
+        self.ultimo_atraso = 0.0
         if self.redis:
             for numero in self.redis("ZRANGEBYSCORE", "cola", "-inf", str(ahora)) or []:
+                try:
+                    programada = float(self.redis("ZSCORE", "cola", numero) or ahora)
+                except Exception:
+                    programada = ahora
                 if self.redis("ZREM", "cola", numero) != 1:
                     continue  # otro proceso ya lo tomo
                 tmp = f"proc:{numero}:{time.time_ns()}"
@@ -185,6 +193,7 @@ class Cola:
                 msgs = [json.loads(x) for x in crudos]
                 if msgs:
                     out.append((numero, msgs))
+                    self.ultimo_atraso = max(self.ultimo_atraso, ahora - programada)
             return out
         with self._lock:
             for numero, ts in list(self._cola.items()):
@@ -193,7 +202,15 @@ class Cola:
                     msgs = self._pend.pop(numero, [])
                     if msgs:
                         out.append((numero, msgs))
+                        self.ultimo_atraso = max(self.ultimo_atraso, ahora - ts)
         return out
+
+    def pendientes(self) -> int:
+        """Cuantas respuestas hay programadas."""
+        if self.redis:
+            return int(self.redis("ZCARD", "cola") or 0)
+        with self._lock:
+            return len(self._cola)
 
 
 def programar_despertar(ts: float) -> bool:
@@ -300,6 +317,11 @@ def selftest():
             return [k for k, v in db["z"].items() if v <= float(cmd[3])]
         if op == "ZREM":
             return 1 if db["z"].pop(cmd[2], None) is not None else 0
+        if op == "ZSCORE":
+            v = db["z"].get(cmd[2])
+            return None if v is None else str(v)
+        if op == "ZCARD":
+            return len(db["z"])
         if op == "RENAME":
             if cmd[1] not in db["l"]:
                 raise RuntimeError("ERR no such key")
@@ -316,9 +338,11 @@ def selftest():
     assert c.encolar("2", {"texto": "hola", "id": "a", "ts": t0}, demora=600) == t0 + 600
     assert c.encolar("2", {"texto": "lote?", "id": "b", "ts": t0 + 5}) is None
     assert c.proxima() == t0 + 600
+    assert c.pendientes() == 1
     (num, msgs), = c.vencidos(t0 + 700)
     assert [m["texto"] for m in msgs] == ["hola", "lote?"] and not db["z"] and not db["l"]
-    assert c.proxima() is None
+    assert c.proxima() is None and c.pendientes() == 0
+    assert c.ultimo_atraso == 100   # salio 100 s despues de lo programado
 
     assert not programar_despertar(t0) or os.environ.get("QSTASH_TOKEN")
 

@@ -979,6 +979,9 @@ async function api(url, datos) {
   const r = await fetch(url, op);
   return r.json();
 }
+// Si la base tuvo un problema, algunas consultas devuelven {ok: false, lista: []} en vez de la lista:
+// el panel no se rompe, muestra la lista vacia.
+function comoLista(x) { return Array.isArray(x) ? x : (x && Array.isArray(x.lista) ? x.lista : []); }
 
 async function cargar() {
   try {
@@ -1097,7 +1100,7 @@ let filtroAnot = 'pend';
 async function cargarAnotadas() {
   const box = document.getElementById('anots');
   let lista = [];
-  try { lista = await api('/api/anotadas'); } catch (e) { box.innerHTML = '<div class="vacio">No se pudo cargar.</div>'; return; }
+  try { lista = comoLista(await api('/api/anotadas')); } catch (e) { box.innerHTML = '<div class="vacio">No se pudo cargar.</div>'; return; }
   const pend = lista.filter(a => !a.ok).length;
   const ver = lista.filter(a => filtroAnot === 'todas' || !a.ok);
   box.innerHTML = `<div class="filtros"><button type="button" class="filtro ${filtroAnot === 'pend' ? 'activo' : ''}" data-fa="pend">Pendientes (${pend})</button>
@@ -1373,7 +1376,7 @@ async function cargarFaq() {
   pintarFaq(l);
 }
 function pintarFaq(l) {
-  faqLista = l || [];
+  faqLista = comoLista(l);
   const box = document.getElementById('faqLista');
   if (!box) return;
   const nom = b => (infoBarrios.barrios.find(x => x.barrio === b) || {}).nombre || b;
@@ -1739,7 +1742,7 @@ async function difundir(probar) {
 const ESTADO_DIF = {en_curso: ['Enviando', 'ok'], pausada: ['Pausada', 'ojo'], cancelada: ['Cancelada', 'mal'], terminada: ['Terminada', '']};
 
 async function cargarDifusiones() {
-  try { difusiones = await api('/api/difusiones'); } catch (e) { return; }
+  try { difusiones = comoLista(await api('/api/difusiones')); } catch (e) { return; }
   const box = document.getElementById('difLista');
   if (!box) { clearInterval(refrescoDif); refrescoDif = null; return; }
   box.innerHTML = difusiones.length ? difusiones.map(d => {
@@ -1886,7 +1889,8 @@ function pintarSalud() {
     <p class="sub">${s.numero ? 'Número: ' + esc(s.numero) + ' · ' : ''}Último mensaje recibido: ${s.ult_recibido ? esc(cuando(s.ult_recibido)) : '—'} · Último enviado: ${s.ult_enviado ? esc(cuando(s.ult_enviado)) : '—'}${s.ms ? ' · Respondió en ' + (s.ms / 1000).toFixed(1) + ' s' : ''}</p>
     ${(s.errores || []).length ? `<details><summary class="sub">Registro técnico: ${s.errores.length} error${s.errores.length > 1 ? 'es' : ''} en los últimos 7 días (para Tecnología)</summary>
       <ul class="sub">${s.errores.map(e => `<li>${esc(cuando(e.t))}: ${esc(e.x || '')}</li>`).join('')}</ul></details>` : '<p class="sub">Sin errores registrados en los últimos 7 días.</p>'}
-    <p class="sub">Si el bot se cae, además llega un mail automático a la cuenta de GitHub del proyecto (se revisa cada 30 minutos).</p>`;
+    ${s.cola_pendientes != null ? `<p class="sub">Respuestas programadas: ${esc(String(s.cola_pendientes))}${s.cola_proxima ? ' (la próxima: ' + esc(cuando(s.cola_proxima)) + ')' : ''}${s.respuesta_inmediata ? ' · Responde al instante' : ''} · Despertador: ${s.despertador === 'qstash' ? 'QStash (puntual)' : s.despertador === 'propio' ? 'propio (sin QStash: de noche puede atrasarse)' : 'sin configurar'}</p>` : ''}
+    <p class="sub">Si el bot se cae, además llega un mail automático a la cuenta de GitHub del proyecto (GitHub lo revisa varias veces por día).</p>`;
 }
 document.addEventListener('click', e => { if (e.target.id === 'verSalud') { e.preventDefault(); irAInicio(); } });
 revisarSalud();
@@ -2018,7 +2022,7 @@ let yo = {nombre: '', equipo: []}, respuestasRapidas = [];
 api('/api/yo').then(r => { yo = r; }).catch(() => {});
 
 async function cargarRapidas() {
-  try { respuestasRapidas = await api('/api/respuestas'); } catch (e) { respuestasRapidas = []; }
+  try { respuestasRapidas = comoLista(await api('/api/respuestas')); } catch (e) { respuestasRapidas = []; }
   pintarRapidas();
 }
 
@@ -2368,7 +2372,10 @@ def estado_bot() -> dict:
             pass
     ahora = int(time.time())
     wa = d.get("whatsapp")
-    if wa and wa != "ok":
+    if wa == "limitado":
+        avisos.append("Meta está limitando las consultas del bot por un rato (error 429). Es pasajero: si sigue "
+                      "así más de una hora, revisalo en Meta.")
+    elif wa and wa != "ok":
         problemas.append("WhatsApp no acepta al bot (" + str(wa) + "). Suele ser el token vencido: hay que renovarlo en Meta.")
     if d.get("base") and d.get("base") != "ok":
         problemas.append("La base de datos no responde: el bot contesta, pero no guarda las charlas.")
@@ -2392,6 +2399,11 @@ def estado_bot() -> dict:
                        if e.get("t", 0) > ahora - 7 * 86400][:20]
         except Exception:
             pass
+    atr = d.get("ult_atraso") or guardado.get("ult_atraso") or {}
+    if atr.get("t", 0) > ahora - 86400 and d.get("despertador") != "qstash":
+        avisos.append(f"Hoy una respuesta salió con {atr.get('min', 0)} minutos de atraso: el servidor gratuito duerme "
+                      "el bot y nadie lo despertó a tiempo. Se soluciona activando QStash (Upstash) o pasando el "
+                      "bot a un plan pago de Render.")
     ult = max(d.get("ult_recibido") or 0, guardado.get("ult_recibido") or 0)
     if ult and ahora - ult > 2 * 86400:
         avisos.append("Hace más de 2 días que no llega ningún mensaje: revisá que el número siga conectado al bot.")
@@ -2399,7 +2411,8 @@ def estado_bot() -> dict:
             "ms": ms, "numero": d.get("numero"), "ult_recibido": ult or None,
             "ult_enviado": max(d.get("ult_enviado") or 0, guardado.get("ult_enviado") or 0) or None,
             "arranque": d.get("arranque"), "recibidos": d.get("recibidos"), "enviados": d.get("enviados"),
-            "errores": errores}
+            "errores": errores, "despertador": d.get("despertador"), "cola_pendientes": d.get("cola_pendientes"),
+            "cola_proxima": d.get("cola_proxima"), "respuesta_inmediata": d.get("respuesta_inmediata")}
 
 
 @app.route('/api/salud')
@@ -2925,6 +2938,12 @@ def selftest():
             falso_redis("RPUSH", "salud:errores", json.dumps({"t": int(time.time()), "x": "Redis GET fallo"}),
                         json.dumps({"t": int(time.time()) - 9 * 86400, "x": "viejo"}))
             assert [e["x"] for e in c.get("/api/salud", headers=auth).get_json()["errores"]] == ["Redis GET fallo"]
+            _R.json = lambda self: {"whatsapp": "limitado", "base": "ok", "ult_recibido": int(time.time()),
+                                    "despertador": "propio", "cola_pendientes": 2,
+                                    "ult_atraso": {"t": int(time.time()), "min": 95}}
+            sal = c.get("/api/salud", headers=auth).get_json()
+            assert sal["color"] == "amarillo" and not sal["problemas"], sal                 # 429: pasajero
+            assert any("95 minutos de atraso" in a for a in sal["avisos"]) and sal["cola_pendientes"] == 2, sal
         finally:
             requests.get = orig_get
         lista = c.get("/api/chats", headers=auth).get_json()
