@@ -484,8 +484,13 @@ def format_postventa_reply(p: dict) -> str:
     return " ".join(partes)
 
 
+# Barrios que todavia no estan en el panel de obra: como se los nombra al cliente.
+_NOMBRE_SIN_PANEL = {"VITTA URBANO": "Vitta Urbano", "ECO PUEBLO": "Eco Pueblo", "Lomas del Parana": "Lomas del Paraná"}
+
+
 def _proyecto_lindo(proyecto_excel: str) -> str:
-    return clientes.panel_nombre(proyecto_excel) or proyecto_excel.split("- ")[0].strip().title()
+    return (clientes.panel_nombre(proyecto_excel) or _NOMBRE_SIN_PANEL.get(proyecto_excel)
+            or proyecto_excel.split("- ")[0].strip().title())
 
 
 def _nombre(cliente: dict) -> str:
@@ -4664,11 +4669,14 @@ def es_prueba(numero: str) -> bool:
 
 # Un lote por barrio. El orden importa: si nombra "campo madero", "el naranjo" o "vitta"
 # sin numero, pasa al primero de la lista (Campo Madero 1, El Naranjo 1, Vitta).
+# Van TODOS los barrios del padron (menos los internos), tengan o no datos en el panel:
+# el numero de prueba tiene que poder preguntar por cualquiera sin que le pidan DNI.
 BARRIOS_PRUEBA = [
     "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER", "CAMPO MADERO - IBARLUCEA", "EL NARANJO - IBARLUCEA",
     "EL NARANJO 2 - IBARLUCEA", "ORIGENES - SOLDINI", "CAMPO MADERO 2 - IBARLUCEA", "COMUNIDAD EVOLUTIVA - ZAVALLA",
     "Clos del Este 1 / Ciudades del Vino", "VITTA - GENERAL LAGOS", "VITTA RIO - GENERAL LAGOS", "Vita Norte",
     "FORESTA", "LOS MUCHACHOS - PIÑERO", "TIERRA DE AUTORES - PUEBLO ESTHER",
+    "VITTA URBANO", "ECO PUEBLO", "Lomas del Parana",
 ]
 LOTE_PRUEBA = "prueba"
 _PRUEBA_INTRO = ("¡Hola, {nom}! Este número está cargado como número de prueba: tenés un lote en cada barrio "
@@ -4681,21 +4689,51 @@ def _lotes_prueba(nombre: str) -> list:
     nom, ape = partes[0], " ".join(partes[1:])
     ape = f"{ape} (prueba)".strip()
     return [{"Apellido": ape, "Nombre": nom, "Proyecto": p, "Lote": LOTE_PRUEBA, "Manzana": ""}
-            for p in BARRIOS_PRUEBA if clientes.panel_nombre(p)]
+            for p in BARRIOS_PRUEBA]
 
 
 def _cargar_prueba(estado: dict, numero: str) -> bool:
     """Si es un numero de prueba sin cliente, lo deja ubicado (primer barrio de la
-    lista) con un lote en cada barrio. True si lo cargo recien."""
-    if estado.get("cliente") or not es_prueba(numero):
+    lista) con un lote en cada barrio. True si lo cargo recien.
+    Si ya estaba ubicado (por ejemplo, el dueno del numero tambien es propietario
+    real y se verifico con su DNI), se le suman los lotes de prueba que le falten:
+    asi puede seguir preguntando por cualquier barrio sin que le pidan DNI."""
+    if not es_prueba(numero):
         return False
     nombre = NUMEROS_PRUEBA[re.sub(r"\D", "", numero)[-10:]]
     lotes = _lotes_prueba(nombre)
+    if estado.get("cliente"):
+        propios = {x.get("Proyecto") for x in estado.get("mis_lotes") or []}
+        faltan = [x for x in lotes if x["Proyecto"] not in propios]
+        if faltan:
+            estado["mis_lotes"] = list(estado.get("mis_lotes") or []) + faltan
+            estado["cambio"] = None
+        return False
     estado["cliente"] = dict(lotes[0])
     estado["mis_lotes"] = lotes
     estado["nombre_dado"] = nombre
     estado.pop("verif", None)
     return True
+
+
+# "que barrios hay", "resumen de todos los barrios": el numero de prueba recibe el
+# estado de cada barrio en un solo mensaje.
+_PIDE_TODOS_BARRIOS = re.compile(
+    r"\b(todos\s+los\s+barrios|cada\s+barrio|(que|cuales|cuantos)\s+barrios|lista(do)?\s+de\s+(los\s+)?barrios|"
+    r"resumen\s+(general|de\s+(los\s+)?barrios)|barrios\s+(hay|tienen|tenemos))\b")
+
+
+def _resumen_barrios(estado: dict) -> str:
+    vistos, lineas = set(), []
+    for lote in estado.get("mis_lotes") or []:
+        nombre = _proyecto_lindo(lote.get("Proyecto", ""))
+        if nombre in vistos:
+            continue
+        vistos.add(nombre)
+        p, err = _panel_de(lote)
+        lineas.append(f"• {nombre}: " + (_avance_txt(p, obra_en_si=True) if p else "sin datos de avance cargados"))
+    return ("Este es el estado de cada barrio:\n" + "\n".join(lineas) +
+            "\n\nNombrame cualquiera y te doy el detalle completo.")
 
 
 def _intro_prueba(estado: dict) -> str:
@@ -4759,6 +4797,8 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
         if respuesta is None:
             tipo = _NOMBRE_TIPO.get(no_texto.group(1), "ese tipo de mensajes")
             respuesta = _SIN_TEXTO_POR_TIPO.get(tipo) or _SIN_TEXTO.format(tipo=_ARTICULO_TIPO.get(tipo, tipo))
+    elif es_prueba(from_number) and _PIDE_TODOS_BARRIOS.search(_n(text_in)):
+        respuesta = _resumen_barrios(estado)
     else:
         respuesta = _responder(_corregir(text_in), estado, from_number, reengancha and not prueba_nueva)
     if prueba_nueva:
@@ -6845,8 +6885,8 @@ def selftest():
         assert "Clos del Este" in r and "CEZA" in r and "Arrancamos por CEPE" in r, r
         e = historial[np_]
         assert e["cliente"]["Proyecto"] == "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER" and not e.get("verif")
-        assert len(e["mis_lotes"]) == len(BARRIOS_PRUEBA) == 14
-        assert all(clientes.panel_nombre(x["Proyecto"]) for x in e["mis_lotes"])
+        assert len(e["mis_lotes"]) == len(BARRIOS_PRUEBA) == 17
+        assert all(x["Proyecto"] in clientes.TRIGGERS for x in e["mis_lotes"])
         for pedido, proyecto in [("como viene clos del este?", "Clos del Este 1 / Ciudades del Vino"),
                                  ("y campo madero?", "CAMPO MADERO - IBARLUCEA"),
                                  ("campo madero 2", "CAMPO MADERO 2 - IBARLUCEA"),
@@ -6863,7 +6903,28 @@ def selftest():
         historial.pop(np_)
         r = build_reply("como viene la obra?", np_)   # primer mensaje con pregunta: presentacion + respuesta
         assert r.startswith("¡Hola, Pablo!") and "\n\n" in r and "Te cuento cómo viene" in r, r
+        # barrios sin panel tambien: sin DNI
+        historial[np_]["respondido"] = time.time() - 60
+        r = build_reply("como viene vitta urbano?", np_) or ""
+        assert historial[np_]["cliente"]["Proyecto"] == "VITTA URBANO" and "DNI" not in r, r
+        historial[np_]["respondido"] = time.time() - 60
+        r = build_reply("que barrios hay?", np_) or ""
+        assert r.startswith("Este es el estado de cada barrio") and "Foresta" in r and "Vitta Urbano" in r, r
         historial.pop(np_)
+        # Pablo es ademas propietario real (Vitta Urbano) y se verifico con su DNI: el numero
+        # sigue siendo de prueba y puede preguntar por cualquier barrio sin que le pidan DNI.
+        real = {"Apellido": "Cofano", "Nombre": "Pablo", "Proyecto": "VITTA URBANO", "Lote": "30", "Manzana": "2"}
+        historial[np_] = dict(_estado_nuevo(), cliente=dict(real), mis_lotes=[dict(real)],
+                              visto=time.time(), respondido=time.time() - 60)
+        r = build_reply("como viene foresta?", np_) or ""
+        assert historial[np_]["cliente"]["Proyecto"] == "FORESTA" and "DNI" not in r and "Foresta" in r, r
+        historial[np_]["respondido"] = time.time() - 60
+        build_reply("y campo madero?", np_)
+        assert historial[np_]["cliente"]["Proyecto"] == "CAMPO MADERO - IBARLUCEA"
+        assert sum(1 for x in historial[np_]["mis_lotes"] if x["Proyecto"] == "VITTA URBANO") == 1
+        historial.pop(np_)
+        # un cliente comun no recibe el resumen de todos los barrios
+        assert not es_prueba("5493410000001")
 
         # --- cliente frustrado o enojado: nunca "no te entendi" ---
         nf = "5493410000077"
