@@ -1,4 +1,4 @@
-# Vigilante del bot. Cada 30 minutos, todo el dia, se fija que el bot responda y
+# Vigilante del bot. Cada 30 minutos (GitHub a veces demora o saltea corridas), se fija que el bot responda y
 # que WhatsApp lo acepte. Si algo falla, esta tarea queda en rojo y GitHub manda un
 # mail automatico a la cuenta del proyecto (tecnologia250). El detalle tambien se
 # ve en el panel, en Inicio > Estado del bot.
@@ -32,7 +32,9 @@ jobs:
           d = json.load(open("salud.json"))
           print(json.dumps(d, ensure_ascii=False, indent=1))
           mal = []
-          if d.get("whatsapp") not in ("ok", "sin_configurar"):
+          if d.get("whatsapp") == "limitado":
+              print("::warning::Meta esta limitando las consultas del bot (429). Es pasajero.")
+          elif d.get("whatsapp") not in ("ok", "sin_configurar"):
               mal.append(f"WhatsApp no acepta al bot ({d.get('whatsapp')}): token vencido o numero desconectado")
           if d.get("base") not in ("ok", "sin_configurar"):
               mal.append(f"La base de datos no responde ({d.get('base')})")
