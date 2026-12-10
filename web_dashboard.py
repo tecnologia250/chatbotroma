@@ -1884,6 +1884,8 @@ function pintarSalud() {
     ${(s.problemas || []).map(p => `<p class="mal">${esc(p)}</p>`).join('')}
     ${(s.avisos || []).map(p => `<p class="aviso-salud">${esc(p)}</p>`).join('')}
     <p class="sub">${s.numero ? 'Número: ' + esc(s.numero) + ' · ' : ''}Último mensaje recibido: ${s.ult_recibido ? esc(cuando(s.ult_recibido)) : '—'} · Último enviado: ${s.ult_enviado ? esc(cuando(s.ult_enviado)) : '—'}${s.ms ? ' · Respondió en ' + (s.ms / 1000).toFixed(1) + ' s' : ''}</p>
+    ${(s.errores || []).length ? `<details><summary class="sub">Registro técnico: ${s.errores.length} error${s.errores.length > 1 ? 'es' : ''} en los últimos 7 días (para Tecnología)</summary>
+      <ul class="sub">${s.errores.map(e => `<li>${esc(cuando(e.t))}: ${esc(e.x || '')}</li>`).join('')}</ul></details>` : '<p class="sub">Sin errores registrados en los últimos 7 días.</p>'}
     <p class="sub">Si el bot se cae, además llega un mail automático a la cuenta de GitHub del proyecto (se revisa cada 30 minutos).</p>`;
 }
 document.addEventListener('click', e => { if (e.target.id === 'verSalud') { e.preventDefault(); irAInicio(); } });
@@ -2383,13 +2385,21 @@ def estado_bot() -> dict:
         (problemas if d["calidad"] == "RED" else avisos).append(
             "Meta bajó la calidad del número (" + ("roja" if d["calidad"] == "RED" else "amarilla") +
             "): muchos bloqueos o reportes. Conviene frenar las difusiones.")
+    errores = []
+    if UPSTASH_URL and UPSTASH_TOKEN:
+        try:   # lo que el bot escribio como error en su log (lo guarda el propio bot, sin telefonos completos)
+            errores = [e for e in (_json(x, {}) for x in (_redis("LRANGE", "salud:errores", "0", "29") or []))
+                       if e.get("t", 0) > ahora - 7 * 86400][:20]
+        except Exception:
+            pass
     ult = max(d.get("ult_recibido") or 0, guardado.get("ult_recibido") or 0)
     if ult and ahora - ult > 2 * 86400:
         avisos.append("Hace más de 2 días que no llega ningún mensaje: revisá que el número siga conectado al bot.")
     return {"color": "rojo" if problemas else "amarillo" if avisos else "verde", "problemas": problemas, "avisos": avisos,
             "ms": ms, "numero": d.get("numero"), "ult_recibido": ult or None,
             "ult_enviado": max(d.get("ult_enviado") or 0, guardado.get("ult_enviado") or 0) or None,
-            "arranque": d.get("arranque"), "recibidos": d.get("recibidos"), "enviados": d.get("enviados")}
+            "arranque": d.get("arranque"), "recibidos": d.get("recibidos"), "enviados": d.get("enviados"),
+            "errores": errores}
 
 
 @app.route('/api/salud')
@@ -2729,8 +2739,8 @@ VERIF_FORM = """
 <p class="sub">Es un paso de seguridad para pasarte información de tu lote por WhatsApp. Solo te pedimos el DNI.</p>
 __ERROR__
 <form method="post">
-  <label for="dni">DNI del titular del lote <span class="ayuda">Sin puntos. El que figura en el boleto.</span></label>
-  <input type="tel" id="dni" name="dni" inputmode="numeric" pattern="[0-9. ]{6,12}" required autofocus>
+  <label for="dni">DNI del titular del lote <span class="ayuda">El que figura en el boleto. También sirve el CUIT.</span></label>
+  <input type="tel" id="dni" name="dni" inputmode="numeric" required autofocus>
   <button type="submit">Confirmar</button>
   <p class="nota">Con tu DNI buscamos tu barrio y tu lote entre los titulares. El DNI no se guarda. Ley 25.326 de Protección de Datos Personales.</p>
 </form>"""
@@ -2783,7 +2793,8 @@ def verificar_titular(token):
 
     if datos.get("intentos", 0) >= VERIF_MAX_INTENTOS or _cuantos(f"vip:{_ip()}") >= VERIF_MAX_POR_IP:
         return _pagina(VERIF_BLOQUEADO, 429)
-    dni = re.sub(r"\D", "", request.form.get("dni") or "")
+    escrito = request.form.get("dni") or ""
+    dni = clientes.extraer_dni(escrito) or re.sub(r"\D", "", escrito).lstrip("0")   # acepta puntos, guiones o el CUIT
 
     def error(msg):
         _contar(f"vip:{_ip()}", 3600)
@@ -2911,6 +2922,9 @@ def selftest():
             assert sal["color"] == "rojo" and "token" in sal["problemas"][0], sal
             _R.json = lambda self: {"whatsapp": "ok", "base": "ok", "ult_recibido": int(time.time())}
             assert c.get("/api/salud", headers=auth).get_json()["color"] == "verde"
+            falso_redis("RPUSH", "salud:errores", json.dumps({"t": int(time.time()), "x": "Redis GET fallo"}),
+                        json.dumps({"t": int(time.time()) - 9 * 86400, "x": "viejo"}))
+            assert [e["x"] for e in c.get("/api/salud", headers=auth).get_json()["errores"]] == ["Redis GET fallo"]
         finally:
             requests.get = orig_get
         lista = c.get("/api/chats", headers=auth).get_json()
@@ -2980,6 +2994,8 @@ def selftest():
             time.sleep(0.2)
             assert any(u.startswith(BOT_URL + "/panel/verificado/") for u, _ in enviados)   # avisa al bot
             assert mandar("44444444").status_code == 404
+            base["vweb:" + tk] = json.dumps({"numero": "5493413333334"})              # tambien con el CUIT
+            assert mandar("20-44444444-3", fotos=False).status_code == 200
             base["vweb:" + tk] = json.dumps({"numero": "5493413333333"})
             for _ in range(VERIF_MAX_INTENTOS - 1):
                 mandar("11111111")

@@ -202,7 +202,7 @@ def programar_despertar(ts: float) -> bool:
     if os.environ.get("CHATBOT_MODO_PRUEBA") == "1":
         return False  # las pruebas nunca programan despertares reales
     token = os.environ.get("QSTASH_TOKEN", "")
-    bot_url = os.environ.get("BOT_URL", "").rstrip("/")
+    bot_url = (os.environ.get("BOT_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
     if not (token and bot_url):
         return False
     base = os.environ.get("QSTASH_URL", "https://qstash.upstash.io").rstrip("/")

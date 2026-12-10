@@ -1050,7 +1050,8 @@ _TEMAS = [
         r"\bcuota|\bpag(o|ar|ue|os)\b|cuanto\s+debo|mi\s+deuda|estado\s+de\s+cuenta|"
         r"cup[o]n|factura|comprobante|transferenc|adelantar\s+cuota|\bsaldo\b|expensas?|"
         r"donde\s+pago|como\s+pago|\bcbu\b|\balias\b|resumen\s+de\s+cuenta|\bintereses\b|\binteres\s+(por|de|si)|recargo|\bmora\b|estoy\s+al\s+dia|al\s+dia\s+con|"
-        r"me\s+atrase|atrasad[oa]\s+con|en\s+dolares|\bdeb[oe]\b.*\b(plata|algo|cuota)|ya\s+pague")),
+        r"me\s+atrase|atrasad[oa]\s+con|en\s+dolares|\bdeb[oe]\b.*\b(plata|algo|cuota)|ya\s+pague|"
+        r"\bboletas?\b|\bimpuestos?\b|cedulon|tasa\s+(municipal|comunal|general|de\s+servicios)|me\s+cobran")),
     # Vender o ceder su lote: lo coordina el equipo comercial.
     ("venta", re.compile(
         r"\bvender\b|\bvenderlo\b|\bvendo\s+(mi|el)\s+lote|revend|poner(lo)?\s+(en|a\s+la)\s+venta|"
@@ -1089,7 +1090,8 @@ _TEMAS = [
     ("gracias", re.compile(
         r"^(gracias|muchas\s+gracias|mil\s+gracias|genial|buenisimo|perfecto|joya|"
         r"de\s+diez|barbaro|excelente|ok\s+gracias|dale\s+gracias|chau+|adios|nos\s+vemos|hasta\s+luego|"
-        r"saludos|buenas\s+noches\s+gracias|un\s+abrazo)(\s+(gracias|muchas\s+gracias|mil\s+gracias))?[\s!.]*$")),
+        r"saludos|buenas\s+noches\s+gracias|un\s+abrazo)(\s+(gracias|muchas\s+gracias|mil\s+gracias))?"
+        r"(\W+(buen\s+dia|buenas\s+(tardes|noches)|saludos|un\s+abrazo|que\s+tengas\s+(un\s+)?buen\s+dia))?[\s!.]*$")),
 ]
 
 # palabra del cliente -> (gatillos en el mensaje, fragmentos del nombre del rubro en el panel)
@@ -1134,17 +1136,22 @@ _RUBROS_RX = [
 def _grupos_rubro(text: str) -> list:
     """Fragmentos de rubros del panel que corresponden a lo que menciona el mensaje."""
     t = _n(text)
-    return [frags for rx, frags in _RUBROS_RX if rx.search(t)]
+    grupos = [frags for rx, frags in _RUBROS_RX if rx.search(t)]
+    if re.search(r"poner\s+(un\s+)?cartel|cartel\s+(en|de)\s+(mi|el)\s+(lote|terreno)|cartel\s+de\s+(venta|vendo|obra)", t):
+        grupos = [g for g in grupos if "cartel" not in g]   # su propio cartel no es la senalizacion del barrio
+    return grupos
 
 _SIN_FECHA = [
     "Una fecha de entrega todavía no te puedo dar, prefiero no pasarte algo que no esté firme. Lo que sí te cuento es cómo viene: {resumen}. Apenas haya una fecha confirmada, te la pasamos por acá.",
     "Fecha exacta todavía no tengo. Hoy está así: {resumen}. Cuando esté definida la entrega, te avisamos por acá.",
     "Te soy sincero: fechas todavía no te puedo confirmar. Hoy está así: {resumen}. Apenas esté cerrada, te la pasamos.",
 ]
+# "cuanto mierda falta para la posesion": la groseria es enojo, pero la pregunta es real.
+_GROSERIA_INTENSIFICA = re.compile(r"\s*\b(de\s+)?(la\s+)?(mierda|verga|carajo|puta\s+madre)\b", re.I)
 _INQUIETUD = [
     "Entiendo. Ya lo dejo anotado para que el equipo lo revise y te escriba.",
-    "Gracias por contármelo. Ya lo dejo anotado para que el equipo lo vea y te escriba.",
-    "Te entiendo, y gracias por decírmelo. Ya lo dejé anotado para que el equipo lo vea y te escriba. Si querés, "
+    "Te escucho. Ya lo dejo anotado para que el equipo lo vea y te escriba.",
+    "Entiendo tu enojo. Ya lo dejé anotado para que el equipo lo vea y te escriba. Si querés, "
     "mientras tanto te cuento cómo viene el barrio.",
 ]
 
@@ -1213,6 +1220,7 @@ _COMERCIAL = ["¡Buenísimo! Eso lo ve el equipo comercial. Ya les paso tu consu
 _VENTA = ["Sí, podés venderlo. La operación la coordina el equipo comercial: ya lo dejo anotado para que te contacten."]
 # Si vuelve a preguntar algo que ya quedo anotado, no se repite la misma frase.
 _YA_ANOTADO = "Eso también se lo paso al equipo, así te escriben con todo junto."
+_YA_ANOTADO_OTRA = "Ya está todo anotado para el equipo. Mientras tanto, lo que necesites de tu lote preguntámelo por acá."
 _YA_ANOTADO_QUEJA = "Te entiendo, de verdad. Ya le pasé todo al equipo para que te escriban lo antes posible."
 _YA_ANOTADO_PERSONA = "Sí, ya está pedido. Mientras tanto, lo que necesites de tu lote o tu barrio preguntámelo por acá."
 # Pregunta concreta que el bot no tiene cargada: se anota para el equipo.
@@ -1564,7 +1572,7 @@ def _construir_sin_posesion(portal: dict):
 
 def _respuesta_portal(portal: dict, text_in: str, tema):
     """Respuesta desde las preguntas frecuentes del portal, o None."""
-    t = _n(text_in)
+    t = portales.SALUDOS.sub(" ", _n(text_in)).strip()   # "buenas tardes" no es "tardaron"
     if not (tema in ("escritura", "motivo", "fecha", "que_falta") or _PREGUNTA_PORTAL.search(t)):
         return None
     if _APORTES.search(t) and portal.get("aportes"):
@@ -1709,6 +1717,17 @@ def _ubicar(filas: list, estado: dict, saludo=None, avance: bool = True) -> str:
     return texto
 
 
+def _cambio_con_pregunta(text_in: str, estado: dict, nuevo: dict, hola: str) -> bool:
+    """"hay luz en el naranjo 1?": ademas de cambiar de lote, el mensaje trae una pregunta puntual.
+    Se cambia el lote y se deja el saludo para anteponerlo a la respuesta de esa pregunta."""
+    if not (_grupos_rubro(text_in) or _clasificar(text_in) in ("escritura", "fecha", "que_falta", "motivo")
+            or re.search(r"convenio|posesion|escritur|construir|lotes?\s+tiene|cloaca|\bgas\b", _n(text_in))):
+        return False
+    estado["cliente"] = nuevo
+    estado["_prefijo"] = f"{hola} Ahora te ubiqué en {_barrio(nuevo)}."
+    return True
+
+
 def _cambio_de_lote(text_in: str, estado: dict):
     """Cliente ya identificado que pregunta por OTRO barrio/lote. Si es uno suyo
     (mismo DNI), pasa directo. Si no, pide el DNI del titular de ese lote.
@@ -1751,9 +1770,11 @@ def _cambio_de_lote(text_in: str, estado: dict):
         estado["cambio"] = None
         barrio = mios[0].get("Proyecto")
         nuevo = _cliente_de([x for x in mios if x.get("Proyecto") == barrio])
-        estado["cliente"] = nuevo
         nom = _nombre(nuevo)
         hola = f"¡Listo, {nom}!" if nom else "¡Listo!"
+        if _cambio_con_pregunta(text_in, estado, nuevo, hola):
+            return None
+        estado["cliente"] = nuevo
         av = _avance_para(nuevo, estado, forzar=True)
         _recordar(av, estado, "avance")
         return _con_foto(f"{hola} Ahora te ubiqué en {_barrio(nuevo)}.\n\n" + av, nuevo, estado)
@@ -1782,9 +1803,11 @@ def _cambio_de_lote_web(text_in: str, estado: dict, nombrados: list, dni):
         estado["cambio"] = None
         barrio = mios[0].get("Proyecto")
         nuevo = _cliente_de([x for x in mios if x.get("Proyecto") == barrio])
-        estado["cliente"] = nuevo
         nom = _nombre(nuevo)
         hola = f"¡Listo, {nom}!" if nom else "¡Listo!"
+        if _cambio_con_pregunta(text_in, estado, nuevo, hola):
+            return None
+        estado["cliente"] = nuevo
         av = _avance_para(nuevo, estado, forzar=True)
         _recordar(av, estado, "avance")
         return _con_foto(f"{hola} Ahora te ubiqué en {_barrio(nuevo)}.\n\n" + av, nuevo, estado)
@@ -1794,8 +1817,8 @@ def _cambio_de_lote_web(text_in: str, estado: dict, nombrados: list, dni):
                            "nombre": estado.get("nombre_dado", ""), "coincide": False}
         link = _link_web(estado, nuevo=True)
         barrio = _proyecto_lindo(nombrados[0]) if nombrados else "ese lote"
-        if dni and not nombrados:
-            return DNI_POR_LINK.format(link=link)
+        if dni:
+            return _dni_por_chat(dni, estado)
         return PIDE_VERIF_WEB_OTRO.format(barrio=barrio, link=link)
     return None
 
@@ -1904,12 +1927,11 @@ PANEL_PUBLICO = os.environ.get("PANEL_PUBLICO", "https://chatbotroma-dashboard.o
 LINK_TTL = 3600
 
 PIDE_VERIF_WEB = ("¡Dale! Para pasarte información de tu lote, primero necesito confirmar que seas el titular. "
-                  "Lo hacés en este link, es rapidito: {link}\n\nAhí solo te pido el DNI del titular. Por "
-                  "seguridad, no va por WhatsApp. Cuando termines, te escribo por acá.")
+                  "Pasame el DNI del titular (el que figura en el boleto), por acá o en este link: {link}")
 PIDE_VERIF_WEB_OTRO = ("Para consultar por {barrio}, necesito confirmar los datos del titular de ese lote. "
-                       "Lo hacés en este link: {link}\n\nCuando termines, te escribo por acá.")
-VERIF_WEB_RECORDATORIO = ("Para seguir, completá la verificación en este link (vence en 1 hora): {link}\n\n"
-                          "Cuando termines, te escribo por acá.")
+                       "Pasame el DNI del titular por acá o cargalo en este link: {link}")
+VERIF_WEB_RECORDATORIO = ("Para seguir, pasame el DNI del titular por acá o cargalo en este link (vence en 1 hora): "
+                          "{link}")
 DNI_POR_LINK = ("Por seguridad, el DNI no me lo mandes por acá: cargalo en el link, que es solo para vos. {link}")
 FOTOS_POR_LINK = "Las fotos cargalas en el link que te pasé; por acá no hace falta mandarlas."
 
@@ -2022,12 +2044,64 @@ def _siguiente_paso(estado: dict) -> str:
     return PIDE_SELFIE
 
 
+DNI_CHAT_MAX = 4   # intentos con DNI por el chat, igual que en la pagina
+
+
+def _dni_dicho(text_in: str):
+    """El DNI si el mensaje es eso (el numero solo, o diciendo dni/documento/cuit). "Pague 1.500.000"
+    no es un DNI."""
+    dni = clientes.extraer_dni(text_in)
+    if not dni:
+        return None
+    resto = re.sub(r"[\d.\s-]+", " ", _n(text_in))
+    if re.search(r"\b(dni|documento|docu|cuit|cuil|d\.n\.i)\b", _n(text_in)) or len(resto.split()) <= 6:
+        return dni
+    return None
+
+
+def _dni_por_chat(dni: str, estado: dict) -> str:
+    """El cliente escribio el DNI en el chat: se confirma igual que en la pagina (padron por
+    DNI, del barrio que nombro si tiene ahi; un solo titular). El DNI no se guarda: en el
+    historial y el panel queda tapado (DNI ****1234)."""
+    v = estado["verif"]
+    numero = estado.get("_num", "")
+    # los intentos fallidos cuentan por numero durante 24 h (no se reinician empezando otra charla)
+    ahora = time.time()
+    fallidos = [t for t in estado.get("dni_fallidos", []) if ahora - t < 86400]
+    estado["dni_fallidos"] = fallidos
+    if len(fallidos) >= DNI_CHAT_MAX:
+        if not v.get("aviso_dni"):
+            v["aviso_dni"] = True
+            _registrar(numero, {}, "consulta", "(no pudo confirmar su DNI: varios intentos sin coincidencia)")
+        return ("Ya probamos varias veces y no me coincide con ningún titular. Lo dejé anotado para que alguien "
+                "del equipo lo revise y te escriba por acá.")
+    filas = clientes.buscar_por_dni(dni)
+    if filas and v.get("barrios"):
+        filas = [f for f in filas if f.get("Proyecto") in v["barrios"]] or filas
+    if not filas:
+        fallidos.append(ahora)
+        return ("Ese DNI no me figura entre los titulares. ¿Lo revisás y me lo mandás de nuevo? Tiene que ser el "
+                "del titular que figura en el boleto, sin puntos.")
+    if not clientes.misma_persona(filas):
+        if not v.get("aviso_dni"):
+            v["aviso_dni"] = True
+            _registrar(numero, {}, "consulta", "(su DNI figura con más de un titular en el padrón)")
+        return ("Ese DNI me figura con más de un titular, así que no lo puedo confirmar solo. Ya lo dejé anotado "
+                "para que alguien del equipo lo revise y te escriba por acá.")
+    if v.get("token"):   # el link ya no hace falta
+        try:
+            _redis("DEL", f"vweb:{v['token']}")
+        except Exception:
+            pass
+    nombre = f"{filas[0].get('Nombre', '')} {filas[0].get('Apellido', '')}".strip()
+    logger.info(f"Verificacion por DNI en el chat para {numero} ({filas[0].get('Proyecto')})")
+    return _cerrar_web(estado, numero, {"filas": filas, "nombre": nombre, "coincide": True})
+
+
 def _paso_dni(dni: str, estado: dict) -> str:
     v = estado["verif"]
     if _verif_web():
-        if not v.get("token"):
-            return _siguiente_paso(estado)
-        return DNI_POR_LINK.format(link=_link_web(estado))
+        return _dni_por_chat(dni, estado)
     filas = clientes.buscar_por_dni(dni)
     if not filas:
         v["dni_fallos"] = v.get("dni_fallos", 0) + 1
@@ -2051,7 +2125,7 @@ def _paso_texto(text_in: str, estado: dict) -> str | None:
     """Un mensaje de texto en medio de la verificacion."""
     v = estado["verif"]
     paso = v.get("paso")
-    dni = clientes.extraer_dni(text_in)
+    dni = _dni_dicho(text_in) if paso == "web" else clientes.extraer_dni(text_in)
     if paso == "web":
         res = _resultado_web(estado.get("_num", ""))
         if res:
@@ -2059,18 +2133,34 @@ def _paso_texto(text_in: str, estado: dict) -> str | None:
         if not v.get("pendiente") and not dni and _entendible(text_in) and _clasificar(text_in) != "gracias":
             v["pendiente"] = text_in   # se contesta apenas termine la verificacion
         if dni:
-            return DNI_POR_LINK.format(link=_link_web(estado))
+            return _dni_por_chat(dni, estado)
+        t = _n(text_in)
+        if _LINK_NO_ANDA.search(t):
+            v["pendiente"] = v.get("pendiente") if v.get("pendiente") != text_in else None
+            _link_web(estado, nuevo=True)
+            return ("No hace falta el link: escribime acá el DNI del titular (el que figura en el boleto) y lo "
+                    "confirmo yo.")
+        if _SIN_COMPU.search(t):
+            if v.get("pendiente") == text_in:
+                v["pendiente"] = None
+            return ("No hace falta computadora ni el link: escribime acá el DNI del titular (el que figura en el "
+                    "boleto) y lo confirmo yo.")
+        if _POR_ACA.search(t):
+            if v.get("pendiente") == text_in:
+                v["pendiente"] = None
+            return ("¡Sí! La información de tu lote es personal, así que primero confirmo que seas el titular: "
+                    "escribime acá el DNI del titular (el que figura en el boleto) y te respondo enseguida.")
         if _clasificar(text_in) == "gracias" or re.search(r"\b(chau|adios|hasta\s+luego|nos\s+vemos)\b", _n(text_in)):
             return "¡Hasta luego! Cuando completes la verificación, te escribo por acá."
         v["recordatorios"] = v.get("recordatorios", 0) + 1
         if v["recordatorios"] == 1:
             return VERIF_WEB_RECORDATORIO.format(link=_link_web(estado))
         if v["recordatorios"] == 2:
-            return ("Anoté tu pregunta y te la respondo apenas completes la verificación en el link que te pasé. "
+            return ("Anoté tu pregunta y te la respondo apenas me pases el DNI del titular (por acá o en el link). "
                     "Es por seguridad, para darte la información solo a vos.")
-        return random.choice(["Quedó anotado. Te respondo apenas termines la verificación.",
-                              "Dale, ya lo tengo. Apenas completes el link, te contesto todo junto.",
-                              "Anotado también. Cuando termines la verificación, te respondo por acá."])
+        return random.choice(["Quedó anotado. Te respondo apenas me pases el DNI del titular.",
+                              "Dale, ya lo tengo. Apenas me pases el DNI del titular, te contesto todo junto.",
+                              "Anotado también. Pasame el DNI del titular y te respondo por acá."])
     if dni and not v.get("filas") and paso in ("nombre", "dni", "barrio", "nombre_completo"):
         return _paso_dni(dni, estado)
     es_nombre = paso in ("nombre", "nombre_completo") and _nombre_dado(text_in) and not _clasificar(text_in)
@@ -2443,6 +2533,17 @@ _DERIVA_SIN_ID = {
     "venta": _VENTA[0],
     "pagos": _PAGOS[0],
 }
+_SIGUES_AHI = re.compile(r"^\W*(estas|estan|seguis|sigues|hay\s+alguien|alguien|me\s+(lees|escuchas|lee)|"
+                         r"(estas|seguis)\s+(ahi|por\s+ahi)|hola+\s+(estas|hay\s+alguien))\W*$")
+_LINK_NO_ANDA = re.compile(r"no\s+(me\s+)?(abre|anda|funciona|carga|deja|entra|puedo\s+(abrir|entrar))|"
+                           r"no\s+puedo\s+(abrir|entrar|ingresar|cargar)|link\s+(no|vencid|caduc)|se\s+venci|da\s+error|"
+                           r"pagina\s+(no|en\s+blanco)|no\s+(me\s+)?llego\s+(el\s+)?link")
+_SIN_COMPU = re.compile(r"no\s+tengo\s+(compu|computadora|pc|notebook|internet)|no\s+se\s+(usar|como\s+(se\s+)?hace)|"
+                        r"es\s+(muy\s+)?complicado|no\s+entiendo\s+(el|como)|soy\s+(grande|mayor)|me\s+cuesta")
+_POR_ACA = re.compile(r"(decimelo|me\s+lo\s+(podes|puedes)\s+decir|decime|pasamelo|contame)\s+(por\s+)?(aca|whatsapp|wsp|aqui)|"
+                      r"por\s+que\s+(tengo\s+que|hay\s+que|el)\s+(link|verificar|entrar)|para\s+que\s+(el|es\s+el)\s+link")
+
+
 def _sin_verificar(text_in: str, estado: dict, numero: str):
     """Quien todavia no se verifico. Sin verificacion no se da ningun dato del
     lote; lo unico que se atiende son las derivaciones que no dan informacion
@@ -2479,7 +2580,7 @@ def _sin_verificar(text_in: str, estado: dict, numero: str):
 
     # Primer contacto. Si ya viene a consultar por su lote (nombra el barrio, da
     # el DNI o pregunta algo de la obra), arranca la verificacion sin menu.
-    dni = clientes.extraer_dni(text_in)
+    dni = _dni_dicho(text_in) if _verif_web() else clientes.extraer_dni(text_in)
     sin_saludo = _SALUDO_RX.sub("", text_in.strip())
     pide_lote = (dni or clientes.match_proyectos(text_in) or _PIDE_AVANCE.search(_n(text_in))
                  or _grupos_rubro(text_in) or _HABLA_DEL_LOTE.search(_n(text_in))
@@ -2498,6 +2599,18 @@ def _sin_verificar(text_in: str, estado: dict, numero: str):
         return _paso_dni(dni, estado) if dni else _siguiente_paso(estado)
     if tema == "gracias":
         return _gracias(text_in)
+    if _SIGUES_AHI.match(_n(text_in)):
+        estado["saludo_visto"] = True
+        return "¡Sí, acá estoy! Contame en qué te puedo ayudar."
+    nombre = _nombre_dado(text_in) if not tema else None
+    if nombre and 2 <= len(nombre.split()) <= 4 and (re.match(r"^\W*soy\b", _n(text_in)) or all(
+            p[:1].isupper() for p in re.findall(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+", _PRESENTA_RX.sub("", _SALUDO_RX.sub("", text_in.strip()))))):
+        # "Lucia Sosa" despues del saludo: se esta presentando para consultar por su lote
+        v = _iniciar_verificacion(estado)
+        if not _verif_web():   # por chat: el nombre ya esta, sigue el DNI ("Gracias, Lucia. Ahora pasame el DNI...")
+            v["nombre"], v["intro"] = nombre, True
+            return _siguiente_paso(estado)
+        return f"¡Gracias, {nombre.split()[0]}! " + _siguiente_paso(estado).replace("¡Dale! ", "")
     if _CONSULTA_VAGA.search(_n(text_in)):
         estado["saludo_visto"] = True
         return _CONTAME
@@ -2572,12 +2685,12 @@ def _frustracion(estado: dict) -> str:
         p, err = _panel_de(cliente)
         if not err:
             corto = f" Te lo digo en corto: en {p['nombre']}, {_avance_txt(p)}."
-    if veces >= 3 and cliente:   # ya esta anotado: no se repite igual ni se vuelve a anotar
-        return random.choice([
+    if veces >= 3 and cliente:   # ya esta anotado: no se repite igual ni se vuelve a anotar (alterna)
+        return (([
             "Ya está anotado para que alguien del equipo te escriba. Si querés, decime puntualmente qué necesitás "
             "(obra, posesión, escritura o pagos) y te respondo eso.",
             "Entiendo. El equipo ya tiene tu pedido para escribirte por acá. ¿Querés que mientras tanto te cuente algo "
-            "puntual de tu lote?"])
+            "puntual de tu lote?"])[veces % 2])
     if veces >= 2 and cliente:
         _registrar(estado.get("_num", ""), cliente, "inquietud", "(no le sirven las respuestas del bot)")
         return ("Perdón, no te estoy ayudando como necesitás. Ya dejé anotado que alguien del equipo te escriba por "
@@ -2605,8 +2718,21 @@ def _charla(text_in: str, estado: dict):
     if _ELOGIO.search(t):
         return random.choice(["¡Gracias! Para eso estoy. ¿Necesitás algo más?", "¡Qué amable! Acá estoy para lo que necesites."])
     if re.search(r"\b(soy|habla)\s+(el|la)\s+(hij[oa]|espos[oa]|herman[oa]|pareja|marido|mujer|familiar)|"
-                 r"(mi|es\s+mi)\s+(espos[oa]|marido|mujer|pareja|padre|madre|papa|mama)\s+(es\s+)?(el|la)\s+titular", t):
+                 r"(mi|es\s+mi)\s+(espos[oa]|marido|mujer|pareja|padre|madre|papa|mama)\s+(es\s+)?(el|la)\s+titular", t) \
+            and "?" not in text_in and not (_PIDE_AVANCE.search(t) or _grupos_rubro(text_in) or _clasificar(text_in)):
         return "Dale, no hay problema. Contame qué necesitás saber del lote."
+    if re.search(r"(no\s+)?(podes|puedes|sabes|se\s+puede)\s+(leer|escuchar|abrir|oir|entender)\s+(los\s+)?audios?|"
+                 r"(escuchas|lees|entendes)\s+(los\s+)?audios?|no\s+(te\s+)?llegan?\s+(los\s+)?audios?", t):
+        return "No, por ahora no puedo escuchar audios. Si me lo escribís, te respondo enseguida."
+    if re.match(r"^\W*(y\s+)?(todavia|aun|aun\s+nada|todavia\s+nada)\W*$", t):
+        return "Te escucho. ¿Qué necesitás saber? Te respondo eso."
+    if re.search(r"no\s+te\s+(pedi|pregunte)\s+nada", t):
+        return "Es verdad, no me pediste nada. Contame qué necesitás y te respondo eso."
+    if re.search(r"que\s+(cosa\s+|es\s+lo\s+que\s+)?no\s+(sabes|tenes(\s+a\s+mano)?|sabias|tenias)\b", t):
+        return ("Te lo pregunto mejor: ¿qué querés saber de tu lote o tu barrio? Te respondo eso "
+                "(obra, posesión, escritura o trámites).")
+    if re.search(r"me\s+(estas|estan)\s+(cargando|jodiendo|tomando\s+el\s+pelo|boludeando|gastando)", t):
+        return _frustracion(estado)
     if _DISCULPA.search(t):
         return random.choice(["No pasa nada, te entiendo. ¿En qué te puedo ayudar?",
                               "Tranqui, no pasa nada. Contame qué necesitás y lo vemos."])
@@ -2823,8 +2949,10 @@ def _info_fija(t: str, text_in: str, cliente: dict, estado: dict, portal: dict):
     if _Q_PORTON.search(t):
         portico = next((r for r in portal.get("obra") or [] if "portico" in _n(r.get("r", ""))), None)
         if portico:
+            p = portico.get("p") or 0
             return (f"Sí, {barrio} tiene pórtico de ingreso"
-                    + (", y ya está terminado." if (portico.get("p") or 0) >= 100 else ", y está en obra."))
+                    + (", y ya está terminado." if p >= 100 else f", y está en obra ({p}%)." if p > 0
+                       else ": es de las próximas etapas, todavía no arrancó."))
         if barrio in _BARRIO_ABIERTO:
             return f"No, {barrio} es un barrio abierto: no tiene portón ni control de acceso."
         anotar()
@@ -2889,6 +3017,20 @@ def _pregunta_especial(text_in: str, cliente: dict, estado: dict, tema):
                  r"nuevo\s+(numero|celular|mail|correo)|actualizar\s+mis\s+datos", t):
         _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
         return "Dale, lo dejo anotado para que el equipo actualice tus datos. Si querés, pasame el dato nuevo por acá."
+    if _QUE_ES_CH.search(t):
+        return _CH_EXPLICADO
+    if re.search(r"plano\s+(de(l)?\s+)?(mi\s+|el\s+)?(lote|terreno)|plancheta|mensura\s+(de(l)?\s+)?(mi\s+)?lote|"
+                 r"medidas\s+(de(l)?\s+)?(mi\s+)?lote|cuanto\s+mide\s+(mi|el)\s+(lote|terreno)", t):
+        _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
+        return ("Las medidas y el plano de tu lote los tiene el equipo: ya lo dejé anotado para que te los "
+                "pasen por acá.")
+    if _PIDE_PANEL.search(t) and re.search(r"no\s+(me\s+)?(anda|funciona|abre|carga|deja|puedo\s+(entrar|ingresar))|"
+                                          r"no\s+puedo\s+(entrar|ingresar|abrir)|da\s+error", t):
+        barrio, link = _link_panel(cliente)
+        if link:
+            _registrar(estado.get("_num", ""), cliente, "consulta", "(no puede entrar al panel) " + text_in)
+            return (f"Probá entrando desde acá: {link}\n\n{_ingreso_panel(barrio)} Si igual no te deja, ya lo "
+                    "dejé anotado para que el equipo lo revise y te escriba.")
     if _PIDE_PANEL.search(t) and tema not in ("inquietud", "pagos"):
         barrio, link = _link_panel(cliente)
         if not link and re.search(r"\bpanel\b|\blink\b", t):
@@ -2961,7 +3103,7 @@ def _pregunta_especial(text_in: str, cliente: dict, estado: dict, tema):
         pluv = [r for r in (p or {}).get("obra") or [] if "pluvial" in _n(r.get("r", ""))] if not err else []
         partes = []
         if hidricos:
-            partes.append(f"{nombre} tiene aprobado{'s' if len(hidricos) > 1 else ''} {_enumerar(hidricos)}: son los "
+            partes.append(f"{nombre} tiene aprobado{'s' if _plural(hidricos) else ''} {_enumerar(hidricos)}: son los "
                           "estudios de la Provincia sobre el escurrimiento del agua y los desagües del barrio.")
         if en_curso:
             partes.append(f"{'Está' if len(en_curso) == 1 else 'Están'} en trámite {_enumerar(en_curso)}, "
@@ -2978,7 +3120,7 @@ def _pregunta_especial(text_in: str, cliente: dict, estado: dict, tema):
         pluv = [r for r in portal.get("obra") or [] if "pluvial" in _n(r.get("r", ""))]
         partes = []
         if hidricos:
-            partes.append(f"{portal['barrio']} tiene aprobado{'s' if len(hidricos) > 1 else ''} "
+            partes.append(f"{portal['barrio']} tiene aprobado{'s' if _plural(hidricos) else ''} "
                           f"{_enumerar(hidricos)}: son los estudios de la Provincia sobre el escurrimiento del agua y "
                           "los desagües del barrio.")
         if pluv:
@@ -3010,8 +3152,18 @@ _REDES = re.compile(r"instagram|\binsta\b|facebook|redes(\s+sociales)?|tik\s*tok
                     r"sitio|grupo\s+de\s+(whatsapp|wpp|wsp|vecinos)|grupo\s+(del|de\s+los)\s+(barrio|vecinos|propietarios)")
 _SOBRE_REDES = "Todo lo de tu lote y tu barrio te lo respondo yo por acá. Contame qué necesitás saber."
 _REGLAMENTO = re.compile(r"reglamento|manual\s+del\s+vecino|normas?\s+(de\s+)?(construcci|edificaci)|"
-                         r"codigo\s+de\s+edificaci|que\s+se\s+puede\s+construir")
-_PLANOS = re.compile(r"\bplanos?\b|proyecto\s+de\s+(la|mi)\s+casa|permiso\s+de\s+(obra|edificaci)")
+                         r"codigo\s+de\s+edificaci|que\s+se\s+puede\s+construir|que\s+puedo\s+construir|"
+                         r"cuant[oa]s?\s+(metros|m2|mts)\s+(puedo|se\s+puede)|cuanto\s+puedo\s+construir|\bfos\b|\bfot\b|"
+                         r"retiros?\s+(de|obligatori|minim)|altura\s+maxima|cuantos\s+pisos")
+_PLANOS = re.compile(r"\bplanos?\b(?!\s+(de(l)?\s+)?(mi\s+|el\s+)?(lote|terreno))|proyecto\s+de\s+(la|mi)\s+casa|"
+                     r"permiso\s+de\s+(obra|edificaci)|\barquitect|maestro\s+mayor|necesito\s+(un\s+)?(ingenier|profesional)")
+_QUE_ES_CH = re.compile(r"que\s+(es|son|significa|quiere\s+decir)\s+(el\s+|la\s+|los\s+|eso\s+del?\s+)?"
+                        r"(ch\s*\d?\b|certificados?\s+hidric)")
+_CH_EXPLICADO = ("El Certificado Hídrico lo da la Provincia de Santa Fe (Secretaría de Recursos Hídricos) y tiene tres "
+                 "etapas: el CH1 (encuadre hídrico o zonificación) clasifica el terreno según el riesgo de inundación; "
+                 "el CH2 aprueba el proyecto de drenajes del barrio (cómo escurre y se desagota el agua de lluvia); y "
+                 "el CH3 es el final de obra hídrica, que se da cuando esas obras ya están hechas. Sin esas aprobaciones "
+                 "no se puede avanzar con la escritura. Si querés, te cuento en qué etapa está tu barrio.")
 
 
 def _sin_pedido_de_persona(text_in: str) -> str:
@@ -3234,9 +3386,10 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
             res = _resultado_web(numero)
             if res:
                 return _cerrar_web(estado, numero, res)
-            if not _entendible(text_in) or clientes.extraer_dni(text_in):
-                link = _link_web(estado)
-                return (DNI_POR_LINK if clientes.extraer_dni(text_in) else VERIF_WEB_RECORDATORIO).format(link=link)
+            if clientes.extraer_dni(text_in):
+                return _dni_por_chat(clientes.extraer_dni(text_in), estado)
+            if not _entendible(text_in):
+                return VERIF_WEB_RECORDATORIO.format(link=_link_web(estado))
             estado.pop("verif")   # siguio con otra cosa: seguimos con su lote
         else:
             # le pedimos la foto del boleto de otro lote y escribio otra cosa
@@ -3250,6 +3403,10 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
     cambio = None if sin_cambio else _cambio_de_lote(text_in, estado)
     if cambio:
         return cambio
+    prefijo = estado.pop("_prefijo", None)
+    if prefijo:
+        r = _responder(text_in, estado, numero, sin_cambio=True)
+        return (prefijo + "\n\n" + r) if r else prefijo
 
     cliente = estado["cliente"]
     # El "te paso el detalle?" vale solo para el mensaje siguiente. _avance_para lo
@@ -3285,6 +3442,14 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
     # Primero lo que se deriva al equipo (inquietudes, pagos, etc.): "hace un año
     # que espero el agua" va al equipo aunque nombre un rubro.
     tema = _clasificar(text_in)
+    if tema == "inquietud":
+        limpio = _GROSERIA_INTENSIFICA.sub("", text_in)
+        if limpio != text_in and _clasificar(limpio) != "inquietud" and (
+                "?" in text_in or _es_pregunta_concreta(limpio) or _PIDE_AVANCE.search(_n(limpio))
+                or re.search(r"\b(cuanto|cuando|que)\s+(falta|dan|me\s+dan|entregan)", _n(limpio))):
+            _registrar(numero, cliente, "inquietud", text_in)   # el equipo ve el enojo
+            r = _responder(limpio, estado, numero, sin_cambio=True)   # y el cliente recibe la respuesta
+            return ("Entiendo tu enojo. " + r) if r else r
 
     # Lo que el equipo cargo en el panel ("Respuestas del equipo"): horarios,
     # reglamento, mascotas... Menos las quejas, que siempre se anotan.
@@ -3384,9 +3549,49 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
     if grupos:
         return _rubro_sin_obra(cliente, estado, text_in, grupos)
     if _es_pregunta_concreta(text_in):
+        dato = _buscar_dato(cliente, text_in)
+        if dato:
+            return _sin_repetir(dato, estado, text_in, "dato")
         _registrar(estado.get("_num", ""), cliente, "consulta", text_in)
         return random.choice(_NO_LO_TENGO_VARIAS)
     return random.choice(_NO_ENTENDI)
+
+
+_NO_CLAVE = {"cuando", "donde", "porque", "tienen", "tiene", "ustedes", "barrio", "quiero", "saber", "sobre",
+             "puedo", "pueden", "estan", "esta", "hicieron", "hacen", "algun", "alguna", "todavia", "ahora", "decime",
+             "contame", "nuestro", "nuestra", "mismo", "entonces", "tambien", "cuanto", "cuanta", "falta", "faltan"}
+
+
+def _buscar_dato(cliente: dict, text_in: str) -> str:
+    """Ultimo intento antes de "no lo tengo": busca la pregunta en lo que el panel del barrio
+    ya dice (notas de obra, tramites, temas en curso). Solo responde si la frase coincide en
+    al menos 2 palabras de la pregunta ("firmaron el convenio con la cooperativa?" ->
+    "Red electrica: ejecutada, con convenio firmado con la Cooperativa")."""
+    portal = _portal_cliente(cliente) or {}
+    claves = {w[:5] for w in re.findall(r"[a-zñ]{5,}", _n(text_in)) if w not in _NO_CLAVE}
+    if len(claves) < 2:
+        return ""
+    candidatos = []
+    for r in portal.get("obra") or []:
+        if r.get("nota"):
+            candidatos.append((f"{r['r']}: {r['nota'][0].lower()}{r['nota'][1:]}", f"{r['r']} {r['nota']}"))
+    for x in portal.get("temas") or []:
+        if x.get("texto"):
+            candidatos.append((f"{x['titulo']}: {x['texto']}", f"{x['titulo']} {x['texto']}"))
+    for x in portal.get("tramites") or []:
+        est = _ESTADO_TRAMITE.get(x.get("estado"), "")
+        if est:
+            candidatos.append((f"{x['nombre']}: {est}.", x["nombre"]))
+    mejor, puntos = "", 1
+    for frase, busca in candidatos:
+        palabras = {w[:5] for w in re.findall(r"[a-zñ]{5,}", _n(busca))}
+        n = len(claves & palabras)
+        if n > puntos:
+            mejor, puntos = frase, n
+    if not mejor:
+        return ""
+    mejor = mejor if mejor.endswith(".") else mejor + "."
+    return f"Esto es lo que tengo de {_barrio(cliente)}: {mejor} Si necesitás más detalle, lo dejo anotado para el equipo."
 
 
 _PALABRA_VACIA = {"hola", "buenas", "buen", "dias", "tardes", "noches", "bueno", "dale", "gracias", "porfa", "favor",
@@ -3462,6 +3667,16 @@ _VOCAB |= set("que como escrituro escrituramos escriturar escribania lote luz ha
 _ANAGRAMA = {}
 for _w in sorted(_VOCAB, key=len):
     _ANAGRAMA.setdefault("".join(sorted(_w)), _w)
+# Palabras reales que son anagramas de palabras del vocabulario: no se "corrigen"
+# ("antes" no es "estan", "toda" no es "dato", "anda" no es "nada", "pronto" no es "porton").
+def _plural(cosas: list) -> bool:
+    """Dos o mas cosas, o una sola nombrada en plural ("Certificados Hidricos 1 y 2")."""
+    return len(cosas) > 1 or bool(cosas and re.match(r"\w+s\b", _n(cosas[0])) and " y " in _n(cosas[0]))
+
+
+_NO_CORREGIR = set("""antes toda anda ida calor pronto proton sabre sobra sobar sabor poseer nieve rima lima halo moco
+coral colar creador decorar besar cauto tensa alcor rabo chusma prefecto ternero resucitar discernir espinoso aficion
+arribo repeso mallar adan carlo amir cordera perseo ensopar""".split())
 _ALIAS = {"cuamdo": "cuando", "cunado": "cuando", "esrcituro": "escrituro", "ecsrituro": "escrituro",
           "escritruo": "escrituro", "nesecito": "necesito", "q": "que", "xq": "porque", "pq": "porque"}
 
@@ -3472,7 +3687,7 @@ def _corregir(texto: str) -> str:
         n = _n(w)
         if n in _ALIAS:
             return _ALIAS[n]
-        if len(n) < 3 or n in _VOCAB or not n.isalpha() or w[0].isupper():   # con mayuscula puede ser un nombre
+        if len(n) < 3 or n in _VOCAB or n in _NO_CORREGIR or not n.isalpha() or w[0].isupper():   # mayuscula: nombre
             return w
         return _ANAGRAMA.get("".join(sorted(n)), w)   # solo letras cambiadas de lugar: nunca cambia un nombre
     return re.sub(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+", fix, texto)
@@ -3611,6 +3826,8 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
         if respuesta == estado.get("_ultima") or clave in dados:   # ya se lo dijimos: no repetir igual
             respuesta = (_YA_ANOTADO_PERSONA if respuesta == _ANOTADO_PERSONA
                          else _YA_ANOTADO_QUEJA if respuesta in _INQUIETUD else _YA_ANOTADO)
+            if respuesta == estado.get("_ultima"):   # tampoco el "ya anotado" dos veces seguidas
+                respuesta = _YA_ANOTADO_OTRA
         else:
             dados.append(clave)
     if respuesta:
@@ -3897,6 +4114,9 @@ def enviar_partes(numero: str, respuesta: str):
 _ES_DERIVA = re.compile(r"anotad|se lo paso|se la paso|les paso|lo consulto|te escriben|te contactan", re.I)
 
 
+_RESPUESTA_DE_RESCATE = "Recibí tu mensaje. Se lo paso al equipo para que te respondan por acá."
+
+
 def respuestas_del_lote(numero: str, msgs: list) -> list:
     """Procesa en orden los mensajes que el cliente mando mientras esperaba y
     devuelve los mensajes de WhatsApp a enviar. Como una persona que lee todo
@@ -3904,7 +4124,19 @@ def respuestas_del_lote(numero: str, msgs: list) -> list:
     el cliente lo tiene que saber). El estado de la charla avanza con todos."""
     respuestas = []
     for m in msgs:
-        respuestas.append(build_reply(m.get("texto", ""), numero, ahora=m.get("ts")))
+        try:
+            respuestas.append(build_reply(m.get("texto", ""), numero, ahora=m.get("ts")))
+        except Exception as e:
+            # Red de seguridad: un error del bot no deja al cliente sin respuesta. El mensaje
+            # queda anotado para el equipo y el error, en el registro tecnico del panel.
+            logger.exception(f"Error armando la respuesta para {numero}: {e}")
+            salud_marcar("error_bot", f"{type(e).__name__}: {e}")
+            try:
+                estado = historial.get(numero) or {}
+                _registrar(numero, estado.get("cliente") or {}, "consulta", m.get("texto", "")[:300])
+            except Exception:
+                pass
+            respuestas.append(_RESPUESTA_DE_RESCATE)
     validas = [r for r in respuestas if r]
     if not validas:
         return []
@@ -3965,6 +4197,12 @@ def procesar_vencidos():
         _procesando.release()
 
 
+def _url_publica() -> str:
+    """URL publica del bot. Si no se cargo BOT_URL en Render, se usa la que Render
+    pone sola (RENDER_EXTERNAL_URL): asi el bot nunca se duerme con respuestas pendientes."""
+    return (os.environ.get("BOT_URL") or os.environ.get("RENDER_EXTERNAL_URL") or "").rstrip("/")
+
+
 MANTENER_DESPIERTO = 2 * 3600  # sin QStash: si hay una respuesta dentro de 2 h, no dormir
 
 
@@ -3973,7 +4211,7 @@ def _hay_que_mantener_despierto(ahora: float | None = None) -> bool:
     programada quedaria trabada. Si hay una respuesta cerca, el bot se visita a si
     mismo (por la URL publica) para no dormirse. Las esperas largas (la noche, el
     fin de semana) las cubre el despertador de GitHub (.github/workflows/despertar.yml)."""
-    if _EN_PRUEBA or os.environ.get("QSTASH_TOKEN") or not os.environ.get("BOT_URL"):
+    if _EN_PRUEBA or os.environ.get("QSTASH_TOKEN") or not _url_publica():
         return False
     ahora = time.time() if ahora is None else ahora
     try:
@@ -3991,7 +4229,7 @@ def _vigilar_cola():
         if time.time() - ultima_visita > 600 and _hay_que_mantener_despierto():
             ultima_visita = time.time()
             try:
-                requests.get(os.environ["BOT_URL"].rstrip("/") + "/salud", timeout=30)
+                requests.get(_url_publica() + "/salud", timeout=30)
             except Exception as e:
                 logger.warning(f"No se pudo visitar BOT_URL para no dormir: {e}")
         time.sleep(20)
@@ -4156,6 +4394,65 @@ def salud_marcar(campo: str, detalle: str = ""):
                    "EX", str(7 * 86400))
         except Exception:
             pass
+
+
+def _salud_recuperar():
+    """Al arrancar, trae de Redis lo ultimo que se guardo (Render duerme el bot y lo reinicia
+    varias veces por dia: sin esto, cada arranque borraba el ultimo error y el panel no lo veia)."""
+    if not (UPSTASH_URL and UPSTASH_TOKEN):
+        return
+    try:
+        viejo = json.loads(_redis("GET", "salud:bot") or "{}")
+    except Exception:
+        return
+    for k in ("ult_recibido", "ult_enviado"):
+        SALUD[k] = max(SALUD[k] or 0, viejo.get(k) or 0)
+    for k in ("ult_error", "ult_error_bot"):
+        if viejo.get(k) and not SALUD[k]:
+            SALUD[k] = viejo[k]
+
+
+def _tapar_numeros(texto: str) -> str:
+    """En el registro de errores no quedan telefonos completos: solo los ultimos 4 numeros."""
+    return re.sub(r"\+?\d[\d ]{8,16}(\d{4})\b", lambda m: "…" + m.group(1), texto)
+
+
+class _ErroresARedis(logging.Handler):
+    """Guarda en Redis los errores que el bot escribe en su log (los ultimos 100, 30 dias),
+    para verlos en el panel sin entrar a Render. El mismo error no se repite mas de una vez
+    cada 10 minutos. Escribe en otro hilo: nunca demora una respuesta."""
+
+    def __init__(self):
+        super().__init__(level=logging.ERROR)
+        self._ult = {}
+
+    def emit(self, record):
+        if not (UPSTASH_URL and UPSTASH_TOKEN):
+            return
+        try:
+            texto = _tapar_numeros(record.getMessage())[:240]
+        except Exception:
+            return
+        clave = re.sub(r"[\d…]+", "#", texto)[:80]
+        ahora = time.time()
+        if ahora - self._ult.get(clave, 0) < 600:
+            return
+        if len(self._ult) > 300:
+            self._ult.clear()
+        self._ult[clave] = ahora
+        threading.Thread(target=_guardar_error, args=(int(ahora), texto), daemon=True).start()
+
+
+def _guardar_error(t: int, texto: str):
+    try:
+        _redis("LPUSH", "salud:errores", json.dumps({"t": t, "x": texto}, ensure_ascii=False))
+        _redis("LTRIM", "salud:errores", "0", "99")
+        _redis("EXPIRE", "salud:errores", str(30 * 86400))
+    except Exception:
+        pass   # sin logger aca: un error al guardar errores no tiene que dar vueltas
+
+
+logger.addHandler(_ErroresARedis())
 
 
 def salud_detalle() -> dict:
@@ -4361,7 +4658,7 @@ def run(port: int | None = None):
                        "puede mandarle mensajes haciendose pasar por un cliente. Cargalo en Render.")
     if not (UPSTASH_URL and UPSTASH_TOKEN):
         logger.warning("Sin Redis: la cola de respuestas vive en memoria y se pierde si el proceso se reinicia")
-    if not (os.environ.get("QSTASH_TOKEN") and os.environ.get("BOT_URL")):
+    if not (os.environ.get("QSTASH_TOKEN") and _url_publica()):
         logger.warning("Sin QSTASH_TOKEN: el bot se mantiene despierto mientras tenga respuestas "
                        "cerca y el despertador de GitHub cubre las esperas largas")
     threading.Thread(target=_vigilar_cola, daemon=True).start()
@@ -4392,6 +4689,33 @@ def selftest():
     salud_marcar("recibido"); salud_marcar("error_envio", "401 token")
     assert SALUD["recibidos"] >= 1 and SALUD["ult_error"]["x"] == "401 token"
     assert salud_detalle()["whatsapp"] in ("sin_configurar", "ok") or True
+    assert _tapar_numeros("Error respondiendo a 5493413891193: x") == "Error respondiendo a …1193: x"
+    assert _tapar_numeros("ERROR 400: lote 12") == "ERROR 400: lote 12"
+    frase = "antes de fin de año va a estar toda la obra? anda la luz pronto? hace calor"
+    assert _corregir(frase) == frase, _corregir(frase)
+    assert _corregir("cuadno escrituro") == "cuando escrituro"
+    assert _plural(["Certificados Hídricos 1 y 2"]) and not _plural(["Certificado Hídrico 1"])
+    assert _SIGUES_AHI.match(_n("estas?")) and _SIGUES_AHI.match(_n("hay alguien?"))
+    orig_br = build_reply
+    try:
+        globals()["build_reply"] = lambda *a, **k: 1 / 0
+        assert respuestas_del_lote("5493410000099", [{"texto": "hola", "ts": time.time()}]) == [_RESPUESTA_DE_RESCATE]
+    finally:
+        globals()["build_reply"] = orig_br
+    assert _LINK_NO_ANDA.search(_n("no me abre el link")) and _LINK_NO_ANDA.search(_n("se venció"))
+    assert _SIN_COMPU.search(_n("no tengo computadora")) and _POR_ACA.search(_n("me lo podes decir por aca?"))
+    assert _nombre_dado("Lucia Sosa") == "Lucia Sosa" and not _nombre_dado("como viene la obra?")
+    assert _dni_dicho("40.000.002") == "40000002" and _dni_dicho("mi dni es 40000002, como viene la obra?")
+    assert _dni_dicho("ya pague 1.500.000 de la cuota de este mes por transferencia bancaria") is None
+    assert _QUE_ES_CH.search(_n("que es el CH2?")) and _CH_EXPLICADO.count("CH") == 3
+    assert portales.buscar_faq({"faq": [{"pregunta": "x", "claves": ["tard"], "respuesta": "y"}]},
+                               "hola buenas tardes, como va el barrio") is None
+    assert _GROSERIA_INTENSIFICA.sub("", "Cuánto mierda falta para la posesión") == "Cuánto falta para la posesión"
+    est = {}
+    assert "audios" in _charla("No podes leer audios ?", est) and "no puedo" in _charla("No podes leer audios ?", est)
+    assert _charla("Qué cosa no tenes a mano ? No te pedí nada", est).startswith("Es verdad")
+    assert _charla("Todavía .", est).startswith("Te escucho")
+    assert not any("gracias" in x.lower() for x in _INQUIETUD)   # no se agradece un insulto
 
     def _deriva(r):
         return bool(re.search(r"anotad|se lo paso|les paso|se la paso|consulto", r or "", re.I))
@@ -5312,13 +5636,13 @@ def selftest():
         globals().update(UPSTASH_URL="http://x", UPSTASH_TOKEN="x", _redis=falso_redis3)
         try:
             r = build_reply("hola, soy de campo madero, como viene mi barrio?", nw)
-            assert "/verificar/" in r and "DNI" in r and "no va por WhatsApp" in r, r
+            assert "/verificar/" in r and "DNI" in r and "por acá" in r, r
             token = r.split("/verificar/")[1].split()[0]
             assert json.loads(base3["vweb:" + token])["numero"] == nw
-            r = build_reply("44444444", nw)                                     # DNI por chat: no se usa
-            assert r.startswith("Por seguridad, el DNI no me lo mandes por acá") and "/verificar/" in r
-            assert "44444444" not in json.dumps(historial[nw])
-            assert build_reply("[[image|B1]]", nw) == FOTOS_POR_LINK            # fotos tampoco
+            r = build_reply("12345678", nw)                                     # DNI por chat que no figura
+            assert r.startswith("Ese DNI no me figura entre los titulares"), r
+            assert "12345678" not in json.dumps(historial[nw])
+            assert build_reply("[[image|B1]]", nw) == FOTOS_POR_LINK            # fotos no hacen falta
             # la pagina deja el resultado (sin DNI) y avisa: el bot cierra y contesta lo pendiente
             fila = _recortar(next(r for r in clientes._padron() if r.get("DNI") == "44444444"))
             base3["vok:" + nw] = json.dumps({"filas": [fila], "nombre": "Mariano Martinez", "coincide": True})
@@ -5334,6 +5658,21 @@ def selftest():
             assert historial[nw]["verif"]["extra"] and historial[nw]["cliente"]["Lote"] == "9"
             r = build_reply("como viene la obra?", nw)                          # sigue con su lote
             assert "verif" not in historial[nw] and ("CEPE" in r or _es_sin_novedad(r) or _ya_conte(r)), r
+            # el DNI escrito en el chat tambien confirma (igual que la pagina) y el DNI no queda guardado
+            nd = "5493410000036"
+            historial.pop(nd, None)
+            r = build_reply("hola, como viene la obra?", nd)
+            token = r.split("/verificar/")[1].split()[0]
+            r = build_reply("mi dni es 44.444.444", nd)
+            assert r.startswith("¡Listo, Mariano! Ya está todo confirmado. Veo tu lote en CEPE."), r
+            assert historial[nd]["cliente"]["Lote"] == "9" and "vweb:" + token not in base3
+            assert "44444444" not in json.dumps(historial[nd]) and "44.444.444" not in json.dumps(historial[nd])
+            nd2 = "5493410000037"                                               # intentos limitados
+            historial.pop(nd2, None)
+            build_reply("hola, como viene la obra?", nd2)
+            for i in range(DNI_CHAT_MAX):
+                assert build_reply(f"{30000001 + i}", nd2).startswith("Ese DNI no me figura")
+            assert "anotado" in build_reply("44444444", nd2) and not historial[nd2].get("cliente")
         finally:
             VERIFICACION_WEB = False
             globals().update(UPSTASH_URL=orig_url, UPSTASH_TOKEN=orig_tok, _redis=orig_redis)
@@ -5441,5 +5780,6 @@ if __name__ == "__main__":
         sys.exit(0)
     if not VERIFY_TOKEN:
         raise SystemExit("Falta la variable de entorno VERIFY_TOKEN")
+    _salud_recuperar()
     threading.Thread(target=actualizar_perfil, daemon=True).start()
     run()

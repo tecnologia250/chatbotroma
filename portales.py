@@ -154,12 +154,16 @@ def _tokens(s: str) -> list:
     return [w for w in re.findall(r"[a-z0-9]+", _norm(s)) if w not in _RELLENO]
 
 
+SALUDOS = re.compile(r"\bbuen[oa]s?\s+(tardes?|dias?|noches?)\b|\bbuen\s+dia\b|\b(mas|hasta|a\s+la)\s+tarde\b")
+
+
 def buscar_faq(portal: dict, texto: str, minimo: int = 1):
     """La pregunta frecuente que mejor responde el mensaje, o None.
     Cada clave es un grupo de comienzos de palabra que tienen que estar todos en
     el mensaje ("cuando luz" = "cuando" y "luz" en cualquier orden). Gana la
     pregunta con la clave mas larga que coincida."""
-    palabras = re.findall(r"[a-z0-9]+", _norm(texto))
+    # "buenas tardes" no es "tardaron": los saludos no cuentan como palabras de la pregunta
+    palabras = re.findall(r"[a-z0-9]+", SALUDOS.sub(" ", _norm(texto)))
     mejor, puntaje = None, 0
     for faq in portal.get("faq", []):
         for clave in faq.get("claves", []):

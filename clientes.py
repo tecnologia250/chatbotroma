@@ -278,8 +278,34 @@ def misma_persona(filas) -> bool:
     # compartir al menos uno. Las filas sin DNI no cuentan.
     conjuntos = [_dnis(r) for r in filas if _dnis(r)]
     mismo_dni = all(c & conjuntos[0] for c in conjuntos) if conjuntos else True
-    nombres = {(_norm(r.get("Nombre", "")), _norm(r.get("Apellido", ""))) for r in filas}
-    return mismo_dni and len(nombres) == 1
+    nombres = list({(_norm(r.get("Nombre", "")), _norm(r.get("Apellido", ""))) for r in filas})
+    # El padron escribe al mismo titular de formas distintas ("Nicolas Ciccioli" / "Nicolas Cicciolli",
+    # "Aimara" / "Aymara", con o sin segundo nombre): con el mismo DNI, es la misma persona si el
+    # nombre Y el apellido se parecen. Si no se parecen, son dos titulares y no se adivina.
+    if not mismo_dni:
+        return False
+    if len(conjuntos) < len(filas):   # alguna fila sin DNI: solo el nombre las une, tiene que ser igual
+        return len(nombres) == 1
+    return all(_parecido(nombres[0][0], n) and _parecido(nombres[0][1], a) for n, a in nombres[1:])
+
+
+def _parecido(a: str, b: str) -> bool:
+    """Comparten una palabra (de 3+ letras) o se escriben casi igual."""
+    from difflib import SequenceMatcher
+    a, b = (" ".join(re.sub(r"[^a-z ]", " ", x).split()) for x in (a, b))   # "Figueroa(25%)" = "Figueroa"
+    if a == b:
+        return True
+    pa, pb = {w for w in a.split() if len(w) > 2}, {w for w in b.split() if len(w) > 2}
+    return bool(pa & pb) or SequenceMatcher(None, a, b).ratio() >= 0.8
+
+
+def _prueba_misma_persona():
+    f = lambda n, a, d="20111222": {"Nombre": n, "Apellido": a, "DNI": d, "Proyecto": "X"}
+    assert misma_persona([f("Nicolas", "Ciccioli"), f("Nicolas", "Cicciolli")])
+    assert misma_persona([f("Amilcar Lionel", "Figueroa"), f("Amilcar Lionel", "Figueroa(25%)")])
+    assert misma_persona([f("Aimara", "Villalba"), f("Aymara", "Villalba")])
+    assert not misma_persona([f("Matias", "Cori"), f("Soledad", "Sargenti")])
+    assert not misma_persona([f("Juan", "Perez"), f("Juan", "Perez", "30111222")])
 
 
 def panel_nombre(proyecto_excel: str):
@@ -287,6 +313,7 @@ def panel_nombre(proyecto_excel: str):
 
 
 def selftest():
+    _prueba_misma_persona()
     global _padron
     fake = [
         {"Apellido": "Gomez", "Nombre": "Ana", "Proyecto": "CAMPO MADERO - IBARLUCEA", "Lote": "45", "Manzana": "G"},
