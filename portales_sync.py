@@ -135,39 +135,39 @@ def desde_panel(panel: dict, anterior: dict | None = None) -> dict:
         "avance": {
             "gestion": int(float(b.get("avance_gestion") or 0)),
             "obra": int(float(b.get("avance_obra") or 0)),
-            "gestion_texto": (b.get("texto_gestion") or "").strip(),
-            "obra_texto": (b.get("texto_obra") or "").strip(),
+            "gestion_texto": _plano(b.get("texto_gestion")),
+            "obra_texto": _plano(b.get("texto_obra")),
         },
         "bitacora": [
-            {k: v for k, v in (("fecha", _fecha(x.get("fecha"))), ("titulo", (x.get("titulo") or "").strip()),
+            {k: v for k, v in (("fecha", _fecha(x.get("fecha"))), ("titulo", _sin_gritos(x.get("titulo"))),
                                 ("texto", _plano(x.get("texto"))), ("tipo", _norm(x.get("tipo")))) if v}
             for x in sorted(panel.get("Bitacora") or [], key=lambda x: _clave_fecha(x.get("fecha")), reverse=True)
             if x.get("titulo") or x.get("texto")
         ],
         "obra": [
             {k: v for k, v in (("r", (x.get("rubro") or "").strip()), ("p", int(float(x.get("avance") or 0))),
-                                ("nota", (x.get("nota") or "").strip())) if v != ""}
+                                ("nota", _plano(x.get("nota")))) if v != ""}
             for x in sorted(panel.get("Obra") or [], key=_orden) if x.get("rubro")
         ],
         "tramites": [
             {k: v for k, v in (("nombre", (x.get("tramite") or "").strip()),
                                 ("estado", _ESTADO_TRAMITE.get(_norm(x.get("estado")), "en_tramite")),
                                 ("fecha", (x.get("fecha") or "").strip()),
-                                ("nota", (x.get("descripcion") or "").strip())) if v}
+                                ("nota", _plano(x.get("descripcion")))) if v}
             for x in sorted(panel.get("Tramites") or [], key=_orden) if x.get("tramite")
         ],
         "escritura": {
             "pasos": [
                 {k: v for k, v in (("nombre", (x.get("paso") or "").strip()),
                                     ("estado", _ESTADO_PASO.get(_norm(x.get("estado")), "pendiente")),
-                                    ("detalle", (x.get("descripcion") or "").strip())) if v}
+                                    ("detalle", _plano(x.get("descripcion")))) if v}
                 for x in sorted(panel.get("Camino") or [], key=_orden) if x.get("paso")
             ],
-            "nota": (b.get("camino_franja") or "").strip(),
+            "nota": _plano(b.get("camino_franja")),
         },
         "temas": [
             {k: v for k, v in (("titulo", (x.get("tema") or "").strip()), ("estado", (x.get("estado") or "").strip()),
-                                ("texto", (x.get("descripcion") or "").strip()),
+                                ("texto", _plano(x.get("descripcion"))),
                                 ("impacto", (x.get("impacto") or "").strip())) if v}
             for x in sorted(panel.get("Temas") or [], key=_orden) if x.get("tema")
         ],
@@ -186,7 +186,7 @@ def desde_panel(panel: dict, anterior: dict | None = None) -> dict:
         titulo = x["titulo"].strip()
         if valor and _norm(valor) not in _norm(titulo):
             titulo += f" ({_minus(valor)})"
-        desc = (x.get("descripcion") or "").strip()
+        desc = _plano(x.get("descripcion"))
         aportes.append(f"{titulo}: {_minus(desc)}" if desc else titulo)
     if aportes:
         sale["aportes"] = aportes
@@ -205,7 +205,7 @@ def desde_panel(panel: dict, anterior: dict | None = None) -> dict:
         if _norm(x.get("publicar")) != "si" or not fid:
             continue
         fotos.append({k: v for k, v in (("fecha", _fecha(x.get("fecha"))), ("rubro", (x.get("rubro") or "").strip()),
-                                         ("texto", (x.get("descripcion") or "").strip()), ("drive_id", fid)) if v})
+                                         ("texto", _plano(x.get("descripcion"))), ("drive_id", fid)) if v})
     # Epigrafes que ya mejoramos a mano (misma foto) y fotos del repo que no estan en el panel.
     previas = {f.get("drive_id"): f for f in anterior.get("fotos", []) if f.get("drive_id")}
     for f in fotos:
@@ -222,6 +222,17 @@ def desde_panel(panel: dict, anterior: dict | None = None) -> dict:
     if anterior.get("datos"):      # lotes y hectareas (encabezado del panel)
         sale["datos"] = anterior["datos"]
     return sale
+
+
+def _sin_gritos(t) -> str:
+    """Titulo escrito todo en mayusculas en la planilla -> oracion normal ("CONVENIO FIRMADO" -> "Convenio firmado")."""
+    t = (t or "").strip()
+    letras = [c for c in t if c.isalpha()]
+    if len(letras) >= 8 and sum(c.isupper() for c in letras) / len(letras) > 0.8:
+        t = t[:1].upper() + t[1:].lower()
+        for sigla in ("EPE", "CLESAPE", "TGI", "CH1", "CH2", "CH3", "CUR", "DPV", "EIA"):
+            t = re.sub(rf"\b{sigla.lower()}\b", sigla, t)
+    return t
 
 
 def _minus(s: str) -> str:
@@ -305,6 +316,8 @@ def actualizar(panel: dict, archivo: str) -> dict:
 # --------------------------------------------------------------------- selftest
 
 def selftest():
+    assert _sin_gritos("CONVENIO ELÉCTRICO FIRMADO CON LA EPE") == "Convenio eléctrico firmado con la EPE"
+    assert _sin_gritos("Entrega de caños a CLESAPE") == "Entrega de caños a CLESAPE"
     panel = {
         "barrio": {"nombre": "Orígenes", "localidad": "Soldini, Santa Fe", "fecha_datos": "02/10/2026",
                    "avance_gestion": "90", "avance_obra": "85", "texto_gestion": "Todo aprobado.",

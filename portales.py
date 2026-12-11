@@ -520,7 +520,7 @@ def selftest():
     assert buscar_faq(cepe, "que pasa con la tgi")["pregunta"] == "¿Qué está frenando hoy el avance?"
     assert etapa_actual(cepe)["nombre"] == "Posesión para construir"
     assert "Escritura" not in pendientes_escritura(cepe)
-    assert "convenio" in _norm(" ".join(x["titulo"] for x in p["Orígenes"]["bitacora"][:2]))
+    assert "cooperativa" in _norm(" ".join(x["titulo"] for x in p["Orígenes"]["bitacora"][:2]))   # panel al 18/11
     # el convenio con la Cooperativa del 03/11 es de Origenes (Soldini): no se mezcla con otros barrios
     assert _fecha(ultima_novedad(p["Orígenes"])) >= (2026, 11, 3)
     for b in ("El Naranjo 1", "El Naranjo 2"):
@@ -531,7 +531,7 @@ def selftest():
             if f.get("archivo"):
                 assert ruta_foto(f) and os.path.isfile(ruta_foto(f)), (nombre, f["archivo"])
     fc = fotos(cepe)
-    assert fc and fc[0]["fecha"] == "06/10/2026" and all(_fecha(f) >= (2026, 8, 7) for f in fc)
+    assert fc and _fecha(fc[0]) >= (2026, 10, 6) and all(_fecha(f) >= (2026, 8, 7) for f in fc)   # las mas nuevas primero
     assert fotos(p["Orígenes"]) == [] and fotos(None) == []
     assert foto_por_id(cepe, foto_id(fc[0])) is fc[0]
     assert ruta_foto({"archivo": "../../wsp_bot.py"}) is None

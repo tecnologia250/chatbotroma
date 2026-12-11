@@ -6522,7 +6522,7 @@ def selftest():
         no = "5493410000031"
         verificar(no, "66666666", "Eva Diaz", "hola, origenes")
         r = build_reply("cuando tengo la escritura?", no)
-        assert "convenio eléctrico" in r and "meses" not in r and "10 días" not in r, r
+        assert "obra eléctrica" in r and "meses" not in r and "10 días" not in r, r   # panel al 18/11: convenio ya firmado
         r = build_reply("como viene?", no)
         assert "10 días" not in r and portales.ultima_novedad(portales.portal_de("Orígenes"))["titulo"] in r, r   # lo ultimo del portal
         assert "no tengo fotos de obra" in build_reply("tenes fotos?", no)   # Origenes no tiene fotos
