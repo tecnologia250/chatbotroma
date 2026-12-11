@@ -110,7 +110,7 @@ def codigo_panel(barrio: str, manzana=None, lote=None) -> str:
     var, defecto = CODIGOS.get(barrio, ("", ""))
     return ((os.environ.get(var) if var else "") or defecto).strip()
 REFRESCO = 15 * 60
-_vivo = {"t": 0.0, "hilo": None, "ultimo_ok": {}}
+_vivo = {"t": 0.0, "hilo": None, "ultimo_ok": {}, "crudo": {}}
 
 
 def _leer_panel(url: str, clave: str):
@@ -144,7 +144,9 @@ def refrescar(ahora: float | None = None) -> dict:
         if not url or barrio not in base or barrio in SIN_DATOS_EN_VIVO:
             continue
         try:
-            nuevo = portales_sync.desde_panel(_leer_panel(url, clave), _archivo.get(barrio) or base[barrio])
+            crudo = _leer_panel(url, clave)
+            nuevo = portales_sync.desde_panel(crudo, _archivo.get(barrio) or base[barrio])
+            _vivo["crudo"][barrio] = crudo
             _cache[barrio] = portales_sync.aplicar_ajustes(nuevo, ajustes)
             _vivo["ultimo_ok"][barrio] = ahora or time.time()
             resultado[barrio] = "ok"
@@ -351,6 +353,21 @@ def resumen(portal: dict, hoy: datetime.date | None = None) -> dict:
     }
 
 
+def completos() -> dict:
+    """Todo lo de cada panel de propietarios, para el Panel de Auditoria: el portal (lo que usa el bot),
+    lo que devolvio el panel tal cual (si se leyo en vivo), el link y como se entra."""
+    salida = {}
+    for barrio, portal in sorted(cargar().items()):
+        var, url = PANELES.get(barrio, ("", ""))
+        salida[barrio] = {
+            "portal": portal, "crudo": _vivo["crudo"].get(barrio), "en_vivo": _vivo["ultimo_ok"].get(barrio),
+            "url": (os.environ.get(var) if var else "") or url,
+            "ingreso": INGRESO.get(barrio) or ("Clave del barrio: " + codigo_panel(barrio) if codigo_panel(barrio)
+                                               else ""),
+        }
+    return salida
+
+
 def resumenes(hoy: datetime.date | None = None) -> list:
     return [resumen(p, hoy) for _, p in sorted(cargar().items())]
 
@@ -475,6 +492,9 @@ def selftest():
     finally:
         al_actualizar.remove(publicados.append)
     assert publicados and len(publicados[0]) == len(cargar())
+    comp = completos()   # lo que va al Panel de Auditoria: un registro completo por barrio
+    assert set(comp) == set(cargar()) and all(d["portal"].get("barrio") for d in comp.values())
+    assert comp["CEZA"]["ingreso"].startswith("Entrás") and "DEMO-CEPE" in comp["CEPE"]["ingreso"]
     p = cargar()
     assert set(p) >= {"Campo Madero", "CEPE", "El Naranjo 1", "El Naranjo 2", "Orígenes"}, set(p)
     for nombre, d in p.items():

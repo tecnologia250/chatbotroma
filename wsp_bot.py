@@ -5755,6 +5755,12 @@ def run(port: int | None = None):
 
 def _publicar_barrios(datos: list):
     _redis("SET", "barrios:resumen", json.dumps({"t": int(time.time()), "barrios": datos}, ensure_ascii=False))
+    # Todo lo de cada panel de propietarios, para el Panel de Auditoria (un registro por barrio)
+    try:
+        for barrio, d in portales.completos().items():
+            _redis("SET", f"panel:completo:{barrio}", json.dumps(dict(d, t=int(time.time())), ensure_ascii=False))
+    except Exception as e:
+        logger.error(f"No se pudo publicar el detalle de los paneles: {e}")
 
 
 class _Servidor(ThreadingHTTPServer):

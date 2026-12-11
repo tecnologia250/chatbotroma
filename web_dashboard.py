@@ -2318,6 +2318,75 @@ def api_barrios():
         return jsonify({"barrios": portales.resumenes(), "otros": {}, "no_entendidas": [], "kpi": {}})
 
 
+def paneles_completos() -> dict:
+    """Todo lo de cada panel de propietarios (lo publica el bot al leerlos; si no, la copia del repo)."""
+    base = portales.completos()
+    if UPSTASH_URL and UPSTASH_TOKEN:
+        try:
+            for barrio, raw in zip(list(base), _mget([f"panel:completo:{b}" for b in base]), strict=False):
+                d = _json(raw, None) if raw else None
+                if d and d.get("portal"):
+                    base[barrio] = d
+        except Exception as e:
+            logger.error(f"Paneles completos: {e}")
+    for barrio, d in base.items():
+        d["interno"] = interno_de(barrio)
+    # Los barrios que no tienen panel de propietarios: lo que se sabe de ellos sale del tablero de Gestion
+    try:
+        import gestion_roma
+        con_panel = {(d.get("interno") or {}).get("id") for d in base.values()}
+        for p in gestion_roma.datos().get("PROJS") or []:
+            if p.get("id") and p["id"] not in con_panel and p.get("nombre"):
+                base[p["nombre"]] = {"portal": None, "crudo": None, "en_vivo": None, "url": "", "ingreso": "",
+                                     "sin_panel": True, "interno": interno_de(p["id"])}
+    except Exception as e:
+        logger.error(f"Barrios sin panel: {e}")
+    return {"t": int(time.time()), "paneles": base, "tablero": _tablero_info()}
+
+
+# Lo que dice el tablero de Gestion (interno) de cada barrio, para compararlo con lo que ve el
+# propietario. Sin clientes sensibles ni documentos legales: eso tiene su propia seccion.
+_INTERNO_CAMPOS = ("id", "nombre", "localidad", "lotes", "hectareas", "avance_gestion", "avance_obra", "urgente",
+                   "entrega", "nota", "resumen", "hitos", "obra", "pendientes", "novedades", "acciones_ceo",
+                   "gestion_detalle", "partidas")
+
+
+def interno_de(barrio: str) -> dict:
+    try:
+        import gestion_roma
+        f = gestion_roma.ficha_equipo(barrio)
+        if not f:
+            return {}
+        sale = {k: f.get(k) for k in _INTERNO_CAMPOS}
+        d = gestion_roma.datos()
+        meta = (d.get("PROJECT_META") or {}).get(f["id"]) or {}
+        proj = next((p for p in d.get("PROJS") or [] if p.get("id") == f["id"]), {})
+        sale["masterplan"] = ((meta.get("masterplan") or proj.get("masterplan") or {}).get("url")) or ""
+        sale["carpetas"] = [{"nombre": x.get("nombre"), "url": x.get("url")} for x in f.get("documentos") or []
+                            if isinstance(x, dict) and x.get("url")]
+        leg = f.get("legales") or {}
+        sale["docs_legales"] = [{k: x.get(k) for k in ("nombre", "tipo", "descripcion", "link")}
+                                for x in leg.get("docsPrincipales") or [] if isinstance(x, dict)]
+        sale["novedades_fecha"] = d.get("NOVEDADES_FECHA") or ""
+        return sale
+    except Exception as e:
+        logger.error(f"Tablero de Gestion para {barrio}: {e}")
+        return {}
+
+
+def _tablero_info() -> dict:
+    try:
+        import gestion_roma
+        return gestion_roma.info_fuente()
+    except Exception:
+        return {}
+
+
+@app.route('/api/paneles')
+def api_paneles():
+    return jsonify(paneles_completos())
+
+
 _ANOTADA = re.compile(r"^\[([^\]-]+(?:-[^\]-]+)*)-([A-Z_]+)\]\s+(.*?)\s+\((.*?), lote (.*?), mz (.*?)\)\s+(\S*)\s+→\s+(.*)$", re.S)
 
 
