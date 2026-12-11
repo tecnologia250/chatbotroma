@@ -2,30 +2,37 @@
   "barrio": "Orígenes",
   "nombre_portal": "Orígenes",
   "localidad": "Soldini",
-  "datos_al": "05/11/2026",
-  "datos": {"hectareas": "7,3", "lotes": 129},
+  "datos_al": "18/11/2026",
   "avance": {
     "gestion": 91,
     "obra": 85,
-    "gestion_texto": "Todas las aprobaciones de la Comuna y de la Provincia están obtenidas: uso conforme, convenio urbanístico, factibilidades, Certificados Hídricos 1 y 2 y categorización ambiental. Y recientemente se firmó el convenio con la Cooperativa Eléctrica para el permiso de inicio de obra.",
-    "obra_texto": "Red de agua, red cloacal, impulsión cloacal, calzadas internas y alumbrado terminados. El proveedor de la obra eléctrica ya está contratado y los materiales están acopiados: se trabaja con la Cooperativa en las definiciones necesarias para organizar el comienzo de las obras y establecer el proceso de ejecución e inspección. Una vez confirmadas las condiciones correspondientes, se comunicará la organización de los trabajos."
+    "gestion_texto": "Todas las aprobaciones de la Comuna y de la Provincia están obtenidas: uso conforme, convenio urbanístico, factibilidades, Certificados Hídricos 1 y 2 y categorización ambiental. Recientemente se firmó el convenio con la Cooperativa Eléctrica, se pagó el cargo de conexión y se obtuvo el acta de inicio de obra.",
+    "obra_texto": "Red de agua, red cloacal, impulsión cloacal, calzadas internas y alumbrado terminados. El proveedor de la obra eléctrica ya está contratado y los materiales están acopiados: el mismo trabaja con Cooperativa las definiciones necesarias para organizar el comienzo de las obras y establecer el proceso de ejecución e inspección. Una vez confirmadas las condiciones correspondientes, comunicaremos la organización de los trabajos y los plazos previstos."
   },
   "bitacora": [
     {
+      "fecha": "17/11/2026",
+      "titulo": "Actualización a la comuna del estado de gestión con cooperativa",
+      "texto": "Presentación de actualización de estado de gestión del desarrollo con la cooperativa eléctrica."
+    },
+    {
+      "fecha": "05/11/2026",
+      "titulo": "Emisión de acta de inicio de obra eléctrica por cooperativa"
+    },
+    {
       "fecha": "04/11/2026",
-      "titulo": "Ingreso del proyecto eléctrico visado por el Colegio de Ingenieros Especialistas a la Cooperativa Eléctrica",
-      "texto": "Se completó este paso requerido por convenio para la emisión del acta de inicio de obra. En paralelo se trabaja con la Cooperativa en las definiciones necesarias para organizar el comienzo de las obras y establecer el proceso de ejecución e inspección. Una vez confirmadas las condiciones correspondientes, comunicaremos la organización de los trabajos."
+      "titulo": "Ingreso de proyecto eléctrico visado por el Colegio de Ingenieros Especialistas a Cooperativa Eléctrica",
+      "texto": "Se completó este paso requerido por convenio para la emisión del acta de inicio de obra. En paralelo se trabaja con Cooperativa las definiciones necesarias para organizar el comienzo de las obras y establecer el proceso de ejecución e inspección. Nuestra expectativa es recibir esas respuestas durante los próximos días. Una vez confirmadas las condiciones correspondientes, comunicaremos la organización de los trabajos y los plazos previstos."
     },
     {
       "fecha": "03/11/2026",
-      "titulo": "Convenio eléctrico firmado y abono del cargo de conexión de $115 millones",
-      "texto": "Este hito en la gestión es el paso previo fundamental para el inicio de obra. Según lo acordado, se debe ingresar el proyecto visado por el Colegio de Ingenieros Especialistas para la emisión del acta de inicio de obra. Para eso ya se abonaron los $3M en aportes, y el proyecto ya se encuentra visado y listo para presentar."
+      "titulo": "Convenio eléctrico firmado y abono de cargo de conexión de $115 millones",
+      "texto": "Este hito en la gestión es el paso previo fundamental para el inicio de obra. Según lo acordado en el mismo se debe ingresar el proyecto visado por el Colegio de Ingenieros especialistas para la emisión del acta de inicio de obra. Para el mismo ya abonaron los $3M en aportes, ya se encuentra visado y listo para presentar."
     },
     {
       "fecha": "02/10/2026",
       "titulo": "Convenio eléctrico: en escribanía para su firma",
-      "texto": "Las instancias técnicas con la Cooperativa de Soldini ya fueron superadas. El convenio eléctrico está en escribanía y su firma está prevista en los próximos 10 días. Con esa firma comienza la obra eléctrica del barrio, con un plazo estimado de 4 a 6 meses. Vamos a informar la fecha de inicio en este panel apenas esté confirmada.",
-      "tipo": "critico"
+      "texto": "Las instancias técnicas con la Cooperativa de Soldini ya fueron superadas. El convenio eléctrico está en escribanía y su firma está prevista en los próximos 10 días. Con esa firma comienza la obra eléctrica del barrio, con un plazo estimado de 4 a 6 meses. Vamos a informar la fecha de inicio en este panel apenas esté confirmada."
     },
     {
       "fecha": "02/10/2026",
@@ -72,7 +79,7 @@
     {
       "r": "Red eléctrica interna",
       "p": 0,
-      "nota": "Proveedor contratado y materiales acopiados. Con el convenio firmado, se coordina con la Cooperativa el comienzo de la obra."
+      "nota": "Proveedor contratado y materiales acopiado, próxima a ejecutar."
     },
     {
       "r": "Red eléctrica externa",
@@ -122,17 +129,30 @@
       "fecha": "22/06/2021"
     },
     {
-      "nombre": "Factibilidades de agua, cloaca y residuos",
-      "estado": "aprobado"
+      "nombre": "Factibilidades de agua y cloaca",
+      "estado": "aprobado",
+      "fecha": "19/03/2021"
+    },
+    {
+      "nombre": "Factibilidad de recolección de residuos sólidos urbanos",
+      "estado": "aprobado",
+      "fecha": "11/11/2021"
+    },
+    {
+      "nombre": "Factibilidad eléctrica de Soldini",
+      "estado": "aprobado",
+      "fecha": "11/08/2021"
     },
     {
       "nombre": "Factibilidad de gas",
       "estado": "aprobado",
+      "fecha": "22/04/2024",
       "nota": "Otorgada por Litoral Gas."
     },
     {
       "nombre": "Mensura visada",
-      "estado": "aprobado"
+      "estado": "aprobado",
+      "fecha": "30/11/2022"
     },
     {
       "nombre": "Certificados Hídricos 1 y 2",
@@ -148,8 +168,8 @@
     {
       "nombre": "Convenio eléctrico con la Cooperativa",
       "estado": "aprobado",
-      "nota": "Firmado ante la Cooperativa eléctrica de Soldini. Habilita el inicio de la obra eléctrica.",
-      "fecha": "03/11/2026"
+      "fecha": "03/11/2026",
+      "nota": "Instancias técnicas superadas. El convenio está en escribanía y su firma está prevista en los próximos 10 días. Habilita el inicio de la obra eléctrica."
     },
     {
       "nombre": "Adenda con la Comuna por obras complementarias",
@@ -201,12 +221,12 @@
       {
         "nombre": "Convenio eléctrico",
         "estado": "hecho",
-        "detalle": "Convenio firmado con la Cooperativa eléctrica de Soldini."
+        "detalle": "Pago de cargo de conexión y convenio firmado."
       },
       {
         "nombre": "Obra eléctrica y pluviales",
         "estado": "actual",
-        "detalle": "Proveedor contratado y materiales acopiados. Se coordina con la Cooperativa el comienzo de la obra."
+        "detalle": "Proveedor contratado y materiales acopiados. Plazo estimado de 4 a 6 meses desde la firma del convenio."
       },
       {
         "nombre": "Finales de obra y CH3",
@@ -224,14 +244,14 @@
         "detalle": "Firma de la escritura de tu lote."
       }
     ],
-    "nota": "Con el convenio eléctrico firmado, se coordina con la Cooperativa el comienzo de la obra eléctrica."
+    "nota": "El proveedor de la obra eléctrica ya está contratado y los materiales están acopiados, próximamente comienza la obra eléctrica: plazo estimado de 4 a 6 meses."
   },
   "temas": [
     {
-      "titulo": "Convenio eléctrico con la Cooperativa",
-      "estado": "Firmado",
-      "texto": "El convenio con la Cooperativa eléctrica de Soldini ya está firmado. Ahora se coordinan las definiciones para organizar el comienzo de la obra eléctrica. El proveedor ya está contratado y los materiales están acopiados.",
-      "impacto": "Habilita el comienzo de la obra eléctrica."
+      "titulo": "Inicio de obra eléctrica",
+      "estado": "En curso",
+      "texto": "El convenio con la Cooperativa Eléctrica ya fue firmado, el cargo de conexión pagado, del proyecto eléctrico visado por el Colegio de Ingenieros de especialistas ya está abonado los aportes y completado el visado. Recientemente se emitió el acta de inicio de obra por parte de la cooperativa. El proveedor de la obra ya está contratado y los materiales están acopiados.",
+      "impacto": "Rubro fundamental para posesión."
     },
     {
       "titulo": "Obras pluviales",
@@ -254,7 +274,7 @@
         "electric",
         "energia"
       ],
-      "respuesta": "Todas las aprobaciones de la Comuna y de la Provincia están obtenidas, y las redes de agua, cloaca, calzadas y alumbrado están terminadas. Para la obra eléctrica ya está firmado el convenio con la Cooperativa de Soldini, y el proyecto tiene sus firmas y sellados ante el Colegio de Ingenieros. Ahora se coordinan con la Cooperativa las definiciones para organizar el comienzo de la obra."
+      "respuesta": "Sabemos que los plazos no se cumplieron y te pedimos disculpas. Todas las aprobaciones de la Comuna, Cooperativa y de la Provincia están obtenidas, y las redes de agua, cloaca, calzadas y alumbrado están terminadas. El convenio con la Cooperativa Eléctrica ya fue firmado, el cargo de conexión pagado, del proyecto eléctrico visado por el Colegio de Ingenieros de especialistas ya está abonado los aportes y completado el visado. Recientemente se emitió el acta de inicio de obra por parte de la cooperativa. El proveedor de la obra ya está contratado y los materiales están acopiados."
     },
     {
       "pregunta": "¿Cuándo empieza la obra eléctrica?",
@@ -264,7 +284,7 @@
         "obra electrica",
         "cuando empieza"
       ],
-      "respuesta": "El convenio con la Cooperativa ya está firmado. El proveedor está contratado y los materiales están acopiados. Ahora se coordinan con la Cooperativa las definiciones para organizar el inicio de los trabajos; apenas esté confirmado, te avisamos."
+      "respuesta": "Red de agua, red cloacal, impulsión cloacal, calzadas internas y alumbrado terminados. El proveedor de la obra eléctrica ya está contratado y los materiales están acopiados: el mismo trabaja con Cooperativa las definiciones necesarias para organizar el comienzo de las obras y establecer el proceso de ejecución e inspección. Una vez confirmadas las condiciones correspondientes, comunicaremos la organización de los trabajos y los plazos previstos."
     },
     {
       "pregunta": "¿Por qué se demoró el barrio?",
@@ -283,7 +303,7 @@
         "seguro",
         "legal"
       ],
-      "respuesta": "Sí. Orígenes tiene aprobados el uso conforme, el convenio urbanístico, las factibilidades de servicios, los Certificados Hídricos 1 y 2 y la categorización ambiental. Podés descargarlos en Documentos de aprobación."
+      "respuesta": "Sí. Orígenes tiene aprobados el uso conforme, el convenio urbanístico, mensura visada, las factibilidades de servicios, los Certificados Hídricos 1 y 2, categorización ambiental y convenio eléctrico. Podés descargarlos en Documentos de aprobación."
     },
     {
       "pregunta": "¿Qué falta para la escritura?",
@@ -307,7 +327,11 @@
     "Calles Islas Malvinas y Venezuela (en gestión): asfalto y paquete estructural en calles vecinas al barrio, a definir en una adenda con la Comuna."
   ],
   "demora": {
-    "texto": "Además de los plazos de los organismos, se sumaron factores externos: Pandemia (2020): atención restringida en organismos públicos y demoras en el suministro de materiales. Inflación: el costo de construcción pasó de USD 600 a USD 1.400 por m². La empresa lo absorbió sin trasladarlo al precio de los lotes. Certificados hídricos: se tramitaron entre octubre de 2021 y agosto de 2024, casi tres años de gestión ante la Provincia. Cambio de gestión provincial (fines de 2023): nuevos criterios técnicos, digitalización de expedientes y reorganización de las áreas técnicas. Licitación de obra eléctrica: la obra eléctrica es uno de los rubros más complejos y con más actores (contratista de mano de obra, proveedor de materiales y licitador), lo que extiende los plazos de licitación. Convenio eléctrico: la obra eléctrica requiere un convenio con la Cooperativa de Soldini, que ya está firmado. Hoy todas las aprobaciones de la Comuna y de la Provincia están obtenidas. Con el convenio firmado, se coordina con la Cooperativa el comienzo de la obra eléctrica."
+    "texto": "Además de los plazos de los organismos, se sumaron factores externos: Pandemia (2020): atención restringida en organismos públicos y demoras en el suministro de materiales. Inflación: el costo de construcción pasó de USD 600 a USD 1.400 por m². La empresa lo absorbió sin trasladarlo al precio de los lotes. Certificados hídricos: se tramitaron entre octubre de 2021 y agosto de 2024, casi tres años de gestión ante la Provincia. Cambio de gestión provincial (fines de 2023): nuevos criterios técnicos, digitalización de expedientes y reorganización de las áreas técnicas. Licitación de obra eléctrica: La obra eléctrica es una de las rubros más complejo y con la mayor cantidad de interacciones entre el contratista de mano de obra, proveedor de materiales y el licitador, lo que extende los plazos de licitación considerablemente. Convenio eléctrico: la obra eléctrica requiere un convenio con la Cooperativa de Soldini, el mismo ya se encuentra firmado, ya se pagó el cargo de conexión y recientemenete se emitió el acta de inicio de obra. En paralelo, proveedor y cooperativa se alinean en el proceso de ejecución e inspección. Hoy todas las aprobaciones de la Comuna, Cooperativa y de la Provincia están obtenidas."
   },
-  "contacto": "Postventa Grupo Roma: 341 712-1804"
+  "contacto": "Postventa Grupo Roma: 341 712-1804",
+  "datos": {
+    "hectareas": "7,3",
+    "lotes": 129
+  }
 }

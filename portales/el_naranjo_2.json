@@ -2,19 +2,18 @@
   "barrio": "El Naranjo 2",
   "nombre_portal": "El Naranjo 2",
   "localidad": "Ibarlucea",
-  "datos_al": "24/09/2026",
-  "datos": {"hectareas": "18,2", "lotes": 336},
+  "datos_al": "18/11/2026",
   "avance": {
     "gestion": 68,
     "obra": 62,
-    "gestion_texto": "Uso conforme, convenio urbanístico, factibilidades y Certificado Hídrico 1 aprobados. El paso clave en curso es el Certificado Hídrico 2, que destraba las obras pluviales y completa la categorización ambiental, ya presentada en papel en el Ministerio de Ambiente.",
+    "gestion_texto": "Uso conforme, convenio urbanístico, factibilidades y Certificado Hídrico 1 aprobados. El paso clave en curso es el Certificado Hídrico 2.",
     "obra_texto": "Calzadas, cordones cuneta y red de agua interna terminados. Las obras pluviales y eléctricas esperan la aprobación provinciales para avanzar."
   },
   "bitacora": [
     {
       "fecha": "01/10/2026",
       "titulo": "Certificado Hídrico 2: en evaluación técnica",
-      "texto": "El Certificado Hídrico 2 de El Naranjo 2 está en evaluación técnica en la Secretaría de Recursos Hídricos (expediente técnico 01907-0016058-1, compartido con El Naranjo 1). Cuando se apruebe, la misma Secretaría gestiona la aprobación de Vialidad Provincial (DPV). ¿Por qué El Naranjo 1 está más avanzado? Porque ya tiene aprobados el CH2 y DPV. Hoy está en un visto bueno administrativo entre ministerios, necesario porque la Ruta 34S pertenece a Vialidad Provincial. El Naranjo 2 va a seguir ese mismo recorrido cuando se apruebe su CH2."
+      "texto": "El Certificado Hídrico 2 de El Naranjo 2 está en evaluación técnica en la Secretaría de Recursos Hídricos (expediente técnico 01907-0016058-1, compartido con El Naranjo 1). Cuando se apruebe, la misma Secretaría gestiona la aprobación de Vialidad Provincial (DPV). ¿Por qué El Naranjo 1 está más avanzado? Porque ya tiene aprobados el CH2 y DPV. El Naranjo 2 va a seguir ese mismo recorrido cuando se apruebe su CH2."
     },
     {
       "fecha": "22/07/2026",
@@ -118,7 +117,7 @@
     {
       "nombre": "Proyecto eléctrico y aprobación de la Cooperativa",
       "estado": "en_tramite",
-      "nota": "Proyecto contratado. La aprobación de la Cooperativa está en trámite."
+      "nota": "Proyecto contratado y en elaboración. Después siguen la aprobación, el convenio y la obra."
     },
     {
       "nombre": "Categorización ambiental",
@@ -163,7 +162,12 @@
       {
         "nombre": "Aprobaciones iniciales",
         "estado": "hecho",
-        "detalle": "Uso conforme, convenio urbanístico, Certificado Hídrico 1 y mensura visada."
+        "detalle": "Uso conforme, convenio urbanístico, factibildiades y mensura visada."
+      },
+      {
+        "nombre": "Certificado Hídrico 1",
+        "estado": "hecho",
+        "detalle": "1ra etapa - Certificado de zonificación"
       },
       {
         "nombre": "Certificado Hídrico 2",
@@ -173,7 +177,7 @@
       {
         "nombre": "Ambiente y CUR",
         "estado": "pendiente",
-        "detalle": "Categorización ambiental (ya presentada en papel en el Ministerio de Ambiente, a la espera del CH2), Estudio de Impacto Ambiental y CUR."
+        "detalle": "Categorización ambiental, Estudio de Impacto Ambiental y CUR."
       },
       {
         "nombre": "Obras de infraestructura",
@@ -213,8 +217,8 @@
     {
       "titulo": "Proyecto eléctrico",
       "estado": "En curso",
-      "texto": "El proyecto eléctrico está contratado. La aprobación de la Cooperativa está en trámite.",
-      "impacto": "Condición previa para la red eléctrica y el alumbrado público."
+      "texto": "El proyecto está contratado y en elaboración. Después lo aprueba la Cooperativa y se firma el convenio para ejecutar la obra.",
+      "impacto": "Condicion previa para la ejecución de la  red eléctrica y el alumbrado público."
     },
     {
       "titulo": "Obras pluviales externas",
@@ -272,7 +276,7 @@
         "agua",
         "electric"
       ],
-      "respuesta": "Agua: la red está ejecutada en su mayor parte. Luz: el proyecto eléctrico está contratado y la aprobación de la Cooperativa está en trámite."
+      "respuesta": "Agua: la red está ejecutada en su mayor parte. Luz: el proyecto eléctrico está contratado y en elaboración. Después lo aprueba la Cooperativa, se firma el convenio y se ejecuta la obra."
     },
     {
       "pregunta": "¿Qué falta para la escritura?",
@@ -292,7 +296,7 @@
     }
   ],
   "demora": {
-    "texto": "Además de los plazos de los organismos, se sumaron factores externos: Pandemia (2020): atención restringida en organismos públicos y demoras en el suministro de materiales. Inflación: el costo de construcción pasó de USD 600 a USD 1.400 por m². La empresa lo absorbió sin trasladarlo al precio de los lotes. Cambio de gestión provincial (fines de 2023): nuevos criterios técnicos, digitalización de expedientes y reorganización de las áreas técnicas. Revisión de todos los proyectos (2024): tras la clausura del barrio Damfield, la Provincia revisó los desarrollos de la región, con especial foco en la cuenca del arroyo Ludueña, donde está El Naranjo 2. Nuevas normas: en un año y medio se emitieron 11 memorándums hídricos, contra 5 en los 23 años anteriores. Para El Naranjo 2 se pidió adaptar el proyecto hidráulico a la Ley del Ludueña (N° 13.246). Hoy el paso clave es la aprobación del Certificado Hídrico 2, que destraba las obras pluviales y los trámites que siguen."
+    "texto": "Además de los plazos de los organismos, se sumaron factores externos: Pandemia (2020): atención restringida en organismos públicos y demoras en el suministro de materiales. Inflación: el costo de construcción pasó de USD 600 a USD 1.400 por m². La empresa lo absorbió sin trasladarlo al precio de los lotes. Cambio de gestión provincial (fines de 2023): nuevos criterios técnicos, digitalización de expedientes y reorganización de las áreas técnicas. Revisión de todos los proyectos (2024): tras la clausura del barrio Damfield, la Provincia revisó los desarrollos de la región, con especial foco en la cuenca del arroyo Ludueña, donde está El Naranjo 2. Nuevas normas: en un año y medio se emitieron 11 memorándums hídricos, contra 5 en los 23 años anteriores. Para El Naranjo 2 se pidió adaptar el proyecto hidráulico a la Ley del Ludueña (N° 13.246). Hoy el paso clave es la aprobación del Certificado Hídrico 2, que destraba los trámites que siguen."
   },
   "fotos": [
     {
@@ -314,5 +318,9 @@
       "drive_id": "1YEC7T5N2P1L_6kKGPMAtneRPapvOINja"
     }
   ],
-  "contacto": "Postventa Grupo Roma: 341 712-1804"
+  "contacto": "Postventa Grupo Roma: 341 712-1804",
+  "datos": {
+    "hectareas": "18,2",
+    "lotes": 336
+  }
 }

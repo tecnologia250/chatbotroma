@@ -2,8 +2,7 @@
   "barrio": "CEPE",
   "nombre_portal": "Comunidad Evolutiva Pueblo Esther",
   "localidad": "Pueblo Esther",
-  "datos_al": "24/09/2026",
-  "datos": {"hectareas": "28,3", "lotes": 417},
+  "datos_al": "19/11/2026",
   "avance": {
     "gestion": 92,
     "obra": 80,
@@ -11,6 +10,31 @@
     "obra_texto": "Redes internas de agua, cloaca y calzadas terminadas. La red eléctrica interna está en su tramo final."
   },
   "bitacora": [
+    {
+      "fecha": "16/11/2026",
+      "titulo": "Nueva ratificación de solicitud de levantamiento de paralización local",
+      "texto": "Habiendo cumplido con todas las gestiones provinciales y locales, se solicita nuevamente el levantamiento de paralización y continuar las obras en un marco de inspección ordinario."
+    },
+    {
+      "fecha": "12/11/2026",
+      "titulo": "Entrega de materiales a la Cooperativa CLESAPE",
+      "texto": "Entrega de 79 columnas de hormigón para la localidad de Pueblo Esther a la cooperativa CLESAPE, en el marco de convenio de agua y electricidad."
+    },
+    {
+      "fecha": "19/10/2026",
+      "titulo": "Entrega de materiales a la Cooperativa CLESAPE",
+      "texto": "Finalizamos la entrega de caños a la cooperativa de CLESAPE, en marco del convenio de agua y electricidad. En noviembre están programado continuar con la entrega de columnas de hormigón para redes eléctricas de la localidad."
+    },
+    {
+      "fecha": "14/10/2026",
+      "titulo": "Entrega de materiales a la Cooperativa CLESAPE",
+      "texto": "Continuamos con la entrega de caños y materiales a la Cooperativa CLESAPE para cerrar el convenio de agua y electricidad del barrio. En esta oportunidad se están entregando 10 caños PVC y 8 cuplas."
+    },
+    {
+      "fecha": "06/10/2026",
+      "titulo": "Entrega de materiales a la Cooperativa CLESAPE",
+      "texto": "Continuamos con la entrega de caños y materiales a la Cooperativa CLESAPE para cerrar el convenio de agua y electricidad del barrio."
+    },
     {
       "fecha": "24/09/2026",
       "titulo": "Entrega de materiales a la Cooperativa CLESAPE",
@@ -346,7 +370,7 @@
     "Donación de adoquines (8.812 m²): entregados a la Municipalidad como obra complementaria del convenio urbanístico."
   ],
   "demora": {
-    "texto": "Además de los plazos de los organismos, se sumaron factores externos: Pandemia (2020): atención restringida en organismos públicos y demoras en el suministro de materiales. Inflación: el costo de construcción pasó de USD 600 a USD 1.400 por m². La empresa lo absorbió sin trasladarlo al precio de los lotes. Cambio de gestión provincial (fines de 2023): nuevos criterios técnicos, digitalización de expedientes y reorganización de las áreas técnicas. Revisión de todos los proyectos (2024): tras la clausura del barrio Damfield, la Provincia revisó los desarrollos de la región y suspendió obras, entre ellas la de CEPE. Nuevas normas: en un año y medio se emitieron 11 memorándums hídricos, contra 5 en los 23 años anteriores, y se aplicaron también a expedientes ya iniciados. Hoy todas las aprobaciones provinciales están obtenidas y el Ministerio levantó su suspensión de obra en noviembre de 2025. Falta que la Municipalidad emita el levantamiento de su paralización preventiva, en la que se avanza mediante un acuerdo entre las partes, junto con el tema del TGI."
+    "texto": "Además de los plazos de los organismos, se sumaron factores externos: Pandemia (2020): atención restringida en organismos públicos y demoras en el suministro de materiales. No solo la gestión en entidades públicas se vió suspendida durante la pandemia sino que cuando se retomó se habían acumulado los trabajos y se realentizaron los plazos. Inflación: el costo de construcción pasó de USD 600 a USD 1.400 por m². La empresa lo absorbió sin trasladarlo al precio de los lotes. Cambio de gestión provincial (fines de 2023): nuevos criterios técnicos, digitalización de expedientes y reorganización de las áreas técnicas. Revisión de todos los proyectos (2024): tras la clausura del barrio Damfield, la Provincia revisó los desarrollos de la región y suspendió obras, entre ellas la de CEPE. Nuevas normas: en un año y medio se emitieron 11 memorándums hídricos, contra 5 en los 23 años anteriores, y se aplicaron también a expedientes ya iniciados. Hoy todas las aprobaciones provinciales están obtenidas y el Ministerio levantó su suspensión de obra en noviembre de 2025. Falta que la Municipalidad emita el levantamiento de su paralización preventiva, en la que se avanza mediante un acuerdo entre las partes, junto con el tema del TGI."
   },
   "que_hacer": {
     "texto": "Mientras tanto podés adelantar el proyecto de tu casa: 1) Grupo Roma avanza con los visados previos de tu proyecto: tu profesional envía el proyecto por email y lo revisamos según el procedimiento y el Manual del Vecino. Ajustamos cada proyecto a la normativa y a la nomenclatura requerida, para que el expediente entre completo a la Municipalidad y no haya reprocesos en documentación, correcciones ni aranceles. 2) trabajá con un profesional matriculado: es condición para presentar los planos ante la empresa, el colegio profesional y la Municipalidad, y obtener el permiso de edificación. 3) leé el Código de Convivencia y el Manual del Vecino: los recibís por email. Definen FOS y FOT, alturas, retiros, ochavas y el procedimiento de obra del barrio."
@@ -501,7 +525,17 @@
       "rubro": "Obras con la Cooperativa CLESAPE",
       "texto": "Caños PEAD de 160 mm con cuplas listos para su traslado a la Cooperativa CLESAPE.",
       "drive_id": "1ZbXT_kttfvpH6YkQFqLEeeuNm8pItXNe"
+    },
+    {
+      "fecha": "14/10/2026",
+      "rubro": "Obras con la Cooperativa CLESAPE",
+      "texto": "Caños PEAD de 160 mm con cuplas listos para su traslado a la Cooperativa CLESAPE.",
+      "drive_id": "1UTqeexQEtLVteSpZ4OaYE82t3x7ureUV"
     }
   ],
-  "contacto": "Postventa Grupo Roma: 341 712-1804"
+  "contacto": "Postventa Grupo Roma: 341 712-1804",
+  "datos": {
+    "hectareas": "28,3",
+    "lotes": 417
+  }
 }
