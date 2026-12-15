@@ -26,7 +26,7 @@ MODELO = (os.environ.get("ROMI_MODELO") or "claude-sonnet-5-5").strip()
 TIMEOUT = float(os.environ.get("ROMI_IA_TIMEOUT") or 30)
 MAX_TOKENS = 700
 AREAS = ("legales", "administracion", "comercial", "obra", "gestion", "direccion", "equipo")
-_FALLOS = {"n": 0, "hasta": 0.0}   # si la API falla seguido, se pausa 10 min y siguen las reglas
+_FALLOS = {"n": 0, "hasta": 0.0, "ult": ""}   # si la API falla seguido, se pausa 10 min y siguen las reglas
 
 
 def clave() -> str:
@@ -231,7 +231,8 @@ def responder(texto: str, historial: list, cliente_txt: str, barrio_txt: str, pa
         if _FALLOS["n"] >= 3:
             _FALLOS["hasta"] = time.time() + 600
             _FALLOS["n"] = 0
-        logger.error(f"IA no respondió ({MODELO}): {e}")
+        _FALLOS["ult"] = re.sub(r"sk-ant-[\w-]+", "[clave]", str(e))[:300]
+        logger.error(f"IA no respondió ({MODELO}): {_FALLOS['ult']}")
         return None
 
 
@@ -271,7 +272,7 @@ def selftest():
     finally:
         os.environ["ANTHROPIC_API_KEY"] = viejo or ""
         os.environ.pop("ROMI_IA", None)
-        _FALLOS.update(n=0, hasta=0.0)
+        _FALLOS.update(n=0, hasta=0.0, ult="")
     return True
 
 

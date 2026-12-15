@@ -5439,11 +5439,12 @@ def panel_probar(ticket: str) -> tuple:
                         for h in (pedido.get("historial") or [])[-14:] if isinstance(h, dict)]
     derivas = []
     t0 = time.time()
+    romi_ia._FALLOS["hasta"] = 0.0   # el probador siempre intenta, aunque la IA este en pausa
     r = _responder_ia(mensaje, est, "0000000000", anotar=derivas)
     if r:
         r = _sin_fechas_respuesta(_sin_culpa(r)) or r
     return 200, dict(info, respuesta=r, derivar=derivas[0] if derivas else None, seg=round(time.time() - t0, 1),
-                     mensaje="" if r else "La IA no respondió (mirá el registro de errores).")
+                     mensaje="" if r else "La IA no respondió: " + (romi_ia._FALLOS.get("ult") or "sin detalle"))
 
 
 def panel_verificado(ticket: str) -> tuple:
