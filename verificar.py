@@ -22,7 +22,7 @@ import warnings
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 MODULOS = ["clientes.py", "demora.py", "envios.py", "gestion_roma.py", "registro.py", "panel_sync.py", "portales.py",
-           "portales_sync.py", "wsp_bot.py", "web_dashboard.py"]
+           "portales_sync.py", "romi_ia.py", "wsp_bot.py", "web_dashboard.py"]
 SUELTOS = {"analizar_excel.py", "arreglar_excel.py", "debug_test.py", "test_ticket_format.py"}
 
 
@@ -38,7 +38,7 @@ def paso(nombre: str, ok: bool, detalle: str = "") -> bool:
 # en el Redis real o encolarian mensajes de WhatsApp.
 _SECRETAS = ("UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "WHATSAPP_TOKEN",
              "WHATSAPP_PHONE_ID", "QSTASH_TOKEN", "BOT_URL", "META_APP_SECRET", "VERIFY_TOKEN",
-             "DASHBOARD_USER", "DASHBOARD_PASSWORD", "RESPUESTA_INMEDIATA")
+             "DASHBOARD_USER", "DASHBOARD_PASSWORD", "RESPUESTA_INMEDIATA", "ANTHROPIC_API_KEY", "ROMI_IA")
 
 
 def _entorno_de_prueba() -> dict:

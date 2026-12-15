@@ -55,6 +55,7 @@ import gestion_roma
 import registro
 import panel_sync
 import portales
+import romi_ia
 
 # Cache en memoria del proceso. La fuente de verdad, si hay Redis configurado, es
 # Redis (Render free borra el disco y la RAM al dormirse o redesplegar).
@@ -4356,6 +4357,12 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
         return (prefijo + "\n\n" + r) if r else prefijo
 
     cliente = estado["cliente"]
+    # Romi con IA: entiende y redacta con los datos del panel (si esta prendida para este numero).
+    # Si falla o tarda, sigue todo lo de abajo (las reglas de siempre).
+    if not estado.get("_en_partes") and romi_ia.activa(es_prueba(numero)):
+        r = _responder_ia(text_in, estado, numero, reengancha)
+        if r:
+            return r
     # El "te paso el detalle?" vale solo para el mensaje siguiente. _avance_para lo
     # vuelve a activar si corresponde.
     ofrecido = estado.get("ofreci_detalle", False)
@@ -4553,6 +4560,62 @@ def _responder(text_in: str, estado: dict, numero: str, reengancha: bool = False
 _NO_CLAVE = {"cuando", "donde", "porque", "tienen", "tiene", "ustedes", "barrio", "quiero", "saber", "sobre",
              "puedo", "pueden", "estan", "esta", "hicieron", "hacen", "algun", "alguna", "todavia", "ahora", "decime",
              "contame", "nuestro", "nuestra", "mismo", "entonces", "tambien", "cuanto", "cuanta", "falta", "faltan"}
+
+
+def _contexto_cliente_ia(cliente: dict, estado: dict, reengancha: bool) -> str:
+    lineas = [f"Nombre de pila: {_nombre(cliente) or 'sin dato'}", f"Barrio: {_barrio(cliente)}"]
+    otros = [l for l in (estado.get("mis_lotes") or []) if isinstance(l, dict)]
+    if len(otros) > 1:
+        lineas.append(f"Tiene {len(otros)} lotes con nosotros.")
+    portal = _portal_cliente(cliente)
+    if portal and not _con_posesion(portal):
+        lineas.append("Posesión: " + _estado_posesion(cliente, portal))
+    elif portal:
+        lineas.append("Posesión: en su barrio la posesión ya se entregó.")
+    areas = estado.get("areas") or {}
+    if areas:
+        lineas.append("Consultas que ya pasamos a un área y siguen abiertas: " +
+                      ", ".join(_AREA_INFO[c][0] for c in areas if c in _AREA_INFO) + ".")
+    if reengancha:
+        lineas.append("Vuelve a escribir después de varios días: saludalo de nuevo brevemente.")
+    if _sensible(cliente):
+        lineas.append("Cliente sensible: máximo cuidado en el tono; ante cualquier inquietud, derivá al equipo.")
+    return "\n".join(lineas)
+
+
+def _responder_ia(text_in: str, estado: dict, numero: str, reengancha: bool = False):
+    """La respuesta de Romi con IA, o None para seguir con las reglas."""
+    cliente = estado.get("cliente") or {}
+    portal = _portal_cliente(cliente)
+    if portal:
+        barrio_txt = romi_ia.contexto_portal(portal)
+    else:
+        p, _err = _panel_de(cliente)
+        barrio_txt = romi_ia.contexto_tablero(p or {})
+    barrio, link = _link_panel(cliente)
+    panel_txt = f"Panel de propietarios de {barrio}: {link}. {_ingreso_panel(barrio, cliente)}" if link else ""
+    out = romi_ia.responder(clientes.enmascarar_dni(text_in), estado.get("_chat_log") or [],
+                            _contexto_cliente_ia(cliente, estado, reengancha), barrio_txt, panel_txt)
+    if not out:
+        return None
+    respuesta = out["respuesta"].replace("<<mensaje>>", MSG_SEP.strip()).strip()
+    respuesta = re.sub(r"\s*" + re.escape(MSG_SEP.strip()) + r"\s*", MSG_SEP, respuesta)
+    der = out.get("derivar")
+    if der:
+        if der in _AREA_INFO:
+            nombre, cat, _ = _AREA_INFO[der]
+            tid = _registrar(numero, cliente, cat, f"Para {nombre}: {text_in}")
+            estado.setdefault("areas", {})[der] = {"t": time.time(), "tid": tid}
+        else:
+            _registrar(numero, cliente, "inquietud" if _clasificar(text_in) == "inquietud" else "consulta", text_in)
+    if out.get("fotos"):
+        foto = _foto_obra(cliente, estado, temas=text_in, pedida=True)
+        if foto:
+            respuesta = respuesta + MSG_SEP + foto
+    estado["ia"] = estado.get("ia", 0) + 1
+    estado["_ia_r"] = True
+    logger.info(f"IA respondió a {numero[-4:]} en {out.get('seg')} s" + (f" (deriva a {der})" if der else ""))
+    return respuesta
 
 
 def _buscar_dato(cliente: dict, text_in: str) -> str:
@@ -4874,8 +4937,9 @@ def build_reply(text_in: str, from_number: str, ahora: float | None = None):
         estado.pop("no_ent", None)
     if respuesta and not no_texto and not pausa:
         estado["_nresp"] = estado.get("_nresp", 0) + 1
-        respuesta = _con_nombre(respuesta, estado)
-        respuesta = _con_pregunta_avance(respuesta, estado, text_in)
+        if not estado.pop("_ia_r", False):   # la IA ya usa el nombre y no hace falta sumarle preguntas
+            respuesta = _con_nombre(respuesta, estado)
+            respuesta = _con_pregunta_avance(respuesta, estado, text_in)
     if respuesta and respuesta in _TEXTOS_DERIVA:
         dados = estado.setdefault("derivas_dadas", [])
         clave = _id_corto(respuesta)   # 8 letras, no el texto entero
@@ -5902,7 +5966,38 @@ def _selftest_charlas_reales():
             historial.pop(n, None)
 
 
+def _selftest_ia():
+    """Romi con IA: que se use solo cuando corresponde, que derive, sume fotos y que si falla sigan las reglas."""
+    assert romi_ia.selftest()
+    cli = {"Nombre": "ANA", "Apellido": "PRUEBA", "Proyecto": "COMUNIDAD EVOLUTIVA - PUEBLO ESTHER", "Lote": "1",
+           "Manzana": "1"}
+    orig_act, orig_resp, orig_reg = romi_ia.activa, romi_ia.responder, globals()["_registrar"]
+    vistos, regs = {}, []
+    try:
+        romi_ia.activa = lambda es_p: True
+        globals()["_registrar"] = lambda num, c, cat, txt: regs.append((cat, txt)) or "T1"
+
+        def falsa(texto, hist, cli_txt, barrio_txt, panel_txt, post=None):
+            vistos.update(texto=texto, cli=cli_txt, barrio=barrio_txt, panel=panel_txt, hist=hist)
+            return {"respuesta": "Te entiendo, Ana. Ya se lo paso a Administración, te escriben por acá.",
+                    "derivar": "administracion", "fotos": False, "seg": 0.1}
+        romi_ia.responder = falsa
+        est = _estado_nuevo()
+        est.update(cliente=dict(cli), _chat_log=[{"tipo": "cliente", "texto": "hola"}])
+        r = _responder_ia("cuanto debo de la cuota?", est, "5493410000077")
+        assert r.startswith("Te entiendo") and regs and regs[0][1].startswith("Para Administración"), (r, regs)
+        assert "administracion" in est.get("areas", {}) and est.get("_ia_r")
+        assert "CEPE" in vistos["cli"] or "Pueblo Esther" in vistos["cli"], vistos["cli"]
+        assert vistos["barrio"], "sin datos del barrio para la IA"
+        romi_ia.responder = lambda *a, **k: None     # la IA fallo: siguen las reglas
+        assert _responder_ia("hola", est, "5493410000077") is None
+    finally:
+        romi_ia.activa, romi_ia.responder = orig_act, orig_resp
+        globals()["_registrar"] = orig_reg
+
+
 def selftest():
+    _selftest_ia()
     assert "bot" not in (PERFIL_ACERCA + PERFIL_DESCRIPCION).lower()
     salud_marcar("recibido"); salud_marcar("error_envio", "401 token")
     assert SALUD["recibidos"] >= 1 and SALUD["ult_error"]["x"] == "401 token"
