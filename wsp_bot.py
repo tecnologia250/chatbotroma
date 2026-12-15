@@ -4583,8 +4583,9 @@ def _contexto_cliente_ia(cliente: dict, estado: dict, reengancha: bool) -> str:
     return "\n".join(lineas)
 
 
-def _responder_ia(text_in: str, estado: dict, numero: str, reengancha: bool = False):
-    """La respuesta de Romi con IA, o None para seguir con las reglas."""
+def _responder_ia(text_in: str, estado: dict, numero: str, reengancha: bool = False, anotar: list | None = None):
+    """La respuesta de Romi con IA, o None para seguir con las reglas. `anotar`: en el probador del panel,
+    las derivaciones se anotan en esa lista en vez de crear tickets reales."""
     cliente = estado.get("cliente") or {}
     portal = _portal_cliente(cliente)
     if portal:
@@ -4601,14 +4602,16 @@ def _responder_ia(text_in: str, estado: dict, numero: str, reengancha: bool = Fa
     respuesta = out["respuesta"].replace("<<mensaje>>", MSG_SEP.strip()).strip()
     respuesta = re.sub(r"\s*" + re.escape(MSG_SEP.strip()) + r"\s*", MSG_SEP, respuesta)
     der = out.get("derivar")
-    if der:
+    if der and anotar is not None:
+        anotar.append(der)
+    elif der:
         if der in _AREA_INFO:
             nombre, cat, _ = _AREA_INFO[der]
             tid = _registrar(numero, cliente, cat, f"Para {nombre}: {text_in}")
             estado.setdefault("areas", {})[der] = {"t": time.time(), "tid": tid}
         else:
             _registrar(numero, cliente, "inquietud" if _clasificar(text_in) == "inquietud" else "consulta", text_in)
-    if out.get("fotos"):
+    if out.get("fotos") and anotar is None:
         foto = _foto_obra(cliente, estado, temas=text_in, pedida=True)
         if foto:
             respuesta = respuesta + MSG_SEP + foto
@@ -5418,6 +5421,31 @@ def panel_enviar(ticket: str) -> tuple:
     return 200, {"ok": True, "mensaje": "Enviado."}
 
 
+def panel_probar(ticket: str) -> tuple:
+    """Probador del panel: lo que contestaria Romi con IA a un mensaje, sin mandar nada por WhatsApp
+    ni crear tickets. Pedido: proyecto (como en el padron), mensaje e historial [{tipo, texto}]."""
+    pedido = _pedido_panel(ticket, "probar")
+    if not pedido:
+        return 404, {"ok": False, "mensaje": "Pedido inválido o vencido."}
+    info = {"ok": True, "ia": bool(romi_ia.clave()), "modo": romi_ia.modo(), "modelo": romi_ia.MODELO}
+    if not romi_ia.clave():
+        return 200, dict(info, mensaje="La IA no está prendida: falta ANTHROPIC_API_KEY en Render.")
+    proyecto, mensaje = str(pedido.get("proyecto") or ""), str(pedido.get("mensaje") or "").strip()[:1500]
+    if not proyecto or not mensaje:
+        return 400, {"ok": False, "mensaje": "Falta el barrio o el mensaje."}
+    est = _estado_nuevo()
+    est["cliente"] = {"Nombre": "PRUEBA", "Apellido": "PANEL", "Proyecto": proyecto, "Lote": LOTE_PRUEBA, "Manzana": ""}
+    est["_chat_log"] = [{"tipo": "cliente" if h.get("tipo") == "cliente" else "bot", "texto": str(h.get("texto", ""))[:1500]}
+                        for h in (pedido.get("historial") or [])[-14:] if isinstance(h, dict)]
+    derivas = []
+    t0 = time.time()
+    r = _responder_ia(mensaje, est, "0000000000", anotar=derivas)
+    if r:
+        r = _sin_fechas_respuesta(_sin_culpa(r)) or r
+    return 200, dict(info, respuesta=r, derivar=derivas[0] if derivas else None, seg=round(time.time() - t0, 1),
+                     mensaje="" if r else "La IA no respondió (mirá el registro de errores).")
+
+
 def panel_verificado(ticket: str) -> tuple:
     """La pagina de verificacion avisa que el cliente termino: el bot le escribe."""
     pedido = _pedido_panel(ticket, "verificado")
@@ -5714,6 +5742,10 @@ class Handler(BaseHTTPRequestHandler):
             status, datos = panel_reiniciar(ruta.rsplit("/", 1)[-1])
             self._responder_panel(status, "application/json", json.dumps(datos).encode())
             return
+        if ruta.startswith("/panel/probar/"):
+            status, datos = panel_probar(ruta.rsplit("/", 1)[-1])
+            self._responder_panel(status, "application/json", json.dumps(datos, ensure_ascii=False).encode())
+            return
         if ruta.startswith("/panel/enviar/"):
             status, datos = panel_enviar(ruta.rsplit("/", 1)[-1])
             self._responder_panel(status, "application/json", json.dumps(datos).encode())
@@ -5989,6 +6021,11 @@ def _selftest_ia():
         assert "administracion" in est.get("areas", {}) and est.get("_ia_r")
         assert "CEPE" in vistos["cli"] or "Pueblo Esther" in vistos["cli"], vistos["cli"]
         assert vistos["barrio"], "sin datos del barrio para la IA"
+        regs.clear()
+        anot = []
+        est2 = _estado_nuevo()
+        est2.update(cliente=dict(cli), _chat_log=[])
+        assert _responder_ia("hola", est2, "0", anotar=anot) and anot == ["administracion"] and not regs
         romi_ia.responder = lambda *a, **k: None     # la IA fallo: siguen las reglas
         assert _responder_ia("hola", est, "5493410000077") is None
     finally:

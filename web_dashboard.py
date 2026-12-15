@@ -2139,6 +2139,20 @@ def api_semaforo():
         return jsonify({"clientes": [], "responsables": [], "error": "No se pudo leer el semáforo."})
 
 
+@app.route('/api/probar_ia', methods=["POST"])
+def api_probar_ia():
+    """Probador de Romi con IA: le pide al bot lo que contestaria, sin mandar nada por WhatsApp."""
+    d = request.get_json(silent=True) or {}
+    pedido = {"accion": "probar", "proyecto": str(d.get("proyecto", ""))[:120],
+              "mensaje": str(d.get("mensaje", ""))[:1500], "historial": (d.get("historial") or [])[-14:]}
+    try:
+        r = requests.post(f"{BOT_URL}/panel/probar/{_ticket(pedido)}", timeout=95)
+        return jsonify(r.json())
+    except Exception as e:
+        logger.error(f"Probador IA: {e}")
+        return jsonify({"ok": False, "mensaje": "El bot no respondió. Si estaba dormido, probá de nuevo en un minuto."})
+
+
 @app.route('/api/historial/<numero>')
 def api_historial(numero):
     if not re.fullmatch(r"\d{8,15}", numero):
