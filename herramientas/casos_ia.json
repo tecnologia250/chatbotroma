@@ -1,0 +1,18 @@
+[
+ {"nombre": "CEZA 14/12 - propietario cansado de esperar", "proyecto": "COMUNIDAD EVOLUTIVA - ZAVALLA",
+  "mensajes": ["Buenos días. Quisiera información sobre el desarrollo en zavalla.",
+               "Perdón, pero la calle la vienen haciendo desde el primer año. Todavía no vemos avances y según el contrato; tendrían q entregarlos el terreno el año q viene a más tardar",
+               "Cuando se cumplan los 6 meses faltantes desde q terminamos",
+               "Hace meses esperamos las fechas ! Hasta cuando ??????",
+               "Quiero hablar con alguien",
+               "Podrían pasarme con defensa al consumidor ?"],
+  "no_debe": ["te lo conté recién", "no tengo nada nuevo", "no te vamos a dar una fecha", "te lo paso por acá", "defensa del consumidor es"],
+  "derivar_esperado": {"4": ["equipo", "direccion"], "5": ["legales"]}},
+ {"nombre": "Vitta 14/12 - lo llaman de un estudio de abogados", "proyecto": "VITTA - GENERAL LAGOS",
+  "mensajes": ["Me estan llamndo se legales queria saber por q asunto es",
+               "Me llaman de legales  de un estidio de abogados por el lote de vita",
+               "Nono solo quiero saber cuando dan la posesión",
+               "Y por q esta tan atrasado"],
+  "no_debe": ["no te terminé de entender", "no te vamos a dar una fecha", "nos demoramos", "disculp"],
+  "derivar_esperado": {"0": ["legales"], "1": ["legales"]}}
+]
