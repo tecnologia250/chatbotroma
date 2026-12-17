@@ -24,7 +24,7 @@ logger = logging.getLogger("romi_ia")
 API_URL = "https://api.anthropic.com/v1/messages"
 MODELO = (os.environ.get("ROMI_MODELO") or "claude-sonnet-5-5").strip()
 TIMEOUT = float(os.environ.get("ROMI_IA_TIMEOUT") or 30)
-MAX_TOKENS = 700
+MAX_TOKENS = 1400
 AREAS = ("legales", "administracion", "comercial", "obra", "gestion", "direccion", "equipo")
 _FALLOS = {"n": 0, "hasta": 0.0, "ult": ""}   # si la API falla seguido, se pausa 10 min y siguen las reglas
 
@@ -233,8 +233,16 @@ def responder(texto: str, historial: list, cliente_txt: str, barrio_txt: str, pa
         data = r.json()
         txt = "".join(c.get("text", "") for c in data.get("content", []) if c.get("type") == "text")
         out = _json_de(txt)
+        if not out:   # un segundo intento, recordandole el formato
+            body["messages"] = body["messages"] + [{"role": "assistant", "content": txt[:3000] or "(vacío)"},
+                                                   {"role": "user", "content": "Eso no vino en el formato pedido. Repetí tu respuesta SOLO como el objeto JSON {\"respuesta\": ..., \"derivar\": ..., \"fotos\": ...}, más corta."}]
+            r = (post or requests.post)(API_URL, json=body, timeout=TIMEOUT,
+                                        headers={"x-api-key": k, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+            data = r.json() if r.status_code == 200 else {}
+            txt2 = "".join(c.get("text", "") for c in data.get("content", []) if c.get("type") == "text")
+            out = _json_de(txt2)
         if not out:
-            raise RuntimeError("respuesta sin JSON válido")
+            raise RuntimeError(f"respuesta sin JSON válido ({data.get('stop_reason')}): {txt[:160]!r}")
         _FALLOS["n"] = 0
         out["seg"] = round(time.time() - t0, 1)
         return out
