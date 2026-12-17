@@ -182,18 +182,30 @@ def _mensajes(historial: list, texto: str) -> list:
         msgs[-1]["content"] += "\n" + texto
     else:
         msgs.append({"role": "user", "content": texto})
+    # Las respuestas anteriores quedan como texto comun en la charla: le recordamos el formato.
+    msgs[-1]["content"] += "\n\n[Respondé a este último mensaje solo con el objeto JSON del formato indicado.]"
     return msgs
 
 
 def _json_de(t: str):
     t = (t or "").strip()
     m = re.search(r"\{.*\}", t, re.S)
-    if not m:
-        return None
-    try:
-        d = json.loads(m.group(0))
-    except ValueError:
-        return None
+    d = None
+    if m:
+        try:
+            d = json.loads(m.group(0), strict=False)   # strict=False: acepta saltos de linea dentro del texto
+        except ValueError:
+            r = re.search(r'"respuesta"\s*:\s*"(.*?)"\s*(,\s*"(derivar|fotos)"|\})', m.group(0), re.S)
+            if r:
+                der = re.search(r'"derivar"\s*:\s*"(\w+)"', m.group(0))
+                d = {"respuesta": r.group(1).replace('\\"', '"').replace("\\n", "\n"),
+                     "derivar": der.group(1) if der else None, "fotos": '"fotos": true' in m.group(0)}
+    if d is None:
+        # Contesto en texto comun: sirve igual si parece una respuesta para el cliente (no un JSON roto).
+        if t and "{" not in t and len(t) < 1500:
+            d = {"respuesta": t, "derivar": None, "fotos": False}
+        else:
+            return None
     r = str(d.get("respuesta") or "").strip()
     if not r:
         return None
@@ -259,7 +271,9 @@ def selftest():
         assert m[0]["role"] == "user" and m[-1]["role"] == "user" and "cuánto debo" in m[-1]["content"], m
         assert all(m[i]["role"] != m[i + 1]["role"] for i in range(len(m) - 1)), m
         assert _json_de('```json\n{"respuesta": "x", "derivar": "cualquiera"}\n```')["derivar"] is None
-        assert _json_de("sin json") is None
+        assert _json_de("sin json")["respuesta"] == "sin json"
+        assert _json_de('{"respuesta": "a\nb", "derivar": "legales"}')["derivar"] == "legales"
+        assert _json_de('{"respuesta": "x')  is None
         assert responder("hola", [], "", "", "", post=lambda *a, **k: R(500, {"error": "x"})) is None
         os.environ["ROMI_IA"] = "prueba"
         assert activa(True) and not activa(False)
