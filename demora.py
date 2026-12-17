@@ -3,7 +3,7 @@
 Demoras "humanas" para el bot de WhatsApp.
 
 El bot no contesta al instante: cada mensaje del cliente queda en una cola y la
-respuesta sale unos 20 min despues (entre 15 y 25), solo en horario de oficina
+respuesta sale una media hora despues (entre 25 y 35 min), solo en horario de oficina
 (lun-vie 9 a 17, hora de Argentina, sin feriados). Si el cliente manda varios
 mensajes seguidos mientras espera, se leen todos juntos y se contesta una vez,
 como haria una persona.
@@ -70,12 +70,12 @@ FERIADOS = _feriados()
 
 
 def sortear_demora() -> float:
-    """Segundos de espera: unos 20 minutos, variando entre 15 y 25 para que no
-    parezca un reloj. Se puede cambiar en Render con DEMORA_MIN="15,25"."""
+    """Segundos de espera: una media hora, variando entre 25 y 35 minutos para que no
+    parezca un reloj (pedido de Marketing, 17/12). Se puede cambiar en Render con DEMORA_MIN="25,35"."""
     try:
-        lo, hi = (float(x) for x in os.environ.get("DEMORA_MIN", "15,25").split(","))
+        lo, hi = (float(x) for x in os.environ.get("DEMORA_MIN", "25,35").split(","))
     except ValueError:
-        lo, hi = 15.0, 25.0
+        lo, hi = 25.0, 35.0
     return random.uniform(lo, hi) * 60
 
 
@@ -274,8 +274,9 @@ def selftest():
     t0 = local(2026, 12, 7, 17, 55)
     ts = hora_de_envio(t0, 20 * 60)
     assert ver(ts).date() == date(2026, 12, 8) and ts <= t0 + VENTANA - MARGEN_VENTANA
-    # la demora sorteada queda entre 15 y 25 minutos
-    assert all(15 * 60 <= sortear_demora() <= 25 * 60 for _ in range(2000))
+    # la demora sorteada queda entre 25 y 35 minutos (salvo que DEMORA_MIN diga otra cosa)
+    if not os.environ.get("DEMORA_MIN"):
+        assert all(25 * 60 <= sortear_demora() <= 35 * 60 for _ in range(2000))
     # 16:50 + 20 min = 17:10, ya cerrado -> dia siguiente a la manana
     t = ver(hora_de_envio(local(2026, 10, 21, 16, 50), 20 * 60))
     assert t.date() == date(2026, 10, 22) and t.hour == 9
